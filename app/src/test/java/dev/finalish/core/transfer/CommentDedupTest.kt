@@ -31,4 +31,11 @@ class CommentDedupTest {
         assertFalse(sameCommentText(null, "Fix the logo"))
         assertFalse(sameCommentText("", "Fix the logo"))
     }
+
+    @Test fun `joiners that change what is shown still count`() {
+        // Woman technologist (ZWJ sequence) is not a woman followed by a laptop.
+        assertFalse(sameCommentText("\uD83D\uDC69\u200D\uD83D\uDCBB", "\uD83D\uDC69\uD83D\uDCBB"))
+        // ZWNJ changes how Persian text is written.
+        assertFalse(sameCommentText("\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645", "\u0645\u06CC\u062E\u0648\u0627\u0647\u0645"))
+    }
 }

@@ -646,14 +646,16 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
 /**
  * True when [posted] (a comment's text as Frame.io returns it) is [sent] as the app sent it.
  * Frame.io may tidy the text it stores: trim it, turn line breaks into `\r\n` or `\n`, collapse
- * or replace spaces (non-breaking, zero-width), or recompose accents. Those differences are
+ * or replace spaces (non-breaking, zero-width space), or recompose accents. Those differences are
  * ignored; anything a person would read as different (words, punctuation, letter case,
  * mentions) still counts, so a genuinely different comment is never taken for the sent one.
  */
 internal fun sameCommentText(posted: String?, sent: String): Boolean =
     posted != null && normalizeCommentText(posted) == normalizeCommentText(sent)
 
-private val INVISIBLE_CHARS = Regex("[\\u200B-\\u200D\\u2060\\uFEFF]")
+// Only characters with no meaning of their own: ZWJ (U+200D, emoji sequences) and ZWNJ (U+200C,
+// Persian and Indic scripts) change what a reader sees, so they are kept.
+private val INVISIBLE_CHARS = Regex("[\\u200B\\u2060\\uFEFF]")
 private val ANY_WHITESPACE = Regex("[\\s\\u00A0\\u2007\\u202F]+")
 
 private fun normalizeCommentText(text: String): String =
