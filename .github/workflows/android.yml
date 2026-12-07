@@ -97,10 +97,9 @@ jobs:
         if: env.HAS_KEY == 'true' && env.RELEASE == 'true'
         run: sdkmanager "ndk;28.2.13676358"
 
-      # The Adobe client ID goes only into tagged releases: on a public repository the APK artifacts of
-      # every push are downloadable, and Adobe allows public distribution only once the app is approved.
-      # The repository holds no client ID (gradle.properties has none), so the debug APK and manual
-      # runs are built without one; these variables take precedence over any Gradle property.
+      # Tagged releases take the Adobe client ID and redirect from secrets; these variables take
+      # precedence over any Gradle property. Other runs pass them empty (an empty variable counts as
+      # unset), so they use the maintainer's values committed in gradle.properties.
       - name: Build release
         if: env.HAS_KEY == 'true' && env.RELEASE == 'true'
         env:

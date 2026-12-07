@@ -15,17 +15,19 @@ Release signing reads `finalish.keystore`, `finalish.keystorePassword`, `finalis
 
 ## Signing in
 
-Frame.io V4 uses **Adobe IMS OAuth 2.0**. Because this is an open-source app, you use your own (free) Adobe credential:
+Frame.io V4 uses **Adobe IMS OAuth 2.0**. The committed `gradle.properties` holds the maintainer's *OAuth Native App* client ID and redirect URI, so any checkout (a developer machine, a build server, a cloud session) builds an app that signs in without setup. A native-app client ID is not a secret: it ships inside every APK.
+
+If you maintain a fork or distribute your own build, register your own (free) Adobe credential instead of reusing the maintainer's:
 
 1. Open the [Adobe Developer Console](https://developer.adobe.com/console), create a project and add the **Frame.io API**.
 2. Choose **User Authentication → OAuth Native App**. Adobe gives you a *Client ID* and a redirect URI like `adobe+abc123://callback`.
 3. Either:
-   - **Build-time (recommended):** put the values in `local.properties` (or `~/.gradle/gradle.properties`) and build:
+   - **Build-time (recommended):** put the values in `~/.gradle/gradle.properties` (or pass them with `-P`) and build:
      ```properties
      finalish.imsClientId=YOUR_CLIENT_ID
      finalish.redirectUri=adobe+abc123://callback
      ```
-     The repository ships no client ID: never add yours to the committed `gradle.properties`. The `FINALISH_IMSCLIENTID` and `FINALISH_REDIRECTURI` environment variables take precedence over these properties (CI passes them from secrets, only to tagged releases). Without any value the app still builds and asks for them at runtime.
+     The `FINALISH_IMSCLIENTID` and `FINALISH_REDIRECTURI` environment variables take precedence over every Gradle property (CI passes them from secrets to tagged releases). `local.properties` is read only for settings no Gradle property sets, so it cannot override the committed values; edit `gradle.properties` in your fork if you prefer to keep them there.
    - **Runtime:** in the app, open **Advanced sign-in**, enter the Client ID and a loopback redirect such as `http://127.0.0.1:8765/callback` (register it on the credential), then tap **Continue with Adobe**.
 
 The app only talks to the current Frame.io API (V4); legacy V2 developer tokens aren't supported.
