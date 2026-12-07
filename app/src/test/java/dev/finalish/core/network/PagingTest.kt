@@ -5,6 +5,7 @@ import dev.finalish.core.model.PageEnvelope
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PagingTest {
@@ -121,5 +122,34 @@ class PagingTest {
         )
         assertEquals(listOf(0), all)
         assertEquals(4, calls)
+    }
+
+    @Test
+    fun `fails at the page cap when asked to, rather than returning a short list`() = runBlocking {
+        var calls = 0
+        val e = assertThrows(PageCapException::class.java) {
+            runBlocking {
+                allPages(
+                    first = { PageEnvelope(listOf(0), Links("/x?after=c0")) },
+                    next = { calls++; PageEnvelope(listOf(calls), Links("/x?after=c$calls")) },
+                    limit = Int.MAX_VALUE,
+                    maxPages = 3,
+                    failAtPageCap = true,
+                )
+            }
+        }
+        assertEquals(3, e.pages)
+        assertEquals(3, e.items)
+    }
+
+    @Test
+    fun `a listing that ends exactly at the page cap does not fail`() = runBlocking {
+        val all = allPages(
+            first = { pages.getValue(null) },
+            next = { pages.getValue(it) },
+            maxPages = 3,
+            failAtPageCap = true,
+        )
+        assertEquals(listOf(1, 2, 3, 4, 5, 6), all)
     }
 }

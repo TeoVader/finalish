@@ -10,6 +10,7 @@
     <string name="core_error_offline">Parece que no tienes conexión.</string>
     <string name="core_error_storage_full">No hay suficiente espacio libre en el dispositivo.</string>
     <string name="core_error_file">No se ha podido leer o escribir el archivo en el dispositivo.</string>
+    <string name="core_error_listing_too_long">Una carpeta tiene demasiados elementos para listarlos todos: se ha detenido la operación para no omitir archivos.</string>
     <string name="core_error_network">No se ha podido conectar con Frame.io. Inténtalo de nuevo.</string>
     <string name="core_error_generic">Se ha producido un error.</string>
 
