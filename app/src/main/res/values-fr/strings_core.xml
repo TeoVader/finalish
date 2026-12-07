@@ -10,6 +10,7 @@
     <string name="core_error_offline">Vous semblez être hors connexion.</string>
     <string name="core_error_storage_full">Espace libre insuffisant sur cet appareil.</string>
     <string name="core_error_file">Impossible de lire ou d\'écrire le fichier sur cet appareil.</string>
+    <string name="core_error_listing_too_long">Un dossier contient trop d\'éléments pour tous les lister : l\'opération a été arrêtée pour ne pas omettre de fichiers.</string>
     <string name="core_error_network">La connexion à Frame.io a échoué. Réessayez.</string>
     <string name="core_error_generic">Une erreur s\'est produite.</string>
 

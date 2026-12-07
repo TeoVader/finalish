@@ -15,6 +15,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/**
+ * The still's file name: the file's name without its extension, made safe for a local path (a
+ * server name may hold `/` or `..`), then the timecode.
+ */
+internal fun stillFileName(fileName: String, timecode: String): String =
+    "${Format.safeFileName(fileName.substringBeforeLast('.'), "frame")}_${Format.safeFileName(timecode, "frame")}.png"
+
 /** The viewer's file actions: stills, shares, copy and move, rename, delete, downloads and new versions. */
 internal class ViewerFileActions(private val session: ViewerSession, private val transferManager: TransferManager) {
     private val state = session.state
@@ -34,7 +41,7 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
                 if (state.value.file?.id != f.id) return@launch
                 val bitmap = player.captureFrame() ?: error(session.str(R.string.viewer_msg_no_frame))
                 val tc = Format.timecode(player.currentPositionMs, session.fps()).replace(':', '-')
-                val name = "${f.name.substringBeforeLast('.')}_$tc.png"
+                val name = stillFileName(f.name, tc)
                 kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     runCatching { saveImage(bitmap, name) }.getOrElse { error(session.str(R.string.viewer_msg_still_failed)) }
                 }

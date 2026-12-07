@@ -17,12 +17,14 @@ import kotlinx.coroutines.withTimeout
  */
 object LoopbackReceiver {
 
-    suspend fun awaitRedirect(redirectUri: String, timeoutMs: Long = 5 * 60_000L): Uri =
+    /**
+     * Waits for the redirect of the sign-in whose authorize URL carried [expectedState]. A request
+     * with a code or error but another state (another app on the phone hitting the port) is answered
+     * 400 and ignored: only the real callback, or [timeoutMs], ends the wait.
+     */
+    suspend fun awaitRedirect(redirectUri: String, expectedState: String, timeoutMs: Long = 5 * 60_000L): Uri =
         withContext(Dispatchers.IO) {
             val port = redirectUri.toUri().port.takeIf { it > 0 } ?: 80
-            // Only the registered redirect path counts: a request to any other path on the port
-            // (another app probing it, a stray browser tab) is answered 404 and ignored.
-            val expectedPath = redirectUri.toUri().path.orEmpty().ifEmpty { "/" }
             ServerSocket(port, 1, InetAddress.getByName("127.0.0.1")).use { server ->
                 server.soTimeout = 1_000
                 withTimeout(timeoutMs) {
@@ -54,12 +56,19 @@ object LoopbackReceiver {
                                 ""
                             }
                             val path = requestLine.split(" ").getOrNull(1).orEmpty()
-                            val uri = "http://127.0.0.1:$port$path".toUri()
-                            val ok = requestLine.startsWith("GET ") &&
-                                uri.path.orEmpty().ifEmpty { "/" } == expectedPath &&
-                                (uri.getQueryParameter("code") != null || uri.getQueryParameter("error") != null)
-                            val body = if (ok) SUCCESS_HTML else "Not found"
-                            val status = if (ok) "200 OK" else "404 Not Found"
+                            val callback = "http://127.0.0.1:$port$path"
+                            val verdict = classify(requestLine, callback, redirectUri, expectedState)
+                            val ok = verdict == Verdict.ACCEPT
+                            val body = when (verdict) {
+                                Verdict.ACCEPT -> SUCCESS_HTML
+                                Verdict.WRONG_STATE -> "Bad request"
+                                Verdict.NOT_FOUND -> "Not found"
+                            }
+                            val status = when (verdict) {
+                                Verdict.ACCEPT -> "200 OK"
+                                Verdict.WRONG_STATE -> "400 Bad Request"
+                                Verdict.NOT_FOUND -> "404 Not Found"
+                            }
                             s.getOutputStream().apply {
                                 write(
                                     ("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
@@ -68,7 +77,7 @@ object LoopbackReceiver {
                                 )
                                 flush()
                             }
-                            if (ok) return@withTimeout uri
+                            if (ok) return@withTimeout callback.toUri()
                         }
                     }
                     @Suppress("UNREACHABLE_CODE")
@@ -76,6 +85,21 @@ object LoopbackReceiver {
                 }
             }
         }
+
+    internal enum class Verdict { ACCEPT, WRONG_STATE, NOT_FOUND }
+
+    /**
+     * What to do with one request to the listener. Only a GET on the registered redirect path that
+     * carries a code or an error counts (anything else, another app probing the port or a stray
+     * browser tab, is a 404); and it must carry [expectedState], or another local app could end the
+     * sign-in with a forged `?error=` before Adobe's real redirect arrives.
+     */
+    internal fun classify(requestLine: String, callback: String, redirectUri: String, expectedState: String): Verdict = when {
+        !requestLine.startsWith("GET ") -> Verdict.NOT_FOUND
+        !OAuthCallback.matches(callback, redirectUri) || !OAuthCallback.carriesResult(callback) -> Verdict.NOT_FOUND
+        OAuthCallback.stateOf(callback) != expectedState -> Verdict.WRONG_STATE
+        else -> Verdict.ACCEPT
+    }
 
     private val SUCCESS_HTML = """
         <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">

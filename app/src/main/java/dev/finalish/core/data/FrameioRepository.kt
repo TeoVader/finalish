@@ -292,13 +292,17 @@ class FrameioRepository(
     }
 
     /** A stack's versions, head (current) first. */
-    /** Every item in a folder, from the network (for walking a folder to download it). */
+    /**
+     * Every item in a folder, from the network (for walking a folder to download it). A folder too
+     * big to list in one pass throws [dev.finalish.core.network.PageCapException]: a download must
+     * not leave files out silently.
+     */
     suspend fun childrenNow(account: String, folderId: String): List<Asset> =
         allPages(
             first = { api.children(account, folderId, pageSize = 100) },
             next = { api.children(account, folderId, pageSize = 100, after = it) },
-            // A download must not leave files out silently.
             limit = Int.MAX_VALUE,
+            failAtPageCap = true,
         )
 
     suspend fun versionsNow(account: String, stackId: String): List<Asset> =

@@ -10,6 +10,7 @@
     <string name="core_error_offline">Du scheinst offline zu sein.</string>
     <string name="core_error_storage_full">Nicht genügend freier Speicher auf diesem Gerät.</string>
     <string name="core_error_file">Die Datei auf diesem Gerät konnte nicht gelesen oder geschrieben werden.</string>
+    <string name="core_error_listing_too_long">Ein Ordner enthält zu viele Elemente, um alle aufzulisten. Der Vorgang wurde abgebrochen, damit keine Dateien fehlen.</string>
     <string name="core_error_network">Die Verbindung zu Frame.io ist fehlgeschlagen. Versuche es erneut.</string>
     <string name="core_error_generic">Etwas ist schiefgelaufen.</string>
 

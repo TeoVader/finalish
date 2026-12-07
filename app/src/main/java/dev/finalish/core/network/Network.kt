@@ -178,6 +178,8 @@ private fun Throwable.describe(context: Context?): String {
                 else -> detail ?: text(R.string.core_error_http, "Frame.io returned an error (${code()}).", code())
             }
         }
+        is PageCapException ->
+            text(R.string.core_error_listing_too_long, "A folder has too many items to list in full, so this was stopped rather than leave files out.")
         is IOException -> {
             val chain = generateSequence<Throwable>(this) { it.cause }.take(8).toList()
             when {
