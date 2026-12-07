@@ -308,19 +308,34 @@ class TransferManager(
         // A local upload already created on Frame.io would stay there half-uploaded: remove it,
         // unless every part went through after all (see discardCancelledUpload).
         val remote = cancelled.remoteFileId ?: return
-        scope.launch {
-            // Parts in flight may still land and complete the file, and Frame.io says so only once
-            // it has put them together: wait before asking. If the app is killed meanwhile, the
-            // file stays, incomplete: better than deleting a finished one.
-            if (cancelled.mayComplete) kotlinx.coroutines.delay(CANCEL_GRACE_MS)
-            discardCancelledUpload(dev.finalish.FinalishApp.container(context).api, store, cancelled) { markDone ->
+        val session = sessionEpoch.get()
+        val job = scope.launch(kotlinx.coroutines.Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            // Always wait before asking, however many parts the upload noted: parts in flight may
+            // still land and complete the file (and one accepted just before the app was killed may
+            // not be noted), and Frame.io says so only once it has put them together. If the app is
+            // killed meanwhile, the file stays, incomplete: better than deleting a finished one.
+            kotlinx.coroutines.delay(CANCEL_GRACE_MS)
+            discardCancelledUpload(
+                dev.finalish.FinalishApp.container(context).api, store, cancelled,
+                // Signed out meanwhile: the next session never deletes the previous one's files.
+                mayDelete = { sessionEpoch.get() == session },
+            ) { markDone ->
                 completeUpload(
                     context, cancelled.item, remote, markDone,
                     update = { block -> store.updateUploadIf(id, mine = { it.workId == cancelled.token }, block = block) },
                 )
             }
         }
+        discards += job
+        job.invokeOnCompletion { discards -= job }
+        job.start()
     }
+
+    /** Cancels' pending removals of half-made files (see cancelUpload), stopped by [signOut]. */
+    private val discards = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
+
+    /** Bumped by [signOut]: work started in an earlier session must not act on the account signed in since. */
+    private val sessionEpoch = java.util.concurrent.atomic.AtomicInteger()
 
     /**
      * After process death, re-starts uploads that show as queued but have no work behind them:
@@ -351,7 +366,14 @@ class TransferManager(
      * account never sends the previous one's uploads or comments, nor sees its offline files.
      */
     // Blocking (disk and DownloadManager): called off the main thread by the end-of-session cleanup.
-    fun signOut() {
+    suspend fun signOut() {
+        // A cancel's removal of its half-made file must not run once signed out, nor with the next
+        // account: stop them, and wait (a call in flight is cancelled too) before the session ends,
+        // as a new sign-in waits for this cleanup.
+        sessionEpoch.incrementAndGet()
+        val pending = discards.toList()
+        pending.forEach { it.cancel() }
+        kotlinx.coroutines.withTimeoutOrNull(5_000) { pending.forEach { it.join() } }
         wm.cancelAllWorkByTag(TAG_UPLOAD)
         wm.cancelAllWorkByTag(TAG_DOWNLOAD)
         wm.cancelUniqueWork(COMMENT_SYNC)
@@ -365,7 +387,7 @@ class TransferManager(
     private fun enqueueUpload(id: String) {
         UploadBatch.join(id, store)
         // A run still stopping (cancel, then retry) no longer owns the upload from here on.
-        store.updateUpload(id) { it.copy(state = TransferState.Queued, error = null, workId = PENDING_WORK) }
+        val pending = store.markQueued(id)
         scope.launch {
             val req = OneTimeWorkRequestBuilder<UploadWorker>()
                 .setInputData(workDataOf(UploadWorker.KEY_UPLOAD to id))
@@ -374,9 +396,9 @@ class TransferManager(
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, dev.finalish.core.network.SERVER_ERROR_BACKOFF_S, TimeUnit.SECONDS)
                 .addTag(TAG_UPLOAD)
                 .build()
-            // Cancelled while the settings loaded: nothing to start.
-            if (store.upload(id)?.state != TransferState.Queued) return@launch
-            store.updateUpload(id) { it.copy(workId = req.id.toString()) }
+            // Cancelled (or queued again) while the settings loaded: nothing to start. Checked and
+            // handed over in one step, so a cancel landing in between is never overwritten.
+            if (!store.claimQueued(id, pending, req.id.toString())) return@launch
             wm.enqueueUniqueWork("up:$id", ExistingWorkPolicy.REPLACE, req)
         }
     }
@@ -425,7 +447,7 @@ class TransferManager(
         const val TAG_DOWNLOAD = "download"
         const val TAG_UPLOAD = "upload"
         const val COMMENT_SYNC = "comment-sync"
-        /** [UploadItem.workId] / [DownloadItem.workId] between queueing and enqueueing: no run owns it. */
+        /** [DownloadItem.workId] between queueing and enqueueing: no run owns it (uploads: markQueued). */
         const val PENDING_WORK = "pending"
         /** How long a cancel waits before asking Frame.io about a file its last parts may have completed. */
         const val CANCEL_GRACE_MS = 2 * 60_000L

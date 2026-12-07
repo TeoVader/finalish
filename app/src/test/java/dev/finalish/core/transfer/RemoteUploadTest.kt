@@ -180,8 +180,11 @@ class RemoteUploadTest : ViewModelTest() {
 
     // ---- Cancelling (TransferManager.cancelUpload) ------------------------------------------------
 
+    private var stores = 0
+
     private fun store(item: UploadItem = upload(state = TransferState.Running).copy(workId = "run-1")): TransferStore {
-        val store = TransferStore(app.filesDir.resolve("remote-upload-test").apply { deleteRecursively() })
+        // A folder of its own: an earlier store's save (made in the background) must not be read back.
+        val store = TransferStore(app.filesDir.resolve("remote-upload-test-${stores++}").apply { deleteRecursively() })
         store.addUpload(item)
         return store
     }
@@ -223,11 +226,13 @@ class RemoteUploadTest : ViewModelTest() {
         assertTrue(store.markDone("u1", "r1") { it.ownedBy("run-1") })
     }
 
-    @Test fun `few missing parts may still complete the file, many cannot`() {
-        val few = store(upload(state = TransferState.Running).copy(partUrls = parts(10), doneParts = (0 until 7).toList()))
-        assertTrue(few.markCancelled("u1")!!.mayComplete)
-        val many = store(upload(state = TransferState.Running).copy(partUrls = parts(10), doneParts = (0 until 6).toList()))
-        assertFalse(many.markCancelled("u1")!!.mayComplete)
+    @Test fun `a cancel with many parts missing still hands the file over for the delayed check`() {
+        // Noted parts can lag behind the ones storage accepted (killed before the save, or parts
+        // landing after the cancel): however many look missing, the cancel never deletes at once,
+        // it leaves the file to discardCancelledUpload after the grace period.
+        val store = store(upload(state = TransferState.Running).copy(partUrls = parts(10), doneParts = listOf(0)))
+        assertEquals("r1", store.markCancelled("u1")!!.remoteFileId)
+        assertFalse(deleted())
     }
 
     @Test fun `cancelling an import keeps its file`() {
@@ -306,5 +311,162 @@ class RemoteUploadTest : ViewModelTest() {
         discardCancelledUpload(frameio.api, store, first) { markDone -> completed = markDone() }
         assertFalse(completed)
         assertEquals(TransferState.Cancelled, store.upload("u1")!!.state)
+    }
+
+    // ---- Sending parts (UploadWorker) -------------------------------------------------------------
+
+    /** Sends 10 parts, each taking a moment; [stopAfterFirst] stops the run as the first part lands. */
+    private fun sendTen(parallel: Boolean, stopAfterFirst: (java.util.concurrent.atomic.AtomicBoolean) -> Unit): Pair<List<Int>, Int> {
+        val stop = java.util.concurrent.atomic.AtomicBoolean()
+        val started = java.util.Collections.synchronizedList(mutableListOf<Int>())
+        val inFlight = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        // Parallel: the first parts all get going before any of them lands.
+        val allGoing = java.util.concurrent.CountDownLatch(if (parallel) MAX_PARTS_IN_FLIGHT else 1)
+        try {
+            runBlocking {
+                sendParts((0 until 10).toList(), parallel, keepGoing = { !stop.get() }) { part ->
+                    started += part
+                    most.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+                    allGoing.countDown()
+                    allGoing.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    Thread.sleep(20)
+                    inFlight.decrementAndGet()
+                    stopAfterFirst(stop)
+                }
+            }
+            fail("expected the send to stop")
+        } catch (_: UploadStopped) {
+        }
+        return started.toList() to most.get()
+    }
+
+    @Test fun `once the upload is no longer the run's, no further part starts`() {
+        // A cancel (markCancelled) lands while the first parts are on their way: WorkManager stops the
+        // run only a moment later, but the parts waiting for their turn never start.
+        val (started, most) = sendTen(parallel = true) { it.set(true) }
+        assertEquals(MAX_PARTS_IN_FLIGHT, started.size)
+        assertEquals(MAX_PARTS_IN_FLIGHT, most)
+        val (one, _) = sendTen(parallel = false) { it.set(true) }
+        assertEquals(listOf(0), one)
+    }
+
+    @Test fun `a part that can't be noted as the run's stops the whole send`() {
+        // UploadWorker throws UploadStopped when noting an accepted part fails (cancelled meanwhile).
+        // It no longer owns the upload by then, so it can't start another part either.
+        val lost: (java.util.concurrent.atomic.AtomicBoolean) -> Unit = { it.set(true); throw UploadStopped() }
+        val (started, _) = sendTen(parallel = true, lost)
+        assertEquals(MAX_PARTS_IN_FLIGHT, started.size)
+        val (one, _) = sendTen(parallel = false, lost)
+        assertEquals(listOf(0), one)
+    }
+
+    @Test fun `parts all go when nothing stops the run, a few at a time`() = runBlocking {
+        val sent = java.util.Collections.synchronizedSet(mutableSetOf<Int>())
+        val inFlight = java.util.concurrent.atomic.AtomicInteger()
+        val most = java.util.concurrent.atomic.AtomicInteger()
+        sendParts((0 until 8).toList(), parallel = true, keepGoing = { true }) {
+            most.accumulateAndGet(inFlight.incrementAndGet(), ::maxOf)
+            Thread.sleep(10)
+            inFlight.decrementAndGet()
+            sent += it
+        }
+        assertEquals((0 until 8).toSet(), sent.toSet())
+        assertTrue(most.get() <= MAX_PARTS_IN_FLIGHT)
+    }
+
+    // ---- A run stopping (UploadWorker's catch) ----------------------------------------------------
+
+    @Test fun `a run stopped after noting the upload done leaves it done`() {
+        // Stopped while finishing (stacking, folder lookup) after markDone: neither Queued (it would
+        // be sent again, a duplicate) nor Failed.
+        val store = store()
+        assertTrue(store.markDone("u1", "r1") { it.ownedBy("run-1") })
+        assertFalse(store.upload("u1")!!.workableBy("run-1"))
+        assertFalse(store.noteStopped("u1", "run-1", TransferState.Queued))
+        assertFalse(store.noteStopped("u1", "run-1", TransferState.Failed, "boom"))
+        val u = store.upload("u1")!!
+        assertEquals(TransferState.Done, u.state)
+        assertEquals("r1", u.remoteFileId)
+        assertNull(u.error)
+    }
+
+    @Test fun `a stopped run leaves a cancelled upload or a newer run's alone`() {
+        val cancelled = store()
+        cancelled.markCancelled("u1")!!
+        assertFalse(cancelled.noteStopped("u1", "run-1", TransferState.Queued))
+        assertEquals(TransferState.Cancelled, cancelled.upload("u1")!!.state)
+        // Even an upload saved before runs were noted (no workId) stays cancelled.
+        val legacy = store(upload(state = TransferState.Cancelled))
+        assertFalse(legacy.noteStopped("u1", "run-1", TransferState.Queued))
+        val retried = store(upload(state = TransferState.Running).copy(workId = "run-2"))
+        assertFalse(retried.noteStopped("u1", "run-1", TransferState.Failed, "boom"))
+        assertEquals(TransferState.Running, retried.upload("u1")!!.state)
+    }
+
+    @Test fun `a stopped run that still owns the upload queues it again or fails it`() {
+        val store = store()
+        assertTrue(store.noteStopped("u1", "run-1", TransferState.Queued))
+        assertEquals(TransferState.Queued, store.upload("u1")!!.state)
+        assertTrue(store.noteStopped("u1", "run-1", TransferState.Failed, "boom"))
+        assertEquals("boom", store.upload("u1")!!.error)
+    }
+
+    // ---- Queueing (TransferManager.enqueueUpload) -------------------------------------------------
+
+    @Test fun `queueing hands the upload to the new request`() {
+        val store = store(upload(state = TransferState.Failed).copy(workId = "run-1", error = "boom"))
+        val pending = store.markQueued("u1")
+        val u = store.upload("u1")!!
+        assertEquals(TransferState.Queued, u.state)
+        assertNull(u.error)
+        assertFalse(u.ownedBy("run-1"))
+        assertTrue(store.claimQueued("u1", pending, "run-2"))
+        assertTrue(store.upload("u1")!!.ownedBy("run-2"))
+    }
+
+    @Test fun `a cancel while the request is built is not overwritten`() {
+        val store = store(upload(state = TransferState.Failed))
+        val pending = store.markQueued("u1")
+        val c = store.markCancelled("u1")!!
+        assertFalse(store.claimQueued("u1", pending, "run-2"))
+        val u = store.upload("u1")!!
+        assertEquals(TransferState.Cancelled, u.state)
+        assertEquals(c.token, u.workId)
+    }
+
+    @Test fun `only the latest queueing starts a run`() {
+        // Cancel, Retry, Cancel, Retry in quick succession: only the last request is handed the upload.
+        val store = store(upload(state = TransferState.Failed))
+        val first = store.markQueued("u1")
+        store.markCancelled("u1")!!
+        val second = store.markQueued("u1")
+        assertFalse(store.claimQueued("u1", first, "run-a"))
+        assertTrue(store.claimQueued("u1", second, "run-b"))
+        assertTrue(store.upload("u1")!!.ownedBy("run-b"))
+    }
+
+    // ---- Sign-out during a cancel's grace period --------------------------------------------------
+
+    @Test fun `a cancel's removal after a sign-out deletes nothing`() = runBlocking {
+        status(complete = false)
+        frameio.on(delete, "", code = 204)
+        val store = store()
+        val c = store.markCancelled("u1")!!
+        discardCancelledUpload(frameio.api, store, c, mayDelete = { false }) { fail("not complete") }
+        assertFalse(status in frameio.calls)
+        assertFalse(deleted())
+    }
+
+    @Test fun `a sign-out while Frame io is being asked deletes nothing`() = runBlocking {
+        status(complete = false)
+        frameio.on(delete, "", code = 204)
+        val store = store()
+        val c = store.markCancelled("u1")!!
+        var signedIn = true
+        frameio.duringCall = { route -> if (route == status) signedIn = false }
+        discardCancelledUpload(frameio.api, store, c, mayDelete = { signedIn }) { fail("not complete") }
+        assertTrue(status in frameio.calls)
+        assertFalse(deleted())
     }
 }
