@@ -92,7 +92,8 @@ class AppContainer(val context: Context) {
      * the end of the session is not noted as done and the next start runs it again.
      */
     internal suspend fun endSession() {
-        val transfers = runCatching { transferManager.signOut() }.onFailure { dev.finalish.core.util.AppLog.w("Clearing transfers failed", it) }
+        // A failure is logged by AuthManager once this throws (the log is cleared below).
+        val transfers = runCatching { transferManager.signOut() }
         runCatching { activityWatch.clearAll() }
         runCatching { clearCaches() }
         // Reports, the log ring and the last crash belong to this user too.

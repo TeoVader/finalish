@@ -484,6 +484,10 @@ class TransferManager(
             // while their ids are still known. Finished files stay in Download (removing those deletes them).
             step { cancelSystemDownloads(context, store.deviceDownloads.value.flatMap { it.systemIds }) }
             step { folderJobDir(context).deleteRecursively() }
+            // Saved "Upload folder" jobs too: a worker WorkManager failed to cancel must not find one
+            // in the next session. Their folder grants are released once the uploads are cleared.
+            step { folderUploadJobDir(context).deleteRecursively() }
+            step { heldFolders.clear() }
         } finally {
             // Forgets the saved discards with the uploads, in one step: a cancel landing from here on
             // finds nothing to cancel, and one that landed meanwhile can no longer save its discard.

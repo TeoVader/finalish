@@ -93,9 +93,11 @@ internal object TransferNotifications {
             val i = android.content.Intent(context, dev.finalish.core.notify.NotificationActionReceiver::class.java)
                 .setAction(dev.finalish.core.notify.NotificationActionReceiver.CANCEL_UPLOAD)
                 .putExtra(dev.finalish.core.notify.NotificationActionReceiver.EXTRA_UPLOAD, uploadId)
+                // One PendingIntent per upload: a tap on an action the shade hasn't redrawn yet still
+                // cancels the upload it was shown for, never the one that replaced it.
+                .setData(("finalish-internal://cancel-upload/" + android.net.Uri.encode(uploadId)).toUri())
             b.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.core_transfer_cancel),
-                // One upload notification at a time: its action is updated to the upload it now shows.
                 android.app.PendingIntent.getBroadcast(
                     context, CANCEL_UPLOAD_REQUEST, i,
                     android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,

@@ -45,6 +45,13 @@ class UploadNotificationTest {
         assertEquals("u1", intent.getStringExtra(NotificationActionReceiver.EXTRA_UPLOAD))
     }
 
+    @Test fun `each upload gets its own Cancel, so a stale tap cancels the upload it was shown for`() {
+        val (first, _) = cancelOf(TransferNotifications.foreground(app, 1, "u1.mov", 0.9f, uploadId = "u1"))
+        val (second, _) = cancelOf(TransferNotifications.foreground(app, 1, "u2.mov", 0.1f, uploadId = "u2"))
+        assertNotEquals(first, second)
+        assertEquals("u1", shadowOf(first).savedIntent.getStringExtra(NotificationActionReceiver.EXTRA_UPLOAD))
+    }
+
     @Test fun `the upload notification cancels its only upload, or all of them`() {
         val store = TransferStore(app.filesDir.resolve("upload-notification-test").apply { deleteRecursively() })
         store.addUpload(up("u1"))
