@@ -533,11 +533,14 @@ data class AuditLog(
     val actor: User? = null,
 )
 
-/** `GET files/{id}/status`: where an upload or a remote import stands on Frame.io's side. */
+/**
+ * `GET files/{id}/status`: where an upload or a remote import stands on Frame.io's side.
+ * [uploadComplete] is null when Frame.io didn't say (missing or null): unknown, never "incomplete".
+ */
 @kotlinx.serialization.Serializable
 data class FileUploadStatus(
     val id: String,
-    @kotlinx.serialization.SerialName("upload_complete") val uploadComplete: Boolean = false,
+    @kotlinx.serialization.SerialName("upload_complete") val uploadComplete: Boolean? = null,
     @kotlinx.serialization.SerialName("upload_failed") val uploadFailed: Boolean = false,
 )
 

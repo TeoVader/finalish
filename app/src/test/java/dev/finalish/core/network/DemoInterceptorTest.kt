@@ -40,6 +40,6 @@ class DemoInterceptorTest {
         api.deleteFieldDefinition("acc-demo", f.id)
         assertEquals(fields.size, api.fieldDefinitions("acc-demo").data.size)
         assertEquals("Email · Time · bottom right", api.watermarkTemplates("acc-demo").data.first().summary)
-        assertTrue(api.fileStatus("acc-demo", "x").data.uploadComplete)
+        assertTrue(api.fileStatus("acc-demo", "x").data.uploadComplete == true)
     }
 }

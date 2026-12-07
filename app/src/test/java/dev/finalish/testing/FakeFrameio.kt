@@ -33,12 +33,20 @@ class FakeFrameio(cacheDir: File) {
         routes[route] = code to json
     }
 
+    /** Routes that fail as a network drop would (an IOException, no answer). */
+    private val dropped = HashSet<String>()
+
+    fun drop(route: String) {
+        dropped += route
+    }
+
     private val client = OkHttpClient.Builder()
         .dispatcher(Dispatcher(DirectExecutor()))
         .addInterceptor { chain ->
             val req = chain.request()
             val key = "${req.method} ${req.url.encodedPath.removePrefix("/v4/")}"
             synchronized(calls) { calls += key }
+            if (key in dropped) throw java.io.IOException("Network dropped (fake)")
             req.body?.let { b -> val buf = okio.Buffer(); b.writeTo(buf); synchronized(bodies) { bodies += key to buf.readUtf8() } }
             val (code, body) = routes[key] ?: (404 to """{"errors":[{"detail":"Not found"}]}""")
             Response.Builder()

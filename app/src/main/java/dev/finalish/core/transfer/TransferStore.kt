@@ -227,6 +227,20 @@ class TransferStore(root: File) {
         if (persist) write(uploadsFile, UploadItem.serializer(), _uploads)
     }
 
+    /**
+     * Applies [block] to upload [id] only when [mine] holds for it, checked and changed in one
+     * atomic step (no other writer can slip in between). True when it did.
+     */
+    fun updateUploadIf(id: String, persist: Boolean = true, mine: (UploadItem) -> Boolean, block: (UploadItem) -> UploadItem): Boolean {
+        var applied = false
+        _uploads.update { list ->
+            applied = false
+            list.map { if (it.id == id && mine(it)) block(it).also { applied = true } else it }
+        }
+        if (applied && persist) write(uploadsFile, UploadItem.serializer(), _uploads)
+        return applied
+    }
+
     /** Forgets these finished, failed or cancelled uploads; active ones are kept. */
     fun clearUploads(ids: Set<String>) {
         val cleared = _uploads.value.filter { it.id in ids && it.state != TransferState.Running && it.state != TransferState.Queued }

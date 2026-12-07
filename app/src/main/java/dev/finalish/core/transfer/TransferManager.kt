@@ -299,29 +299,25 @@ class TransferManager(
     }
 
     fun cancelUpload(id: String) {
-        val item = store.upload(id)
-        // Only an upload still under way: a finished or already stopped one keeps its file.
-        if (item == null || (item.state != TransferState.Queued && item.state != TransferState.Running)) return
-        // Mark it first: the stopping worker keeps Cancelled and turns any other stop into Queued.
-        // The half-made file goes below, so forget it too: a later Retry starts over and never
-        // deletes it a second time, nor resumes into it.
-        val remote = item.remoteFileId?.takeIf { item.remoteSource == null }
-        store.updateUpload(id) {
-            it.copy(
-                state = TransferState.Cancelled,
-                remoteFileId = if (remote != null) null else it.remoteFileId,
-                partUrls = if (remote != null) null else it.partUrls,
-                partsCreatedAt = if (remote != null) null else it.partsCreatedAt,
-                doneParts = if (remote != null) emptyList() else it.doneParts,
-            )
-        }
+        // Only an upload still under way: a finished or already stopped one keeps its file, and one
+        // whose parts all went through is left to finish. Decided and marked in one step, so a run
+        // finishing at that moment can't be overwritten; the stopping run then writes nothing.
+        val cancelled = store.markCancelled(id) ?: return
         wm.cancelUniqueWork("up:$id")
         wm.cancelUniqueWork("import:$id")
         // A local upload already created on Frame.io would stay there half-uploaded: remove it,
-        // unless every part already went through (see discardCancelledUpload).
-        if (remote != null) {
-            scope.launch {
-                discardCancelledUpload(dev.finalish.FinalishApp.container(context).api, store, id, item.accountId, remote)
+        // unless every part went through after all (see discardCancelledUpload).
+        val remote = cancelled.remoteFileId ?: return
+        scope.launch {
+            // Parts in flight may still land and complete the file, and Frame.io says so only once
+            // it has put them together: wait before asking. If the app is killed meanwhile, the
+            // file stays, incomplete: better than deleting a finished one.
+            if (cancelled.mayComplete) kotlinx.coroutines.delay(CANCEL_GRACE_MS)
+            discardCancelledUpload(dev.finalish.FinalishApp.container(context).api, store, cancelled) { markDone ->
+                completeUpload(
+                    context, cancelled.item, remote, markDone,
+                    update = { block -> store.updateUploadIf(id, mine = { it.workId == cancelled.token }, block = block) },
+                )
             }
         }
     }
@@ -431,5 +427,7 @@ class TransferManager(
         const val COMMENT_SYNC = "comment-sync"
         /** [UploadItem.workId] / [DownloadItem.workId] between queueing and enqueueing: no run owns it. */
         const val PENDING_WORK = "pending"
+        /** How long a cancel waits before asking Frame.io about a file its last parts may have completed. */
+        const val CANCEL_GRACE_MS = 2 * 60_000L
     }
 }
