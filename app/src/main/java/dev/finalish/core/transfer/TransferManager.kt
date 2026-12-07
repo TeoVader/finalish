@@ -485,13 +485,16 @@ class TransferManager(
             step { cancelSystemDownloads(context, store.deviceDownloads.value.flatMap { it.systemIds }) }
             step { folderJobDir(context).deleteRecursively() }
             // Saved "Upload folder" jobs too: a worker WorkManager failed to cancel must not find one
-            // in the next session. Their folder grants are released once the uploads are cleared.
+            // in the next session. Their folder grants are released below, once the uploads are cleared.
             step { folderUploadJobDir(context).deleteRecursively() }
             step { heldFolders.clear() }
         } finally {
             // Forgets the saved discards with the uploads, in one step: a cancel landing from here on
             // finds nothing to cancel, and one that landed meanwhile can no longer save its discard.
             store.clearAll()
+            // Nothing needs a granted file or folder any more. Released here, not left to the uploads
+            // observer: it doesn't fire when no upload was pending (only a picked or saved folder held one).
+            runCatching { releaseUnusedGrants() }
             // A check that started during this cleanup (its session read after the first bump) acts
             // on nothing any more: stop it too.
             sessionEpoch.incrementAndGet()

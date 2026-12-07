@@ -177,10 +177,17 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
         val file = File(folderUploadJobDir(applicationContext), inputData.getString(KEY_JOB) ?: return Result.failure())
         var job = runCatching { folderJobJson.decodeFromString(FolderUploadJob.serializer(), file.readText()) }.getOrNull()
             ?: return Result.failure()
-        fun save() = file.writeText(folderJobJson.encodeToString(FolderUploadJob.serializer(), job))
+        // Sign-out deletes saved jobs and moves to a new session: a run that WorkManager didn't stop in
+        // time must neither queue uploads into the next session nor write its job back.
+        val session = c.transferManager.session()
+        fun current() = c.transferManager.isSession(session) && file.exists()
+        fun save() {
+            if (current()) runCatching { file.writeText(folderJobJson.encodeToString(FolderUploadJob.serializer(), job)) }
+        }
         val title = job.folders.first().name
         try {
             job.folders.forEachIndexed { i, folder ->
+                if (!current()) return Result.failure()
                 if (job.created[i] != null) return@forEachIndexed
                 // Merging: this one is already on Frame.io.
                 folder.existingId?.let { existing ->
@@ -209,6 +216,7 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             val treeUri = Uri.parse(job.treeUri)
             for (i in job.queued until job.folders.size) {
+                if (!current()) return Result.failure()
                 val folder = job.folders[i]
                 val (versions, plain) = folder.files.partition { it.stackOntoId != null }
                 if (plain.isNotEmpty()) {
