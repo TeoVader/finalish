@@ -754,4 +754,101 @@ class RemoteUploadTest : ViewModelTest() {
         tm.inSession(session) { ran.set(true) }
         assertFalse(ran.get())
     }
+
+    // ---- Follow-ups of #67 (issue #71) -------------------------------------------------------------
+
+    @Test fun `a discard is never saved ahead of the cancel that made it`() {
+        val dir = app.filesDir.resolve("remote-upload-test-save-order").apply { deleteRecursively() }
+        val store = TransferStore(dir)
+        store.addUpload(upload(state = TransferState.Running).copy(workId = "run-1"))
+        store.addUpload(upload(state = TransferState.Running, remote = "r2").copy(id = "u2", workId = "run-2"))
+        waitFor { TransferStore(dir).takeIf { it.uploads.value.size == 2 } }
+        val uploadsFile = dir.resolve("uploads.json")
+        val blocked = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val problems = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val seen = java.util.concurrent.atomic.AtomicInteger()
+        var first = true
+        store.onSaved = { file ->
+            if (file == uploadsFile && first) {
+                // The first cancel's save is being written when the second cancel lands.
+                first = false
+                blocked.countDown()
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+            }
+            if (file.name == "pending_discards.json") {
+                // What the app would read back if killed right now: every saved discard's cancel too.
+                val disk = TransferStore(dir)
+                disk.pendingDiscards().forEach { d ->
+                    if (disk.upload(d.uploadId)?.workId != d.token) problems += "${d.uploadId}'s discard saved before its cancel"
+                }
+                seen.set(disk.pendingDiscards().size)
+            }
+        }
+        store.cancel("u1")
+        assertTrue(blocked.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        // "Cancel all": the next cancel, while the first one's save is written.
+        store.cancel("u2")
+        release.countDown()
+        waitFor { seen.get().takeIf { it == 2 } }
+        assertEquals(emptyList<String>(), problems.toList())
+    }
+
+    @Test fun `a discard whose file is back in use is settled without asking Frame io`() = runBlocking {
+        status(complete = false)
+        frameio.on(delete, "", code = 204)
+        val store = store()
+        val d = store.cancel()
+        // Killed before the cancel was saved: the upload came back, queued to resume into r1.
+        store.updateUpload("u1") { upload(state = TransferState.Queued).copy(workId = "run-2") }
+        assertTrue(discardCancelledUpload(frameio.api, store, d) { _, _ -> fail("not complete") })
+        assertFalse(status in frameio.calls)
+        assertFalse(deleted())
+    }
+
+    @Test fun `a sign-out stops a stale file's check and waits for it, and a worker stop stops it too`() = runBlocking {
+        val tm = manager()
+        suspend fun check(stopped: java.util.concurrent.atomic.AtomicBoolean): kotlinx.coroutines.Job {
+            val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+            val job = launch(kotlinx.coroutines.Dispatchers.Default) {
+                tm.sessionWork {
+                    started.complete(Unit)
+                    try {
+                        // Bounded, so a failing check below can't hang the test.
+                        kotlinx.coroutines.delay(10_000)
+                    } finally {
+                        stopped.set(true)
+                    }
+                }
+            }
+            started.await()
+            return job
+        }
+        // The worker is stopped (WorkManager): the check stops with it.
+        val byWorker = java.util.concurrent.atomic.AtomicBoolean()
+        check(byWorker).let { it.cancel(); it.join() }
+        assertTrue(byWorker.get())
+        // A sign-out: stopped, and over by the time signOut returns.
+        val bySignOut = java.util.concurrent.atomic.AtomicBoolean()
+        val worker = check(bySignOut)
+        tm.signOut()
+        assertTrue(bySignOut.get())
+        worker.join()
+    }
+
+    @Test fun `a sign-out clears the store even when stopping the work fails`() = runBlocking {
+        val transfers = TransferStore(app.filesDir.resolve("remote-upload-test-${stores++}").apply { deleteRecursively() })
+        transfers.addUpload(upload(state = TransferState.Running).copy(workId = "run-1"))
+        val d = transfers.cancel()
+        val settings = dev.finalish.core.data.SettingsStore(app, testScope)
+        val tm = TransferManager(app, transfers, settings, testScope) { throw IllegalStateException("WorkManager unavailable") }
+        try {
+            tm.signOut()
+            fail("expected the failure to surface, so the cleanup runs again")
+        } catch (_: IllegalStateException) {
+        }
+        assertTrue(transfers.uploads.value.isEmpty())
+        assertNull(transfers.pendingDiscard(d.token))
+        assertTrue(TransferStore(transfers.offlineDir.parentFile!!).pendingDiscards().isEmpty())
+    }
 }

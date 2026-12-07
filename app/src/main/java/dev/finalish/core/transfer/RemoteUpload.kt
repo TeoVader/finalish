@@ -298,7 +298,7 @@ internal fun TransferStore.markDone(id: String, remoteId: String, mine: (UploadI
  * finishes the upload with it (its argument marks it done; false when it was retried or cancelled
  * again meanwhile). Nothing is asked nor deleted once [discard] is no longer saved in [store]
  * (signed out: TransferStore.clearAll), and [mayDelete] is asked right before the DELETE too;
- * nor deleted while an upload still names the file.
+ * nor asked about (the discard is settled) or deleted while an upload still names the file.
  * Returns false when Frame.io can't tell (offline, server error): the file is left alone, to be
  * asked again later; true when settled (a stray incomplete file is better than deleting a finished one).
  */
@@ -314,6 +314,8 @@ internal suspend fun discardCancelledUpload(
     // An upload still names the file (e.g. the app was killed before the cancel was saved, and the
     // upload came back queued to resume into it): it is in use, never deleted.
     val unused = { store.uploads.value.none { it.remoteFileId == discard.remoteFileId } }
+    // Already in use when the check starts: settled as it is, without asking Frame.io.
+    if (!unused()) return true
     val found = runCatchingCancellable { api.discardIfIncomplete(discard.accountId, discard.remoteFileId) { current() && unused() } }
         .getOrElse { return false }
     if (found != RemoteUpload.Complete) return true

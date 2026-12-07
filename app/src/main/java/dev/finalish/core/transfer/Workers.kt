@@ -32,6 +32,7 @@ import okio.BufferedSink
 internal object TransferNotifications {
     const val CHANNEL = "transfers"
     private const val CANCEL_ALL_REQUEST = 0x0F1B
+    private const val CANCEL_UPLOAD_REQUEST = 0x0F1C
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -45,7 +46,9 @@ internal object TransferNotifications {
 
     /**
      * Ongoing transfer notification: name, destination, percentage, bytes, speed and
-     * time left, with a Cancel action; tapping it opens the app.
+     * time left, with a Cancel action; tapping it opens the app. Cancel stops the run [workId]
+     * (downloads), or cancels upload [uploadId] the way Transfers does
+     * (TransferManager.cancelUpload), or every upload with [cancelAll].
      */
     fun foreground(
         context: Context,
@@ -56,6 +59,7 @@ internal object TransferNotifications {
         detail: String? = null,
         destination: String? = null,
         workId: java.util.UUID? = null,
+        uploadId: String? = null,
         cancelAll: Boolean = false,
     ): ForegroundInfo {
         ensureChannel(context)
@@ -83,7 +87,23 @@ internal object TransferNotifications {
             .setSilent(true)
             .setContentIntent(open)
             .setProgress(100, percent ?: 0, percent == null)
-        if (workId != null) {
+        if (uploadId != null) {
+            // Not WorkManager's cancel: that would only stop the run, leaving the upload queued (it
+            // resumes on the next start) and its half-made file on Frame.io.
+            val i = android.content.Intent(context, dev.finalish.core.notify.NotificationActionReceiver::class.java)
+                .setAction(dev.finalish.core.notify.NotificationActionReceiver.CANCEL_UPLOAD)
+                .putExtra(dev.finalish.core.notify.NotificationActionReceiver.EXTRA_UPLOAD, uploadId)
+                // One PendingIntent per upload: a tap on an action the shade hasn't redrawn yet still
+                // cancels the upload it was shown for, never the one that replaced it.
+                .setData(("finalish-internal://cancel-upload/" + android.net.Uri.encode(uploadId)).toUri())
+            b.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.core_transfer_cancel),
+                android.app.PendingIntent.getBroadcast(
+                    context, CANCEL_UPLOAD_REQUEST, i,
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        } else if (workId != null) {
             b.addAction(
                 android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.core_transfer_cancel),
                 androidx.work.WorkManager.getInstance(context).createCancelPendingIntent(workId),
@@ -117,7 +137,16 @@ internal object UploadBatch {
     private val ids = LinkedHashSet<String>()
     private val meter = RateMeter()
 
-    data class Summary(val count: Int, val active: Int, val done: Long, val total: Long, val title: String, val destination: String?)
+    data class Summary(
+        val count: Int,
+        val active: Int,
+        val done: Long,
+        val total: Long,
+        val title: String,
+        val destination: String?,
+        /** The batch's only upload, for its notification's Cancel. */
+        val only: String? = null,
+    )
 
     @Synchronized fun join(id: String, store: TransferStore) {
         if (ids.none { store.upload(it)?.state.isActive() }) {
@@ -151,10 +180,11 @@ internal object UploadBatch {
                 else -> "$title · ${batch.size - active} done"
             },
             destination = folders.singleOrNull(),
+            only = batch.singleOrNull()?.id,
         )
     }
 
-    @Synchronized fun notification(context: Context, store: TransferStore, workId: java.util.UUID): ForegroundInfo {
+    @Synchronized fun notification(context: Context, store: TransferStore): ForegroundInfo {
         val s = summary(store, context)
             ?: return TransferNotifications.foreground(context, NOTIFICATION_ID, context.getString(R.string.core_transfer_uploading_to_frameio), null)
         val progress = if (s.total > 0 && s.done > 0) s.done / s.total.toFloat() else null
@@ -163,7 +193,7 @@ internal object UploadBatch {
             context, NOTIFICATION_ID, s.title, progress,
             detail = if (progress != null) transferLabel(context, s.done, s.total, meter.bytesPerSecond) else null,
             destination = s.destination,
-            workId = workId.takeIf { s.count == 1 },
+            uploadId = s.only,
             cancelAll = s.count > 1,
         )
     }
@@ -334,7 +364,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         inputData.getString(KEY_UPLOAD)?.let { UploadBatch.join(it, c.transfers) }
-        return UploadBatch.notification(applicationContext, c.transfers, id)
+        return UploadBatch.notification(applicationContext, c.transfers)
     }
 
     override suspend fun doWork(): Result {
@@ -349,7 +379,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val item = store.adoptRun(uploadId, id.toString(), runAttemptCount) { isStopped } ?: return Result.success()
         // After a restart the in-memory batch is empty: rejoin it, so the notification keeps progress and Cancel.
         UploadBatch.join(uploadId, store)
-        runCatching { setForeground(UploadBatch.notification(applicationContext, store, id)) }
+        runCatching { setForeground(UploadBatch.notification(applicationContext, store)) }
 
         var source: PartSource? = null
         return try {
@@ -362,9 +392,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 // Killed after the last part went through but before noting it: the file is
                 // complete on Frame.io (maybe already commented on), so finish instead of starting over.
                 // When Frame.io can't be asked this throws, and the upload retries without deleting.
-                // Deleted only while still this run's, in the session it started in.
+                // Deleted only while still this run's, in the session it started in; a sign-out
+                // meanwhile stops it and waits for it (a worker stop still stops it too).
                 val mayDelete = { stillMine(uploadId) != null && c.transferManager.isSession(session) }
-                c.api.completedStaleFile(current, now, mayDelete)?.let { stale ->
+                val checked = current
+                c.transferManager.sessionWork { c.api.completedStaleFile(checked, now, mayDelete) }?.let { stale ->
                     AppLog.i("Upload found complete on Frame.io: not sent again")
                     return finish(item, stale)
                 }
@@ -428,7 +460,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         store.updateUploadIf(uploadId, persist = false, mine = { it.sending(runId, remoteId) }) { it.copy(doneBytes = total) }
                         if (now - lastNotify > 700) {
                             lastNotify = now
-                            setForegroundAsync(UploadBatch.notification(applicationContext, store, id))
+                            setForegroundAsync(UploadBatch.notification(applicationContext, store))
                         }
                     }
                 }

@@ -87,10 +87,13 @@ class AppContainer(val context: Context) {
      * session: transfers (with the system's unfinished downloads), offline copies, queued comments,
      * caches, watched files and posted notifications, reports, the log and the selected account.
      * Files already saved to Download or Pictures stay. Runs off the main thread; a new sign-in
-     * waits for it ([AuthManager.awaitSessionCleanup]).
+     * waits for it ([AuthManager.awaitSessionCleanup]). Every step runs; a failure clearing the
+     * transfers (which always forgets them, see [TransferManager.signOut]) is thrown at the end, so
+     * the end of the session is not noted as done and the next start runs it again.
      */
     internal suspend fun endSession() {
-        runCatching { transferManager.signOut() }.onFailure { dev.finalish.core.util.AppLog.w("Clearing transfers failed", it) }
+        // A failure is logged by AuthManager once this throws (the log is cleared below).
+        val transfers = runCatching { transferManager.signOut() }
         runCatching { activityWatch.clearAll() }
         runCatching { clearCaches() }
         // Reports, the log ring and the last crash belong to this user too.
@@ -98,6 +101,7 @@ class AppContainer(val context: Context) {
         dev.finalish.core.feedback.Breadcrumbs.clear()
         dev.finalish.core.util.AppLog.clear()
         settings.update { it.copy(accountId = null) }
+        transfers.getOrThrow()
     }
 
     init {

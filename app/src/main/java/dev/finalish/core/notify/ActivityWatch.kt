@@ -567,7 +567,9 @@ internal object Notifier {
 
 /**
  * "Mark as read" on a comments notification: dismiss it and clear the project badge's
- * count for the file. "Cancel all" on the grouped upload notification.
+ * count for the file. "Cancel" and "Cancel all" on the upload notification, through
+ * TransferManager.cancelUpload like Transfers (the upload shows as cancelled, its half-made file
+ * is checked and removed, and it never resumes).
  */
 class NotificationActionReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -576,6 +578,11 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
             c.transfers.uploads.value
                 .filter { it.state == dev.finalish.core.transfer.TransferState.Queued || it.state == dev.finalish.core.transfer.TransferState.Running }
                 .forEach { c.transferManager.cancelUpload(it.id) }
+            return
+        }
+        if (intent.action == CANCEL_UPLOAD) {
+            val id = intent.getStringExtra(EXTRA_UPLOAD) ?: return
+            dev.finalish.FinalishApp.container(context).transferManager.cancelUpload(id)
             return
         }
         if (intent.action != MARK_READ) return
@@ -589,6 +596,8 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
     companion object {
         const val MARK_READ = "dev.finalish.MARK_READ"
         const val CANCEL_UPLOADS = "dev.finalish.CANCEL_UPLOADS"
+        const val CANCEL_UPLOAD = "dev.finalish.CANCEL_UPLOAD"
+        const val EXTRA_UPLOAD = "upload"
         const val EXTRA_KEY = "key"
         const val EXTRA_FILE = "file"
     }

@@ -28,8 +28,10 @@ class TransferManager(
     private val store: TransferStore,
     private val settings: SettingsStore,
     private val scope: kotlinx.coroutines.CoroutineScope,
+    /** WorkManager, looked up when used (tests: one that fails, see [signOut]). */
+    private val workManager: () -> WorkManager = { WorkManager.getInstance(context) },
 ) {
-    private val wm get() = WorkManager.getInstance(context)
+    private val wm get() = workManager()
 
     /** Picked folders waiting for the "Upload folder" confirmation: their grants stay until then. Before init, which reads it. */
     private val heldFolders = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
@@ -366,8 +368,9 @@ class TransferManager(
     }
 
     /**
-     * Work that may delete a file on Frame.io (see runDiscard, [inSession]), running now: [signOut]
-     * stops it and waits for it.
+     * Work of the session running now: what may delete a file on Frame.io (see runDiscard,
+     * [inSession]) or queue uploads (a folder upload, see [sessionWork]). [signOut] stops it and
+     * waits for it.
      */
     private val sessionJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
 
@@ -390,6 +393,22 @@ class TransferManager(
         }
         job.start()
         kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { job.join() }
+    }
+
+    /**
+     * Runs [block] (a check that may delete a file this session made, see completedStaleFile, or a
+     * folder upload queuing its files, see FolderUploadWorker) as work of the session: a [signOut] landing meanwhile stops it and waits for it. Unlike
+     * [inSession] it stops with its caller (a worker stopped by WorkManager). Listed before [block]
+     * runs, so [block] only has to check the session right before its DELETE.
+     */
+    internal suspend fun <T> sessionWork(block: suspend () -> T): T = kotlinx.coroutines.coroutineScope {
+        val me = coroutineContext[kotlinx.coroutines.Job]!!
+        sessionJobs += me
+        try {
+            block()
+        } finally {
+            sessionJobs -= me
+        }
     }
 
     /** Bumped by [signOut]: work started in an earlier session must not act on the account signed in since. */
@@ -435,6 +454,8 @@ class TransferManager(
     /**
      * Signing out: stops every transfer and offline-comment sync and forgets them, so the next
      * account never sends the previous one's uploads or comments, nor sees its offline files.
+     * The store is always cleared, even when a step before fails; that failure is thrown after it,
+     * so the end of the session is not noted as done (AuthManager runs the cleanup again).
      */
     // Blocking (disk and DownloadManager): called off the main thread by the end-of-session cleanup.
     suspend fun signOut() {
@@ -442,22 +463,50 @@ class TransferManager(
         // account: stop them, and wait (a call in flight is cancelled too) before the session ends,
         // as a new sign-in waits for this cleanup.
         sessionEpoch.incrementAndGet()
-        stopDiscards()
-        wm.cancelAllWorkByTag(TAG_DISCARD)
-        wm.cancelAllWorkByTag(TAG_UPLOAD)
-        wm.cancelAllWorkByTag(TAG_DOWNLOAD)
-        wm.cancelUniqueWork(COMMENT_SYNC)
-        // Downloads already handed to the system would go on without us: stop the unfinished ones
-        // while their ids are still known. Finished files stay in Download (removing those deletes them).
-        cancelSystemDownloads(context, store.deviceDownloads.value.flatMap { it.systemIds })
-        runCatching { folderJobDir(context).deleteRecursively() }
-        // Forgets the saved discards with the uploads, in one step: a cancel landing from here on
-        // finds nothing to cancel, and one that landed meanwhile can no longer save its discard.
-        store.clearAll()
-        // A check that started during this cleanup (its session read after the first bump) acts
-        // on nothing any more: stop it too.
-        sessionEpoch.incrementAndGet()
-        stopDiscards()
+        var failure: Throwable? = null
+        // Each step on its own: one that fails skips neither the others nor the clear.
+        suspend fun step(block: suspend () -> Unit) {
+            try {
+                block()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                dev.finalish.core.util.AppLog.w("Sign-out: a transfer cleanup step failed", t)
+                failure?.addSuppressed(t) ?: run { failure = t }
+            }
+        }
+        try {
+            step { stopDiscards() }
+            step { wm.cancelAllWorkByTag(TAG_DISCARD) }
+            step { wm.cancelAllWorkByTag(TAG_UPLOAD) }
+            step { wm.cancelAllWorkByTag(TAG_DOWNLOAD) }
+            step { wm.cancelUniqueWork(COMMENT_SYNC) }
+            // Downloads already handed to the system would go on without us: stop the unfinished ones
+            // while their ids are still known. Finished files stay in Download (removing those deletes them).
+            step { cancelSystemDownloads(context, store.deviceDownloads.value.flatMap { it.systemIds }) }
+            step { folderJobDir(context).deleteRecursively() }
+            // Saved "Upload folder" jobs too: a worker WorkManager failed to cancel must not find one
+            // in the next session. Their folder grants are released below, once the uploads are cleared.
+            step { folderUploadJobDir(context).deleteRecursively() }
+            step { heldFolders.clear() }
+        } finally {
+            // Work of the session that started during the steps above (a folder upload WorkManager
+            // started before its job was deleted, a check reading the session after the first bump)
+            // is stopped and awaited before the transfers are cleared, so it can't add to them after.
+            sessionEpoch.incrementAndGet()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopDiscards() }
+            // Forgets the saved discards with the uploads, in one step: a cancel landing from here on
+            // finds nothing to cancel, and one that landed meanwhile can no longer save its discard.
+            store.clearAll()
+            // Nothing needs a granted file or folder any more. Released here, not left to the uploads
+            // observer: it doesn't fire when no upload was pending (only a picked or saved folder held one).
+            runCatching { releaseUnusedGrants() }
+            // A check that started during this cleanup (its session read after the first bump) acts
+            // on nothing any more: stop it too.
+            sessionEpoch.incrementAndGet()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopDiscards() }
+        }
+        failure?.let { throw it }
     }
 
     private suspend fun stopDiscards() {

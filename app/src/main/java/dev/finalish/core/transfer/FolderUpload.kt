@@ -174,13 +174,25 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
         TransferNotifications.foreground(applicationContext, id.hashCode(), inputData.getString(KEY_TITLE).orEmpty(), null, upload = true)
 
     override suspend fun doWork(): Result {
+        // Sign-out deletes saved jobs and moves to a new session: a run that WorkManager didn't stop in
+        // time must neither queue uploads into the next session nor write its job back. Run as work of
+        // the session, so sign-out stops it and waits for it before clearing the transfers.
+        val session = c.transferManager.session()
         val file = File(folderUploadJobDir(applicationContext), inputData.getString(KEY_JOB) ?: return Result.failure())
+        return c.transferManager.sessionWork { run(file, session) }
+    }
+
+    private suspend fun run(file: File, session: Int): Result {
         var job = runCatching { folderJobJson.decodeFromString(FolderUploadJob.serializer(), file.readText()) }.getOrNull()
             ?: return Result.failure()
-        fun save() = file.writeText(folderJobJson.encodeToString(FolderUploadJob.serializer(), job))
+        fun current() = c.transferManager.isSession(session) && file.exists()
+        fun save() {
+            if (current()) runCatching { file.writeText(folderJobJson.encodeToString(FolderUploadJob.serializer(), job)) }
+        }
         val title = job.folders.first().name
         try {
             job.folders.forEachIndexed { i, folder ->
+                if (!current()) return Result.failure()
                 if (job.created[i] != null) return@forEachIndexed
                 // Merging: this one is already on Frame.io.
                 folder.existingId?.let { existing ->
@@ -197,6 +209,8 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
                 }
                 val parentId = if (folder.parent < 0) job.destinationId else job.created[folder.parent]!!
                 val made = runCatchingCancellable { c.repository.createFolder(job.account, parentId, folder.name) }.getOrElse { err ->
+                    // Signed out meanwhile (its token gone): stop quietly, no retry, no failure notice.
+                    if (!current()) return Result.failure()
                     save()
                     // Offline: carry on later from this folder. Anything else (no rights, folder gone): give up.
                     if (err is IOException) return Result.retry()
@@ -209,13 +223,20 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
             }
             val treeUri = Uri.parse(job.treeUri)
             for (i in job.queued until job.folders.size) {
+                if (!current()) return Result.failure()
                 val folder = job.folders[i]
                 val (versions, plain) = folder.files.partition { it.stackOntoId != null }
-                if (plain.isNotEmpty()) {
-                    c.transferManager.upload(job.account, job.created[i]!!, folder.name, plain.map { Uri.parse(it.uri) }, grantUri = treeUri)
+                // One file at a time, checking the session before each: a sign-out landing meanwhile
+                // stops the queuing (a big folder takes a while to list).
+                for (f in plain) {
+                    coroutineContext.ensureActive()
+                    if (!current()) return Result.failure()
+                    c.transferManager.upload(job.account, job.created[i]!!, folder.name, listOf(Uri.parse(f.uri)), grantUri = treeUri)
                 }
                 // A new version goes on its own: stacking applies to single-file uploads.
-                versions.forEach { f ->
+                for (f in versions) {
+                    coroutineContext.ensureActive()
+                    if (!current()) return Result.failure()
                     c.transferManager.upload(
                         job.account, job.created[i]!!, folder.name, listOf(Uri.parse(f.uri)),
                         stackOnto = Asset(id = f.stackOntoId!!, name = f.name, type = f.stackOntoType ?: "file"), grantUri = treeUri,
