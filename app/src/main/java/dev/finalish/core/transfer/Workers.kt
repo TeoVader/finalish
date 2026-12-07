@@ -625,7 +625,7 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         do {
             val page = c.api.comments(p.accountId, p.fileId, after = after)
             val match = page.data.any { comment ->
-                comment.text == p.draft.text &&
+                sameCommentText(comment.text, p.draft.text) &&
                     comment.createdAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
                         ?.let { it >= earliest } == true
             }
@@ -642,6 +642,27 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         const val CLOCK_SKEW_MS = 5 * 60_000L
     }
 }
+
+/**
+ * True when [posted] (a comment's text as Frame.io returns it) is [sent] as the app sent it.
+ * Frame.io may tidy the text it stores: trim it, turn line breaks into `\r\n` or `\n`, collapse
+ * or replace spaces (non-breaking, zero-width space), or recompose accents. Those differences are
+ * ignored; anything a person would read as different (words, punctuation, letter case,
+ * mentions) still counts, so a genuinely different comment is never taken for the sent one.
+ */
+internal fun sameCommentText(posted: String?, sent: String): Boolean =
+    posted != null && normalizeCommentText(posted) == normalizeCommentText(sent)
+
+// Only characters with no meaning of their own: ZWJ (U+200D, emoji sequences) and ZWNJ (U+200C,
+// Persian and Indic scripts) change what a reader sees, so they are kept.
+private val INVISIBLE_CHARS = Regex("[\\u200B\\u2060\\uFEFF]")
+private val ANY_WHITESPACE = Regex("[\\s\\u00A0\\u2007\\u202F]+")
+
+private fun normalizeCommentText(text: String): String =
+    java.text.Normalizer.normalize(text, java.text.Normalizer.Form.NFC)
+        .replace(INVISIBLE_CHARS, "")
+        .replace(ANY_WHITESPACE, " ")
+        .trim()
 
 /**
  * Follows an "Import from link": Frame.io downloads the file itself, so the phone only

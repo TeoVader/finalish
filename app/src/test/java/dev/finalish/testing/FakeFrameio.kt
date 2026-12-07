@@ -33,6 +33,16 @@ class FakeFrameio(cacheDir: File) {
         routes[route] = code to json
     }
 
+    private val unreachable = HashSet<String>()
+
+    /** [route] fails with an IOException, as with no connection. */
+    fun offline(route: String) {
+        unreachable += route
+    }
+
+    /** Runs inside every request before it's answered, with its "METHOD path": acts while a call is in flight. */
+    var duringCall: ((String) -> Unit)? = null
+
     private val client = OkHttpClient.Builder()
         .dispatcher(Dispatcher(DirectExecutor()))
         .addInterceptor { chain ->
@@ -40,6 +50,8 @@ class FakeFrameio(cacheDir: File) {
             val key = "${req.method} ${req.url.encodedPath.removePrefix("/v4/")}"
             synchronized(calls) { calls += key }
             req.body?.let { b -> val buf = okio.Buffer(); b.writeTo(buf); synchronized(bodies) { bodies += key to buf.readUtf8() } }
+            duringCall?.invoke(key)
+            if (key in unreachable) throw java.io.IOException("offline")
             val (code, body) = routes[key] ?: (404 to """{"errors":[{"detail":"Not found"}]}""")
             Response.Builder()
                 .request(req)

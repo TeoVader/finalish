@@ -303,9 +303,27 @@ internal class ViewerComments(
     /** Comments Frame.io refused, by temporary id, so "Retry" can resend them as they were. */
     private val failedDrafts = mutableMapOf<String, Pair<CommentDraft, List<PendingAttachment>>>()
 
+    /** Temporary ids of comments on their way to Frame.io right now (main thread only). */
+    private val inFlight = mutableSetOf<String>()
+
+    /**
+     * Comments deleted while they were still sending, by temporary id. The send can't be
+     * called back, so its outcome is undone when it arrives: a created comment is deleted
+     * again and a failed one is dropped instead of being queued or offered for retry.
+     */
+    private val cancelledSends = mutableSetOf<String>()
+
     private fun submitComment(tempId: String, fileId: String, draft: CommentDraft, attachments: List<PendingAttachment>) {
+        inFlight += tempId
         commentOp {
-            runCatching { repo.createComment(account, fileId, draft) }
+            val result = runCatching { repo.createComment(account, fileId, draft) }
+            inFlight -= tempId
+            if (cancelledSends.remove(tempId)) {
+                failedDrafts.remove(tempId)
+                result.getOrNull()?.let { created -> undoCancelledSend(created.id) }
+                return@commentOp
+            }
+            result
                 .onSuccess { created ->
                     failedDrafts.remove(tempId)
                     replaceComment(tempId) { created.copy(owner = created.owner ?: state.value.me) }
@@ -333,6 +351,16 @@ internal class ViewerComments(
                 }
             persistComments()
         }
+    }
+
+    /** Deletes a comment that was removed from the list while it was being created. */
+    private suspend fun undoCancelledSend(commentId: String) {
+        runCatching { repo.deleteComment(account, commentId) }
+            .onFailure {
+                // It stays on Frame.io: the next load shows it again so it can be deleted by hand.
+                reloadAfterOps = true
+                messages.emit(it.userMessage())
+            }
     }
 
     fun retryComment(c: Comment) {
@@ -441,7 +469,8 @@ internal class ViewerComments(
             return
         }
         if (c.pending) {
-            transfers.removePending(c.id)
+            // Still sending: undone once the send's outcome arrives. Otherwise it's in the offline queue.
+            if (c.id in inFlight) cancelledSends += c.id else transfers.removePending(c.id)
             return
         }
         commentOp {
