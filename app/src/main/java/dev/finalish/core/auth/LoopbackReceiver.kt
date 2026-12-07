@@ -36,25 +36,10 @@ object LoopbackReceiver {
                             continue
                         }
                         socket.use { s ->
-                            // Browsers open speculative connections that never send a request:
-                            // don't let one block the real redirect.
-                            s.soTimeout = 5_000
-                            val requestLine = try {
-                                val reader = s.getInputStream().bufferedReader()
-                                val line = reader.readLine().orEmpty()
-                                // Read the headers up to the blank line before answering: closing with
-                                // unread input makes some stacks reset the connection, losing the page.
-                                if (line.isNotEmpty()) {
-                                    try {
-                                        while (reader.readLine()?.isNotEmpty() == true) Unit
-                                    } catch (_: java.net.SocketTimeoutException) {
-                                        // Headers cut short: the request line is still enough.
-                                    }
-                                }
-                                line
-                            } catch (_: java.net.SocketTimeoutException) {
-                                ""
-                            }
+                            // Browsers open speculative connections that never send a request, and
+                            // another app could trickle bytes or send huge lines: each connection gets
+                            // a total deadline and bounded lines, so none can hold up the real redirect.
+                            val requestLine = readRequest(s)
                             val path = requestLine.split(" ").getOrNull(1).orEmpty()
                             val callback = "http://127.0.0.1:$port$path"
                             val verdict = classify(requestLine, callback, redirectUri, expectedState)
@@ -85,6 +70,48 @@ object LoopbackReceiver {
                 }
             }
         }
+
+    /**
+     * Reads the request line, then the headers up to the blank line (closing with unread input makes
+     * some stacks reset the connection, losing the page). The whole request must arrive within
+     * [REQUEST_DEADLINE_MS], in lines of at most [MAX_LINE_BYTES] and [MAX_HEADER_LINES] headers;
+     * otherwise what was read so far is used (the request line is enough) or "" when there is none.
+     */
+    internal fun readRequest(socket: java.net.Socket, deadlineMs: Long = REQUEST_DEADLINE_MS): String {
+        val input = socket.getInputStream().buffered()
+        val deadline = System.nanoTime() + deadlineMs * 1_000_000
+        fun readLine(): String? {
+            val bytes = java.io.ByteArrayOutputStream()
+            while (true) {
+                val left = (deadline - System.nanoTime()) / 1_000_000
+                if (left <= 0) throw java.net.SocketTimeoutException("request deadline")
+                socket.soTimeout = left.toInt().coerceAtLeast(1)
+                val b = input.read()
+                if (b == -1) return if (bytes.size() == 0) null else bytes.toString(Charsets.UTF_8.name())
+                if (b == '\n'.code) return bytes.toString(Charsets.UTF_8.name()).removeSuffix("\r")
+                if (bytes.size() >= MAX_LINE_BYTES) throw java.io.IOException("line too long")
+                bytes.write(b)
+            }
+        }
+        val line = try {
+            readLine().orEmpty()
+        } catch (_: java.io.IOException) {
+            return ""
+        }
+        if (line.isNotEmpty()) {
+            try {
+                var headers = 0
+                while (headers++ < MAX_HEADER_LINES && readLine()?.isNotEmpty() == true) Unit
+            } catch (_: java.io.IOException) {
+                // Headers cut short, too slow or too long: the request line is still enough.
+            }
+        }
+        return line
+    }
+
+    private const val REQUEST_DEADLINE_MS = 5_000L
+    private const val MAX_LINE_BYTES = 8 * 1024
+    private const val MAX_HEADER_LINES = 100
 
     internal enum class Verdict { ACCEPT, WRONG_STATE, NOT_FOUND }
 

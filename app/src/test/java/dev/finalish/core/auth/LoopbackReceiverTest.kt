@@ -9,6 +9,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -52,6 +53,40 @@ class LoopbackReceiverTest {
         val result = waiting.await()
         assertEquals("abc", result.getQueryParameter("code"))
         assertEquals("s1", result.getQueryParameter("state"))
+    }
+
+    @Test fun `a request trickled slowly is cut off at the deadline`() {
+        ServerSocket(0).use { server ->
+            Socket("127.0.0.1", server.localPort).use { client ->
+                val trickle = Thread {
+                    runCatching {
+                        val out = client.getOutputStream()
+                        out.write("GET /callback HTTP/1.1\r\n".toByteArray()); out.flush()
+                        repeat(40) { out.write('a'.code); out.flush(); Thread.sleep(100) }
+                    }
+                }.apply { start() }
+                server.accept().use { s ->
+                    val started = System.nanoTime()
+                    val line = LoopbackReceiver.readRequest(s, deadlineMs = 1_000)
+                    val tookMs = (System.nanoTime() - started) / 1_000_000
+                    assertEquals("GET /callback HTTP/1.1", line)
+                    assertTrue("took $tookMs ms", tookMs < 2_500)
+                }
+                trickle.join()
+            }
+        }
+    }
+
+    @Test fun `an oversized request line is dropped`() {
+        ServerSocket(0).use { server ->
+            Socket("127.0.0.1", server.localPort).use { client ->
+                val writer = Thread {
+                    runCatching { client.getOutputStream().apply { write(ByteArray(20_000) { 'a'.code.toByte() }); flush() } }
+                }.apply { start() }
+                server.accept().use { s -> assertEquals("", LoopbackReceiver.readRequest(s, deadlineMs = 2_000)) }
+                writer.join()
+            }
+        }
     }
 
     /** Sends a GET for [path] to the listener (retrying until it is bound) and returns the status line. */
