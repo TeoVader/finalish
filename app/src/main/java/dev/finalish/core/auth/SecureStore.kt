@@ -15,34 +15,30 @@ import javax.crypto.spec.GCMParameterSpec
  * Small key/value store whose values are encrypted with an AES-GCM key that never
  * leaves the Android Keystore. Used for the OAuth tokens.
  */
-class SecureStore(context: Context) {
+class SecureStore(
+    context: Context,
+    /** The encryption key: the Keystore's (tests: a software one, Robolectric has no Keystore). */
+    keyFor: () -> SecretKey = ::keystoreKey,
+) {
 
     private val prefs = context.getSharedPreferences("secure_store", Context.MODE_PRIVATE)
 
-    private val key: SecretKey by lazy {
-        val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: KeyGenerator
-            .getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-            .apply {
-                init(
-                    KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                        .setKeySize(256)
-                        .build(),
-                )
-            }
-            .generateKey()
+    private val key: SecretKey by lazy(keyFor)
+
+    fun put(name: String, value: String?) = put(mapOf(name to value))
+
+    /** Saves [values] (null removes one) in a single edit: a reader never sees part of them. */
+    fun put(values: Map<String, String?>) {
+        val encrypted = values.mapValues { (_, v) -> v?.let(::encrypt) }
+        prefs.edit {
+            encrypted.forEach { (name, v) -> if (v == null) remove(name) else putString(name, v) }
+        }
     }
 
-    fun put(name: String, value: String?) {
-        if (value == null) {
-            prefs.edit { remove(name) }
-            return
-        }
+    private fun encrypt(value: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION).apply { init(Cipher.ENCRYPT_MODE, key) }
         val payload = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        prefs.edit { putString(name, Base64.encodeToString(payload, Base64.NO_WRAP)) }
+        return Base64.encodeToString(payload, Base64.NO_WRAP)
     }
 
     fun get(name: String): String? {
@@ -59,6 +55,22 @@ class SecureStore(context: Context) {
     fun clear() = prefs.edit { clear() }
 
     private companion object {
+        fun keystoreKey(): SecretKey {
+            val ks = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            return (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey ?: KeyGenerator
+                .getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+                .apply {
+                    init(
+                        KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                            .setKeySize(256)
+                            .build(),
+                    )
+                }
+                .generateKey()
+        }
+
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
         const val ALIAS = "finalish_tokens"
         const val TRANSFORMATION = "AES/GCM/NoPadding"

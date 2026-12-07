@@ -194,7 +194,7 @@ class TransferStore(root: File) {
 
     fun updateDownload(fileId: String, persist: Boolean = true, block: (DownloadItem) -> DownloadItem) {
         _downloads.update { list -> list.map { if (it.fileId == fileId) block(it) else it } }
-        if (persist) write(downloadsFile, DownloadItem.serializer(), _downloads)
+        if (persist) write(downloadsFile)
     }
 
     fun removeDownload(fileId: String) {
@@ -209,7 +209,7 @@ class TransferStore(root: File) {
 
     private fun mutateDownloads(block: (List<DownloadItem>) -> List<DownloadItem>) {
         _downloads.update(block)
-        write(downloadsFile, DownloadItem.serializer(), _downloads)
+        write(downloadsFile)
     }
 
     // ---- Downloads to the phone's Download folder -----------------------------
@@ -221,32 +221,32 @@ class TransferStore(root: File) {
 
     fun upsertDeviceDownload(item: DeviceDownload) {
         _device.update { list -> list.filterNot { it.id == item.id } + item }
-        write(deviceFile, DeviceDownload.serializer(), _device)
+        write(deviceFile)
     }
 
     fun updateDeviceDownload(id: String, persist: Boolean = true, block: (DeviceDownload) -> DeviceDownload) {
         _device.update { list -> list.map { if (it.id == id) block(it) else it } }
-        if (persist) write(deviceFile, DeviceDownload.serializer(), _device)
+        if (persist) write(deviceFile)
     }
 
     /** Forgets these finished, failed or cancelled entries (the files stay); active ones are kept. */
     fun clearDeviceDownloads(ids: Set<String>) {
         _device.update { list -> list.filterNot { it.id in ids && it.state != TransferState.Running && it.state != TransferState.Queued } }
-        write(deviceFile, DeviceDownload.serializer(), _device)
+        write(deviceFile)
     }
 
     // ---- Uploads -------------------------------------------------------------
 
     fun addUpload(item: UploadItem) {
         _uploads.update { it + item }
-        write(uploadsFile, UploadItem.serializer(), _uploads)
+        write(uploadsFile)
     }
 
     fun upload(id: String): UploadItem? = _uploads.value.firstOrNull { it.id == id }
 
     fun updateUpload(id: String, persist: Boolean = true, block: (UploadItem) -> UploadItem) {
         _uploads.update { list -> list.map { if (it.id == id) block(it) else it } }
-        if (persist) write(uploadsFile, UploadItem.serializer(), _uploads)
+        if (persist) write(uploadsFile)
     }
 
     /**
@@ -259,7 +259,7 @@ class TransferStore(root: File) {
             applied = false
             list.map { if (it.id == id && mine(it)) block(it).also { applied = true } else it }
         }
-        if (applied && persist) write(uploadsFile, UploadItem.serializer(), _uploads)
+        if (applied && persist) write(uploadsFile)
         return applied
     }
 
@@ -268,7 +268,7 @@ class TransferStore(root: File) {
         val cleared = _uploads.value.filter { it.id in ids && it.state != TransferState.Running && it.state != TransferState.Queued }
         cleared.forEach { dropStaged(it.id) }
         _uploads.update { list -> list.filterNot { u -> cleared.any { it.id == u.id } } }
-        write(uploadsFile, UploadItem.serializer(), _uploads)
+        write(uploadsFile)
     }
 
     // ---- Cancelled uploads' files to check ------------------------------------
@@ -287,20 +287,20 @@ class TransferStore(root: File) {
     fun addDiscard(discard: PendingDiscard): Boolean = synchronized(sessionLock) {
         if (upload(discard.uploadId)?.workId != discard.token) return false
         _discards.update { list -> list.filterNot { it.token == discard.token } + discard }
-        write(discardsFile, PendingDiscard.serializer(), _discards)
+        write(discardsFile)
         true
     }
 
     fun removeDiscard(token: String) {
         _discards.update { list -> list.filterNot { it.token == token } }
-        write(discardsFile, PendingDiscard.serializer(), _discards)
+        write(discardsFile)
     }
 
     // ---- Offline comments ----------------------------------------------------
 
     fun addPending(comment: PendingComment) {
         _pending.update { it + comment }
-        write(pendingFile, PendingComment.serializer(), _pending)
+        write(pendingFile)
     }
 
     /** Records a send attempt, saved before returning (call off the main thread): the send follows. */
@@ -311,7 +311,7 @@ class TransferStore(root: File) {
 
     fun removePending(localId: String) {
         _pending.update { list -> list.filterNot { it.localId == localId } }
-        write(pendingFile, PendingComment.serializer(), _pending)
+        write(pendingFile)
     }
 
     // ---- Sign-out ------------------------------------------------------------
@@ -347,26 +347,53 @@ class TransferStore(root: File) {
 
     /** One background writer: callers (often the main thread, or a progress loop) never wait on disk. */
     private val writer = CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1))
-    private val scheduled = java.util.concurrent.ConcurrentHashMap.newKeySet<File>()
+    /** Files changed since their last save. */
+    private val dirty = java.util.concurrent.ConcurrentHashMap.newKeySet<File>()
+    private val flushQueued = java.util.concurrent.atomic.AtomicBoolean()
 
-    /** Saves [state] soon. Calls that pile up while a save is pending collapse into that one save. */
-    private fun <T> write(file: File, serializer: kotlinx.serialization.KSerializer<T>, state: StateFlow<List<T>>) {
-        if (!scheduled.add(file)) return
-        writer.launch {
-            // Cleared before reading the state, so a change made from here on schedules another save.
-            scheduled.remove(file)
-            writeNow(file, serializer, state)
-        }
+    /** Test hook: called on the writer right after [file] is saved. */
+    @androidx.annotation.VisibleForTesting
+    internal var onSaved: (File) -> Unit = {}
+
+    /**
+     * Saves [file] soon. Changes that pile up while a save is pending collapse into that one save,
+     * and every pending file is saved by one [flush], in a fixed order.
+     */
+    private fun write(file: File) {
+        dirty += file
+        if (flushQueued.compareAndSet(false, true)) writer.launch { flush() }
+    }
+
+    /**
+     * Saves every changed file, the uploads before the pending discards: a discard on disk must
+     * never be ahead of the cancel that made it (a cancel marks the upload first, then adds its
+     * discard). The discards are read before the uploads, so the uploads saved include the cancel
+     * of every discard saved. Under the same lock as [writeNow] (see [clearAll]).
+     */
+    @Synchronized
+    private fun flush() {
+        // Cleared before reading the states, so a change made from here on schedules another save.
+        flushQueued.set(false)
+        val discards = if (dirty.remove(discardsFile)) _discards.value else null
+        if (dirty.remove(uploadsFile) || discards != null) save(uploadsFile, UploadItem.serializer(), _uploads.value)
+        discards?.let { save(discardsFile, PendingDiscard.serializer(), it) }
+        if (dirty.remove(pendingFile)) save(pendingFile, PendingComment.serializer(), _pending.value)
+        if (dirty.remove(deviceFile)) save(deviceFile, DeviceDownload.serializer(), _device.value)
+        if (dirty.remove(downloadsFile)) save(downloadsFile, DownloadItem.serializer(), _downloads.value)
     }
 
     @Synchronized
     private fun <T> writeNow(file: File, serializer: kotlinx.serialization.KSerializer<T>, state: StateFlow<List<T>>) {
         // Read the state under the lock, so a slower writer can't save an older list over a newer one.
-        val value = state.value
+        save(file, serializer, state.value)
+    }
+
+    private fun <T> save(file: File, serializer: kotlinx.serialization.KSerializer<T>, value: List<T>) {
         runCatching {
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(AppJson.encodeToString(ListSerializer(serializer), value))
             tmp.renameTo(file)
         }
+        onSaved(file)
     }
 }

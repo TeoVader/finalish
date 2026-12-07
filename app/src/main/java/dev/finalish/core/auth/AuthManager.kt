@@ -62,8 +62,8 @@ class AuthManager(
     private val json: Json,
     /** Runs the best-effort token revocation after sign-out, which must outlive the screen. */
     private val scope: CoroutineScope,
+    private val store: SecureStore = SecureStore(context),
 ) {
-    private val store = SecureStore(context)
     private val refreshMutex = Mutex()
     /** Guards the pending sign-in (verifier, state, redirect, start), so one redirect can consume it. */
     private val pendingLock = Any()
@@ -246,11 +246,14 @@ class AuthManager(
         val revoke = if (expired || isDemo) emptyList() else listOfNotNull(store.get(K_REFRESH), store.get(K_ACCESS))
         val clientId = config.clientId
         isDemo = false
-        listOf(K_ACCESS, K_REFRESH, K_LEGACY, K_EXPIRES).forEach { store.put(it, null) }
+        // The cleanup is noted in the same edit that removes the tokens: if the app dies before
+        // the cleanup ends (or before the tokens are gone), the next start finishes it. Never
+        // signed out with the previous session's transfers left behind.
+        store.put(
+            mapOf(K_CLEANUP to "1", K_EXPIRED to if (expired) "1" else null) +
+                listOf(K_ACCESS, K_REFRESH, K_LEGACY, K_EXPIRES).associateWith { null },
+        )
         clearPendingSignIn()
-        store.put(K_EXPIRED, if (expired) "1" else null)
-        // Saved first: if the app dies before the cleanup ends, the next start finishes it.
-        store.put(K_CLEANUP, "1")
         _sessionExpired.value = expired
         _state.value = AuthState.SignedOut
         if (revoke.isNotEmpty() && clientId.isNotBlank()) {
@@ -284,9 +287,11 @@ class AuthManager(
         lateinit var job: Job
         job = cleanupScope.launch(start = CoroutineStart.LAZY) {
             previous?.join()
-            runCatching { block() }.onFailure { dev.finalish.core.util.AppLog.w("Session cleanup failed", it) }
-            // A sign-out during the run has queued another one, which clears the flag itself.
-            if (cleanupJob === job) store.put(K_CLEANUP, null)
+            val done = runCatching { block() }.onFailure { dev.finalish.core.util.AppLog.w("Session cleanup failed", it) }.isSuccess
+            // A sign-out during the run has queued another one, which clears the flag itself. Kept
+            // when the cleanup failed (e.g. the transfers couldn't all be stopped): the next start
+            // runs it again.
+            if (done && cleanupJob === job) store.put(K_CLEANUP, null)
         }
         cleanupJob = job
         job.start()
