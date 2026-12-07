@@ -4,11 +4,15 @@ import dev.finalish.core.network.FrameioApi
 import dev.finalish.core.util.runCatchingCancellable
 import java.io.IOException
 import java.util.UUID
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -75,9 +79,9 @@ internal fun UploadItem.canResume(now: Long): Boolean =
  * the upload finishes with it instead; deletes it when incomplete. Throws when Frame.io can't
  * tell, and then nothing is deleted (the upload retries).
  */
-internal suspend fun FrameioApi.completedStaleFile(item: UploadItem, now: Long): String? {
+internal suspend fun FrameioApi.completedStaleFile(item: UploadItem, now: Long, mayDelete: () -> Boolean): String? {
     val stale = item.staleRemoteFile(now) ?: return null
-    return stale.takeIf { discardIfIncomplete(item.accountId, stale) == RemoteUpload.Complete }
+    return stale.takeIf { discardIfIncomplete(item.accountId, stale, mayDelete) == RemoteUpload.Complete }
 }
 
 /** Storage accepted every part of the file on Frame.io: only noting it as done is left. */
@@ -86,6 +90,31 @@ internal val UploadItem.allPartsSent: Boolean
 
 /** A run of [UploadWorker] may write to the upload: it is the one in charge (see TransferManager.enqueueUpload). */
 internal fun UploadItem.ownedBy(runId: String): Boolean = workId == null || workId == runId
+
+/**
+ * The run of one attempt of WorkManager request [requestId]: each attempt (a retry, or a run again
+ * after the system stopped it) has its own, so an earlier attempt still finishing a part can't write
+ * into a later one (which may have created a new file on Frame.io).
+ */
+internal fun uploadRunId(requestId: String, attempt: Int): String = "$requestId#$attempt"
+
+/**
+ * Attempt [runId] of request [requestId] takes upload [id] over, when the request still has it (as
+ * claimQueued left it, or an earlier attempt of the same request) and it is neither done nor
+ * cancelled. From then on only this attempt may write. The upload as taken over, or null.
+ */
+internal fun TransferStore.adoptRun(id: String, requestId: String, runId: String): UploadItem? {
+    var adopted: UploadItem? = null
+    val ok = updateUploadIf(
+        id,
+        mine = {
+            val w = it.workId
+            (w == null || w == requestId || w.startsWith("$requestId#")) &&
+                it.state != TransferState.Done && it.state != TransferState.Cancelled
+        },
+    ) { it.copy(workId = runId).also { a -> adopted = a } }
+    return adopted.takeIf { ok }
+}
 
 /** Parts [UploadWorker] sends at the same time (see [sendParts]). */
 internal const val MAX_PARTS_IN_FLIGHT = 3
@@ -103,10 +132,22 @@ internal class UploadStopped : IOException("Upload stopped")
  * cancel can then only see the parts already under way land, never new ones, however late
  * WorkManager stops the run. [send] should itself stop mid-part on [keepGoing] (see putPart).
  */
-internal suspend fun <P> sendParts(parts: List<P>, parallel: Boolean, keepGoing: () -> Boolean, send: (P) -> Unit) {
-    fun start(part: P) {
+internal suspend fun <P> sendParts(parts: List<P>, parallel: Boolean, keepGoing: () -> Boolean, send: suspend (P) -> Unit) {
+    // Set before a failed part gives its turn back, so the part waiting for that turn doesn't start
+    // in the instant before the failure cancels the others.
+    val failed = java.util.concurrent.atomic.AtomicBoolean()
+    suspend fun start(part: P) {
+        // A part that failed cancels the others (their calls too): those waiting for their turn don't start.
+        currentCoroutineContext().ensureActive()
+        // A cancellation, not a failure: the failed part's own error is the one that surfaces.
+        if (failed.get()) throw kotlinx.coroutines.CancellationException("Another part failed")
         if (!keepGoing()) throw UploadStopped()
-        send(part)
+        try {
+            send(part)
+        } catch (t: Throwable) {
+            failed.set(true)
+            throw t
+        }
     }
     if (parallel) {
         val gate = Semaphore(MAX_PARTS_IN_FLIGHT)
@@ -139,18 +180,41 @@ internal fun UploadItem.workableBy(runId: String): Boolean =
 internal fun TransferStore.noteStopped(id: String, runId: String, state: TransferState, error: String? = null): Boolean =
     updateUploadIf(id, mine = { it.workableBy(runId) }) { it.copy(state = state, error = error) }
 
+/**
+ * Notes that part [index] of the file [remoteId] was accepted, only while run [runId] may still work
+ * on the upload and the upload is still sending that file: a run that lost it, or an earlier attempt
+ * whose file a later one replaced, writes nothing. True when it did.
+ */
+internal fun TransferStore.notePart(id: String, runId: String, remoteId: String, index: Int, doneBytes: Long): Boolean =
+    updateUploadIf(id, mine = { it.sending(runId, remoteId) }) {
+        it.copy(doneParts = (it.doneParts + index).distinct(), doneBytes = doneBytes)
+    }
+
+/** Run [runId] may still write about sending the file [remoteId] (parts, progress). */
+internal fun UploadItem.sending(runId: String, remoteId: String): Boolean = workableBy(runId) && remoteFileId == remoteId
+
 /** Start of the [UploadItem.workId] between queueing and enqueueing an upload: no run owns it. */
 internal const val PENDING_UPLOAD_WORK = "pending:"
 
+/** An upload just added, never queued nor cancelled since. */
+internal val freshUpload: (UploadItem) -> Boolean = { it.state == TransferState.Queued && it.workId == null }
+
+/** An upload the user may send again ("Retry", "Resume"). */
+internal val retryableUpload: (UploadItem) -> Boolean = { it.state == TransferState.Failed || it.state == TransferState.Cancelled }
+
 /**
  * Shows upload [id] as queued and takes it from any run (a run still stopping after a cancel, then
- * a retry, no longer owns it). Returns the unique token it leaves: only [claimQueued] with it hands
- * the upload to the new run.
+ * a retry, no longer owns it), only when [from] holds for it at that instant and it is not done:
+ * checked and changed in one step, so a late cancel check noting it done (see discardCancelledUpload)
+ * is never turned back into a new upload, a duplicate. Returns the unique token it leaves (only
+ * [claimQueued] with it hands the upload to the new run), or null when nothing was queued.
  */
-internal fun TransferStore.markQueued(id: String): String {
+internal fun TransferStore.markQueued(id: String, from: (UploadItem) -> Boolean): String? {
     val pending = PENDING_UPLOAD_WORK + UUID.randomUUID()
-    updateUpload(id) { it.copy(state = TransferState.Queued, error = null, workId = pending) }
-    return pending
+    val applied = updateUploadIf(id, mine = { it.state != TransferState.Done && from(it) }) {
+        it.copy(state = TransferState.Queued, error = null, workId = pending)
+    }
+    return pending.takeIf { applied }
 }
 
 /**
@@ -176,7 +240,10 @@ internal data class CancelledUpload(
      * app was killed may not be noted): see [discardCancelledUpload].
      */
     val remoteFileId: String?,
-)
+) {
+    /** What to check on Frame.io later (see [discardCancelledUpload]), or null when nothing. */
+    fun discard(): PendingDiscard? = remoteFileId?.let { PendingDiscard(item.id, item.accountId, it, token, System.currentTimeMillis()) }
+}
 
 /**
  * Cancels upload [id], decided on the upload as it is at that instant (a run finishing at the
@@ -208,31 +275,61 @@ internal fun TransferStore.markCancelled(id: String): CancelledUpload? {
     return CancelledUpload(item = item, token = token, remoteFileId = item.remoteFileId?.takeIf { item.remoteSource == null })
 }
 
-/** Shows upload [id] as done as [remoteId], only when [mine] holds for it at that instant. True when it did. */
+/**
+ * Shows upload [id] as done as [remoteId], only when [mine] holds for it at that instant and it is
+ * not done already: true for one caller only, so what follows an upload (watch, stack) runs once.
+ */
 internal fun TransferStore.markDone(id: String, remoteId: String, mine: (UploadItem) -> Boolean): Boolean =
-    updateUploadIf(id, mine = mine) {
+    updateUploadIf(id, mine = { it.state != TransferState.Done && mine(it) }) {
         it.copy(state = TransferState.Done, doneBytes = it.totalBytes, remoteFileId = remoteId, partUrls = null, error = null)
     }
 
 /**
- * After [cancelled] (and a grace period, see TransferManager.cancelUpload), removes the half-made
- * file it left on Frame.io once Frame.io says it is incomplete. When the file turns out complete
- * (every part went through first), it is kept and [complete] finishes the upload with it (its
- * argument marks it done; false when the upload was retried or cancelled again meanwhile). When
- * Frame.io can't tell, the file is left alone: a stray incomplete file is better than deleting a
- * finished one. [mayDelete] is asked right before the DELETE: false (e.g. signed out meanwhile)
- * leaves the file alone too.
+ * After a cancel (and a grace period, see TransferManager.cancelUpload), removes the half-made file
+ * [discard] names once Frame.io says it is incomplete. When the file turns out complete (every part
+ * went through first), it is kept and, if the upload is still as the cancel left it, [complete]
+ * finishes the upload with it (its argument marks it done; false when it was retried or cancelled
+ * again meanwhile). Nothing is asked nor deleted once [discard] is no longer saved in [store]
+ * (signed out: TransferStore.clearAll), and [mayDelete] is asked right before the DELETE too.
+ * Returns false when Frame.io can't tell (offline, server error): the file is left alone, to be
+ * asked again later; true when settled (a stray incomplete file is better than deleting a finished one).
  */
 internal suspend fun discardCancelledUpload(
     api: FrameioApi,
     store: TransferStore,
-    cancelled: CancelledUpload,
+    discard: PendingDiscard,
     mayDelete: () -> Boolean = { true },
-    complete: suspend (markDone: () -> Boolean) -> Unit = { it() },
-) {
-    val remote = cancelled.remoteFileId ?: return
-    if (!mayDelete()) return
-    val found = runCatchingCancellable { api.discardIfIncomplete(cancelled.item.accountId, remote, mayDelete) }.getOrNull()
-    if (found != RemoteUpload.Complete) return
-    complete { store.markDone(cancelled.item.id, remote) { it.workId == cancelled.token } }
+    complete: suspend (item: UploadItem, markDone: () -> Boolean) -> Unit = { _, markDone -> markDone() },
+): Boolean {
+    val current = { store.pendingDiscard(discard.token) != null && mayDelete() }
+    if (!current()) return true
+    val found = runCatchingCancellable { api.discardIfIncomplete(discard.accountId, discard.remoteFileId, current) }
+        .getOrElse { return false }
+    if (found != RemoteUpload.Complete) return true
+    val item = store.upload(discard.uploadId)?.takeIf { it.workId == discard.token } ?: return true
+    complete(item) { store.markDone(item.id, discard.remoteFileId) { it.workId == discard.token } }
+    return true
+}
+
+/**
+ * [execute] that gives up as soon as the calling coroutine is cancelled: the call is cancelled
+ * (its socket closed), so a part being sent stops mid-way instead of going on to the end. Call it
+ * on a dispatcher with other threads (Dispatchers.IO): the cancel runs on one while this one waits.
+ */
+internal suspend fun okhttp3.Call.executeCancellable(): okhttp3.Response = coroutineScope {
+    val call = this@executeCancellable
+    val finished = java.util.concurrent.atomic.AtomicBoolean()
+    val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
+        try {
+            awaitCancellation()
+        } finally {
+            if (!finished.get()) call.cancel()
+        }
+    }
+    try {
+        call.execute()
+    } finally {
+        finished.set(true)
+        canceller.cancel()
+    }
 }
