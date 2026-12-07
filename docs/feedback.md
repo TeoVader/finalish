@@ -138,7 +138,7 @@ Contents), make a new one, replace the `FEEDBACK_GITHUB_TOKEN` secret and re-run
 workflow. Until then reports wait in the app's queue and fail with a relay error after a few retries.
 
 **Pointing a build elsewhere.** The app uses the relay above by default.
-`finalish.reportRelay` (Gradle property, `local.properties` or `FINALISH_REPORTRELAY`) overrides it;
+`finalish.reportRelay` (`FINALISH_REPORTRELAY`, Gradle property or `local.properties`, in that order) overrides it;
 an empty relay leaves only "Share report".
 
 ## Testing
