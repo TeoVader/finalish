@@ -317,10 +317,11 @@ class TransferManager(
         }
         wm.cancelUniqueWork("up:$id")
         wm.cancelUniqueWork("import:$id")
-        // A local upload already created on Frame.io would stay there half-uploaded: remove it.
+        // A local upload already created on Frame.io would stay there half-uploaded: remove it,
+        // unless every part already went through (see discardCancelledUpload).
         if (remote != null) {
             scope.launch {
-                runCatching { dev.finalish.FinalishApp.container(context).api.delete(item.accountId, "files", remote) }
+                discardCancelledUpload(dev.finalish.FinalishApp.container(context).api, store, id, item.accountId, remote)
             }
         }
     }

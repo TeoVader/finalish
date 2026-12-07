@@ -17,6 +17,7 @@ import dev.finalish.R
 import dev.finalish.core.model.Asset
 import dev.finalish.core.model.MediaKind
 import dev.finalish.core.network.userMessage
+import dev.finalish.core.util.AppLog
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
@@ -347,9 +348,17 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             // Resume an interrupted upload while its presigned URLs are still fresh;
             // otherwise create the file on Frame.io (again) and start over.
             var current = store.upload(uploadId) ?: return Result.failure()
-            val fresh = current.partsCreatedAt?.let { System.currentTimeMillis() - it < RESUME_WINDOW_MS } == true
-            if (current.partUrls == null || current.remoteFileId == null || !fresh) {
-                current.remoteFileId?.takeIf { current.partUrls != null }?.let { stale -> discardRemote(item.accountId, stale) }
+            val now = System.currentTimeMillis()
+            if (!current.canResume(now)) {
+                current.staleRemoteFile(now)?.let { stale ->
+                    // Killed after the last part went through but before noting it: the file is
+                    // complete on Frame.io (maybe already commented on), so finish instead of starting over.
+                    // When Frame.io can't be asked this throws, and the upload retries without deleting.
+                    if (c.api.discardIfIncomplete(item.accountId, stale) == RemoteUpload.Complete) {
+                        AppLog.i("Upload found complete on Frame.io: not sent again")
+                        return finish(item, stale)
+                    }
+                }
                 val created = c.api.createLocalUpload(
                     item.accountId, item.folderId,
                     kotlinx.serialization.json.buildJsonObject {
@@ -415,21 +424,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     }
                 }
             }
-            c.repository.invalidateFolder(item.accountId, item.folderId)
-            store.updateOwn(uploadId) {
-                it.copy(state = TransferState.Done, doneBytes = it.totalBytes, remoteFileId = remoteId, partUrls = null)
-            }
-            if (store.stagedFile(uploadId).exists()) {
-                saveThumbnail(store.stagedFile(uploadId), item.mimeType, store.stagedThumb(uploadId))
-                    ?.let { t -> store.updateOwn(uploadId) { it.copy(thumbnailPath = t.absolutePath) } }
-                store.dropStaged(uploadId, keepThumb = true)
-            }
-            // Its project, so comments count on the right card (the check fills it in otherwise).
-            val projectId = dev.finalish.core.util.runCatchingCancellable { c.repository.folder(item.accountId, item.folderId).projectId }.getOrDefault("")
-            c.activityWatch.watchUpload(item.accountId, projectId, remoteId, item.name)
-            dev.finalish.core.notify.ActivityWatch.checkAfterUpload(applicationContext)
-            item.stackOntoId?.let { target -> stackAsNewVersion(item, target, remoteId) }
-            Result.success()
+            finish(item, remoteId)
         } catch (t: Throwable) {
             // A stop surfaces as CancellationException, or as the "Upload stopped" IOException when it
             // lands while a part is being sent.
@@ -463,9 +458,25 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         c.transfers.updateOwn(item.id) { it.copy(error = applicationContext.getString(R.string.core_transfer_not_stacked, e.userMessage(applicationContext))) }
     }
 
-    /** Removes a half-uploaded file left on Frame.io by an attempt that can no longer resume. */
-    private suspend fun discardRemote(account: String, fileId: String) {
-        runCatching { c.api.delete(account, "files", fileId) }
+    /** Every part is on Frame.io as [remoteId]: shows the upload as done and does what follows an upload. */
+    private suspend fun finish(item: UploadItem, remoteId: String): Result {
+        val uploadId = item.id
+        val store = c.transfers
+        c.repository.invalidateFolder(item.accountId, item.folderId)
+        store.updateOwn(uploadId) {
+            it.copy(state = TransferState.Done, doneBytes = it.totalBytes, remoteFileId = remoteId, partUrls = null)
+        }
+        if (store.stagedFile(uploadId).exists()) {
+            saveThumbnail(store.stagedFile(uploadId), item.mimeType, store.stagedThumb(uploadId))
+                ?.let { t -> store.updateOwn(uploadId) { it.copy(thumbnailPath = t.absolutePath) } }
+            store.dropStaged(uploadId, keepThumb = true)
+        }
+        // Its project, so comments count on the right card (the check fills it in otherwise).
+        val projectId = dev.finalish.core.util.runCatchingCancellable { c.repository.folder(item.accountId, item.folderId).projectId }.getOrDefault("")
+        c.activityWatch.watchUpload(item.accountId, projectId, remoteId, item.name)
+        dev.finalish.core.notify.ActivityWatch.checkAfterUpload(applicationContext)
+        item.stackOntoId?.let { target -> stackAsNewVersion(item, target, remoteId) }
+        return Result.success()
     }
 
     private class PartRejected(code: Int) : IOException("Upload part rejected ($code)")
@@ -506,7 +517,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
         val req = Request.Builder().url(url).put(body).header("x-amz-acl", "private").build()
         c.baseHttp.newCall(req).execute().use { resp ->
-            if (resp.code == 403) throw PartRejected(resp.code)
+            // 403: the URL expired. 404: the multipart upload is gone (completed or aborted) on storage's side.
+            if (resp.code == 403 || resp.code == 404) throw PartRejected(resp.code)
             if (!resp.isSuccessful) throw IOException("Upload part failed (${resp.code})")
         }
     }
