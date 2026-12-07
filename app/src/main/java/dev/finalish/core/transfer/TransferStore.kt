@@ -127,6 +127,24 @@ data class PendingComment(
     val attemptedAt: Long? = null,
 )
 
+/**
+ * A cancelled upload's half-made file on Frame.io, waiting for its check (see
+ * TransferManager.cancelUpload): deleted once Frame.io says it is incomplete. Saved so the check
+ * survives the app being killed or frozen; forgotten at sign-out, so the next session never acts
+ * on it.
+ */
+@Immutable
+@Serializable
+data class PendingDiscard(
+    val uploadId: String,
+    val accountId: String,
+    val remoteFileId: String,
+    /** The [UploadItem.workId] the cancel left: the upload is untouched since while it still has it. */
+    val token: String,
+    /** Required: a default is not saved (encodeDefaults is off), and would read back as the time of reading. */
+    val cancelledAt: Long,
+)
+
 /** Persistent, observable state of downloads, uploads and offline comments. */
 class TransferStore(root: File) {
     val offlineDir = File(root, "offline").apply { mkdirs() }
@@ -135,6 +153,10 @@ class TransferStore(root: File) {
     private val pendingFile = File(root, "pending_comments.json")
     private val deviceFile = File(root, "device_downloads.json")
     private val stagingDir = File(root, "upload-staging")
+    private val discardsFile = File(root, "pending_discards.json")
+
+    /** Held while uploads and pending discards are cleared together, or a discard is added. */
+    private val sessionLock = Any()
 
     /** Private copy of a shared file an upload reads from (see TransferManager.stage). */
     fun stagedFile(uploadId: String): File = File(stagingDir.apply { mkdirs() }, uploadId)
@@ -227,12 +249,51 @@ class TransferStore(root: File) {
         if (persist) write(uploadsFile, UploadItem.serializer(), _uploads)
     }
 
+    /**
+     * Applies [block] to upload [id] only when [mine] holds for it, checked and changed in one
+     * atomic step (no other writer can slip in between). True when it did.
+     */
+    fun updateUploadIf(id: String, persist: Boolean = true, mine: (UploadItem) -> Boolean, block: (UploadItem) -> UploadItem): Boolean {
+        var applied = false
+        _uploads.update { list ->
+            applied = false
+            list.map { if (it.id == id && mine(it)) block(it).also { applied = true } else it }
+        }
+        if (applied && persist) write(uploadsFile, UploadItem.serializer(), _uploads)
+        return applied
+    }
+
     /** Forgets these finished, failed or cancelled uploads; active ones are kept. */
     fun clearUploads(ids: Set<String>) {
         val cleared = _uploads.value.filter { it.id in ids && it.state != TransferState.Running && it.state != TransferState.Queued }
         cleared.forEach { dropStaged(it.id) }
         _uploads.update { list -> list.filterNot { u -> cleared.any { it.id == u.id } } }
         write(uploadsFile, UploadItem.serializer(), _uploads)
+    }
+
+    // ---- Cancelled uploads' files to check ------------------------------------
+
+    private val _discards = MutableStateFlow(read(discardsFile, PendingDiscard.serializer()))
+
+    fun pendingDiscards(): List<PendingDiscard> = _discards.value
+
+    fun pendingDiscard(token: String): PendingDiscard? = _discards.value.firstOrNull { it.token == token }
+
+    /**
+     * Saves [discard], only while its upload is still listed as the cancel left it: checked and
+     * added in one step with [clearAll], so a cancel landing during a sign-out never leaves an entry
+     * for the next session. True when it did.
+     */
+    fun addDiscard(discard: PendingDiscard): Boolean = synchronized(sessionLock) {
+        if (upload(discard.uploadId)?.workId != discard.token) return false
+        _discards.update { list -> list.filterNot { it.token == discard.token } + discard }
+        write(discardsFile, PendingDiscard.serializer(), _discards)
+        true
+    }
+
+    fun removeDiscard(token: String) {
+        _discards.update { list -> list.filterNot { it.token == token } }
+        write(discardsFile, PendingDiscard.serializer(), _discards)
     }
 
     // ---- Offline comments ----------------------------------------------------
@@ -255,18 +316,28 @@ class TransferStore(root: File) {
 
     // ---- Sign-out ------------------------------------------------------------
 
-    /** Forgets every transfer and queued comment and deletes offline copies and staged files. */
+    /**
+     * Forgets every transfer and queued comment and deletes offline copies and staged files. Saved
+     * before returning (call off the main thread): the end of the session is noted right after, and
+     * the app killed in between must not read the previous session's uploads and discards back. A
+     * save queued earlier can't bring them back either: it saves the lists as they are when it runs.
+     */
     fun clearAll() {
         _downloads.value = emptyList()
-        _uploads.value = emptyList()
+        synchronized(sessionLock) {
+            _uploads.value = emptyList()
+            _discards.value = emptyList()
+        }
         _pending.value = emptyList()
         _device.value = emptyList()
-        write(deviceFile, DeviceDownload.serializer(), _device)
-        offlineDir.listFiles()?.forEach { it.deleteRecursively() }
+        // The discards first: they are what could delete a file on Frame.io.
+        writeNow(discardsFile, PendingDiscard.serializer(), _discards)
+        writeNow(uploadsFile, UploadItem.serializer(), _uploads)
+        writeNow(pendingFile, PendingComment.serializer(), _pending)
+        writeNow(deviceFile, DeviceDownload.serializer(), _device)
+        writeNow(downloadsFile, DownloadItem.serializer(), _downloads)
+        offlineDir.listFiles()?.forEach { if (it != downloadsFile) it.deleteRecursively() }
         stagingDir.deleteRecursively()
-        write(downloadsFile, DownloadItem.serializer(), _downloads)
-        write(uploadsFile, UploadItem.serializer(), _uploads)
-        write(pendingFile, PendingComment.serializer(), _pending)
     }
 
     // ---- IO ------------------------------------------------------------------

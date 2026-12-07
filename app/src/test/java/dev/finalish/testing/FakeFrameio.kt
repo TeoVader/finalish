@@ -63,7 +63,8 @@ class FakeFrameio(cacheDir: File) {
         }
         .build()
 
-    val repository = FrameioRepository(Network.api(client), JsonCache(cacheDir))
+    val api = Network.api(client)
+    val repository = FrameioRepository(api, JsonCache(cacheDir))
 
     companion object {
         /** A list response: `{"data": [...], "links": {"next": null}}`. */

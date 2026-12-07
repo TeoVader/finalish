@@ -89,7 +89,7 @@ class AppContainer(val context: Context) {
      * Files already saved to Download or Pictures stay. Runs off the main thread; a new sign-in
      * waits for it ([AuthManager.awaitSessionCleanup]).
      */
-    internal fun endSession() {
+    internal suspend fun endSession() {
         runCatching { transferManager.signOut() }.onFailure { dev.finalish.core.util.AppLog.w("Clearing transfers failed", it) }
         runCatching { activityWatch.clearAll() }
         runCatching { clearCaches() }

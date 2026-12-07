@@ -17,17 +17,12 @@ import dev.finalish.R
 import dev.finalish.core.model.Asset
 import dev.finalish.core.model.MediaKind
 import dev.finalish.core.network.userMessage
+import dev.finalish.core.util.AppLog
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
@@ -323,9 +318,19 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
      * must not overwrite the new run's state or progress. See TransferManager.enqueueUpload.
      */
     private fun TransferStore.updateOwn(uploadId: String, persist: Boolean = true, block: (UploadItem) -> UploadItem) =
-        updateUpload(uploadId, persist) { if (owns(it)) block(it) else it }
+        updateUploadIf(uploadId, persist, mine = { owns(it) }, block = block)
 
-    private fun owns(item: UploadItem) = item.workId == null || item.workId == id.toString()
+    /** This attempt of this request (see uploadRunId): computed once, as every store read checks it. */
+    private val runId = uploadRunId(id.toString(), params.runAttemptCount)
+
+    // A cancel leaves a workId no run has (see markCancelled): from then on this run writes nothing.
+    private fun owns(item: UploadItem) = item.ownedBy(runId)
+
+    /** Upload [uploadId] as it is now, while this run may still work on it (see [workableBy]); else null. */
+    private fun stillMine(uploadId: String) = c.transfers.upload(uploadId)?.takeIf { it.workableBy(runId) }
+
+    /** This run may go on sending upload [uploadId]: not stopped, and still its own. */
+    private fun keepGoing(uploadId: String) = !isStopped && stillMine(uploadId) != null
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
         inputData.getString(KEY_UPLOAD)?.let { UploadBatch.join(it, c.transfers) }
@@ -335,9 +340,13 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val uploadId = inputData.getString(KEY_UPLOAD) ?: return Result.failure()
         val store = c.transfers
-        val item = store.upload(uploadId) ?: return Result.failure()
-        // Superseded by a newer run of the same upload: leave it to that one.
-        if (!owns(item)) return Result.success()
+        store.upload(uploadId) ?: return Result.failure()
+        // The session this run started in: a sign-out since means its files are no longer ours to delete.
+        val session = c.transferManager.session()
+        // Superseded by a newer run of the same upload, cancelled, or already done (a run stopped
+        // after noting it done, then retried by WorkManager): nothing to send. Otherwise this attempt
+        // takes it over, and an earlier attempt still finishing a part writes nothing from here on.
+        val item = store.adoptRun(uploadId, id.toString(), runAttemptCount) { isStopped } ?: return Result.success()
         // After a restart the in-memory batch is empty: rejoin it, so the notification keeps progress and Cancel.
         UploadBatch.join(uploadId, store)
         runCatching { setForeground(UploadBatch.notification(applicationContext, store, id)) }
@@ -346,10 +355,21 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         return try {
             // Resume an interrupted upload while its presigned URLs are still fresh;
             // otherwise create the file on Frame.io (again) and start over.
-            var current = store.upload(uploadId) ?: return Result.failure()
-            val fresh = current.partsCreatedAt?.let { System.currentTimeMillis() - it < RESUME_WINDOW_MS } == true
-            if (current.partUrls == null || current.remoteFileId == null || !fresh) {
-                current.remoteFileId?.takeIf { current.partUrls != null }?.let { stale -> discardRemote(item.accountId, stale) }
+            // Read again: it may have been cancelled while the notification was set up.
+            var current = stillMine(uploadId) ?: return Result.success()
+            val now = System.currentTimeMillis()
+            if (!current.canResume(now)) {
+                // Killed after the last part went through but before noting it: the file is
+                // complete on Frame.io (maybe already commented on), so finish instead of starting over.
+                // When Frame.io can't be asked this throws, and the upload retries without deleting.
+                // Deleted only while still this run's, in the session it started in.
+                val mayDelete = { stillMine(uploadId) != null && c.transferManager.isSession(session) }
+                c.api.completedStaleFile(current, now, mayDelete)?.let { stale ->
+                    AppLog.i("Upload found complete on Frame.io: not sent again")
+                    return finish(item, stale)
+                }
+                // Cancelled or signed out while Frame.io was asked: create nothing.
+                if (stillMine(uploadId) == null || !c.transferManager.isSession(session)) return Result.success()
                 val created = c.api.createLocalUpload(
                     item.accountId, item.folderId,
                     kotlinx.serialization.json.buildJsonObject {
@@ -359,19 +379,35 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         })
                     },
                 ).data
-                store.updateOwn(uploadId) {
+                val noted = store.updateOwn(uploadId) {
                     it.copy(
                         remoteFileId = created.id, partUrls = created.uploadUrls, partsCreatedAt = System.currentTimeMillis(),
                         remoteMediaType = created.mediaType, doneParts = emptyList(),
                     )
                 }
-                current = store.upload(uploadId) ?: return Result.failure()
+                if (!noted) {
+                    // Cancelled (or retried) while the file was being created: nothing else knows of
+                    // it. No part was sent, so it can't be complete (unless it has none): remove it,
+                    // unless signed out meanwhile (the next session never deletes this one's files).
+                    if (created.uploadUrls.isNotEmpty()) {
+                        c.transferManager.inSession(session) {
+                            dev.finalish.core.util.runCatchingCancellable { c.api.delete(item.accountId, "files", created.id) }
+                        }
+                    }
+                    return Result.success()
+                }
+                // Cancelled right after (the cancel then forgot the file, and removes it).
+                current = stillMine(uploadId) ?: return Result.success()
             }
-            val remoteId = current.remoteFileId!!
-            val urls = current.partUrls!!
+            val remoteId = current.remoteFileId ?: return Result.success()
+            val urls = current.partUrls ?: return Result.success()
             val already = current.doneParts.toSet()
             val resumedBytes = urls.withIndex().filter { it.index in already }.sumOf { it.value.size }
-            store.updateOwn(uploadId) { it.copy(state = TransferState.Running, error = null, doneBytes = resumedBytes) }
+            val running = store.updateUploadIf(uploadId, mine = { it.sending(runId, remoteId) }) {
+                it.copy(state = TransferState.Running, error = null, doneBytes = resumedBytes)
+            }
+            // Cancelled meanwhile: send nothing (the cancel deals with the file).
+            if (!running) return Result.success()
             val contentType = current.remoteMediaType ?: item.mimeType
             val uri = item.uri.toUri()
             val sent = AtomicLong(resumedBytes)
@@ -382,74 +418,55 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val parts = urls.mapIndexed { i, part -> Triple(i, offset, part).also { offset += part.size } }
                 .filter { it.first !in already }
             val partSource = PartSource(applicationContext.contentResolver, uri).also { source = it }
-            fun send(index: Int, start: Long, part: dev.finalish.core.model.UploadUrl) {
-                putPart(partSource, start, part.size, part.url, contentType) { delta ->
+            val goOn = { keepGoing(uploadId) }
+            suspend fun send(index: Int, start: Long, part: dev.finalish.core.model.UploadUrl) {
+                putPart(partSource, start, part.size, part.url, contentType, goOn) { delta ->
                     val total = sent.addAndGet(delta)
                     val now = System.currentTimeMillis()
                     if (now - lastReport > 300) {
                         lastReport = now
-                        store.updateOwn(uploadId, persist = false) { it.copy(doneBytes = total) }
+                        store.updateUploadIf(uploadId, persist = false, mine = { it.sending(runId, remoteId) }) { it.copy(doneBytes = total) }
                         if (now - lastNotify > 700) {
                             lastNotify = now
                             setForegroundAsync(UploadBatch.notification(applicationContext, store, id))
                         }
                     }
                 }
-                // Part accepted: remember it so a later attempt skips it.
-                store.updateOwn(uploadId) { it.copy(doneParts = (it.doneParts + index).distinct(), doneBytes = sent.get()) }
+                // Part accepted: remember it so a later attempt skips it. Not ours any more (cancelled
+                // meanwhile, or a later attempt sends another file): stop everything, no further part may start.
+                if (!store.notePart(uploadId, runId, remoteId, index, sent.get())) throw UploadStopped()
             }
-            if (partSource.seekable) {
-                // A real file: each part opens its own descriptor at its offset, three at a time.
-                val gate = Semaphore(3)
-                coroutineScope {
-                    parts.map { (index, start, part) ->
-                        async(Dispatchers.IO) { gate.withPermit { send(index, start, part) } }
-                    }.awaitAll()
-                }
-            } else {
-                // A pipe (e.g. a cloud provider streaming the file): one stream, read once, part after part.
-                withContext(Dispatchers.IO) {
-                    for ((index, start, part) in parts) {
-                        ensureActive()
-                        send(index, start, part)
-                    }
-                }
-            }
-            c.repository.invalidateFolder(item.accountId, item.folderId)
-            store.updateOwn(uploadId) {
-                it.copy(state = TransferState.Done, doneBytes = it.totalBytes, remoteFileId = remoteId, partUrls = null)
-            }
-            if (store.stagedFile(uploadId).exists()) {
-                saveThumbnail(store.stagedFile(uploadId), item.mimeType, store.stagedThumb(uploadId))
-                    ?.let { t -> store.updateOwn(uploadId) { it.copy(thumbnailPath = t.absolutePath) } }
-                store.dropStaged(uploadId, keepThumb = true)
-            }
-            // Its project, so comments count on the right card (the check fills it in otherwise).
-            val projectId = dev.finalish.core.util.runCatchingCancellable { c.repository.folder(item.accountId, item.folderId).projectId }.getOrDefault("")
-            c.activityWatch.watchUpload(item.accountId, projectId, remoteId, item.name)
-            dev.finalish.core.notify.ActivityWatch.checkAfterUpload(applicationContext)
-            item.stackOntoId?.let { target -> stackAsNewVersion(item, target, remoteId) }
-            Result.success()
+            // A real file: each part opens its own descriptor at its offset, a few at a time. A pipe
+            // (e.g. a cloud provider streaming the file): one stream, read once, part after part.
+            sendParts(parts, parallel = partSource.seekable, keepGoing = goOn) { (index, start, part) -> send(index, start, part) }
+            finish(item, remoteId)
         } catch (t: Throwable) {
-            // A stop surfaces as CancellationException, or as the "Upload stopped" IOException when it
-            // lands while a part is being sent.
-            if (t is kotlinx.coroutines.CancellationException || isStopped) {
+            // Cancelled, retried by a newer run, cleared, or done (stopped while finishing it, after
+            // it was noted done): this run writes nothing, and must not run again.
+            if (stillMine(uploadId) == null) {
+                if (t is kotlinx.coroutines.CancellationException) throw t
+                return Result.success()
+            }
+            // A stop surfaces as CancellationException, or as UploadStopped when it lands while a part
+            // is being sent.
+            if (t is kotlinx.coroutines.CancellationException || t is UploadStopped || isStopped) {
                 // Only the store knows whether the user cancelled (TransferManager.cancelUpload marks it
-                // first); before Android 12 the stop reason can't tell a system stop from a cancel.
-                store.updateOwn(uploadId) { if (it.state == TransferState.Cancelled) it else it.copy(state = TransferState.Queued) }
+                // first, and noteStopped leaves it); before Android 12 the stop reason can't tell a system
+                // stop from a cancel.
+                store.noteStopped(uploadId, runId, TransferState.Queued)
                 if (t is kotlinx.coroutines.CancellationException) throw t
                 return Result.retry()
             }
             if (t is PartRejected) {
                 // Expired/invalid presigned URL: drop it so the next attempt starts fresh.
-                store.updateOwn(uploadId) { it.copy(partsCreatedAt = 0) }
+                store.updateUploadIf(uploadId, mine = { it.workableBy(runId) }) { it.copy(partsCreatedAt = 0) }
             }
             // Network drops are common on mobile: keep retrying (with backoff) and resume each time.
-            if (runAttemptCount < 8 && t.isTransient()) {
-                store.updateOwn(uploadId) { it.copy(state = TransferState.Queued, error = null) }
+            if (worthRetrying(runAttemptCount, t)) {
+                store.noteStopped(uploadId, runId, TransferState.Queued)
                 Result.retry()
             } else {
-                store.updateOwn(uploadId) { it.copy(state = TransferState.Failed, error = t.userMessage(applicationContext)) }
+                store.noteStopped(uploadId, runId, TransferState.Failed, t.userMessage(applicationContext))
                 Result.failure()
             }
         } finally {
@@ -457,27 +474,36 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         }
     }
 
-    /** "As new version of…" once uploaded; the upload stays in the folder (and says so) if that fails. */
-    private suspend fun stackAsNewVersion(item: UploadItem, targetId: String, uploadedId: String) {
-        val e = stackUpload(applicationContext, item, targetId, uploadedId) ?: return
-        c.transfers.updateOwn(item.id) { it.copy(error = applicationContext.getString(R.string.core_transfer_not_stacked, e.userMessage(applicationContext))) }
+    /**
+     * Every part is on Frame.io as [remoteId]: shows the upload as done and does what follows an
+     * upload, unless this run no longer owns it (cancelled, or retried by a newer run): then the
+     * upload, its staged copy and what follows are left to whoever has it now.
+     */
+    private suspend fun finish(item: UploadItem, remoteId: String): Result {
+        val store = c.transfers
+        completeUpload(
+            applicationContext, item, remoteId,
+            markDone = { store.markDone(item.id, remoteId) { owns(it) && it.state != TransferState.Cancelled } },
+            update = { block -> store.updateOwn(item.id, block = block) },
+        )
+        return Result.success()
     }
 
-    /** Removes a half-uploaded file left on Frame.io by an attempt that can no longer resume. */
-    private suspend fun discardRemote(account: String, fileId: String) {
-        runCatching { c.api.delete(account, "files", fileId) }
-    }
+    /** Storage refused a part: its presigned URL expired (403), or the multipart upload is gone (404). */
+    internal class PartRejected(code: Int) : IOException("Upload part rejected ($code)")
 
-    private class PartRejected(code: Int) : IOException("Upload part rejected ($code)")
-
-    private fun putPart(
+    private suspend fun putPart(
         source: PartSource,
         start: Long,
         size: Long,
         url: String,
         contentType: String,
+        keepGoingNow: () -> Boolean,
         onBytes: (Long) -> Unit,
     ) {
+        // Also stops when this part's coroutine is cancelled (a sibling part failed, or the run stopped).
+        val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+        val keepGoing = { job?.isActive != false && keepGoingNow() }
         // OkHttp may send the body again (connection retry): count each byte once.
         var counted = 0L
         val body = object : RequestBody() {
@@ -488,12 +514,15 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     onBytes(-counted)
                     counted = 0
                 }
+                // Cancelled before (or between) attempts: don't start sending this part.
+                if (!keepGoing()) throw UploadStopped()
                 source.read(start) { stream ->
                     val buf = ByteArray(128 * 1024)
                     var remaining = size
                     while (remaining > 0) {
-                        // A cancelled upload stops sending instead of finishing parts in flight.
-                        if (isStopped) throw IOException("Upload stopped")
+                        // A cancelled upload stops sending instead of finishing parts in flight: checked on
+                        // the store too, as WorkManager stops the run only a moment after the cancel.
+                        if (!keepGoing()) throw UploadStopped()
                         val n = stream.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
                         if (n < 0) break
                         sink.write(buf, 0, n)
@@ -505,8 +534,10 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             }
         }
         val req = Request.Builder().url(url).put(body).header("x-amz-acl", "private").build()
-        c.baseHttp.newCall(req).execute().use { resp ->
-            if (resp.code == 403) throw PartRejected(resp.code)
+        // Cancelled with the coroutine: the part stops at once instead of being sent to the end.
+        c.baseHttp.newCall(req).executeCancellable().use { resp ->
+            // 403: the URL expired. 404: the multipart upload is gone (completed or aborted) on storage's side.
+            if (resp.code == 403 || resp.code == 404) throw PartRejected(resp.code)
             if (!resp.isSuccessful) throw IOException("Upload part failed (${resp.code})")
         }
     }
@@ -515,7 +546,66 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         const val KEY_UPLOAD = "upload"
         /** Presigned part URLs are short-lived; only resume within this window. */
         const val RESUME_WINDOW_MS = 6L * 60 * 60 * 1000
+        /** Times an upload is tried again after a transient failure before it shows as failed. */
+        const val MAX_RETRIES = 8
+
+        /** Run [runAttemptCount] (0 for the first) failed with [t]: true to try again later, false to give up. */
+        internal fun worthRetrying(runAttemptCount: Int, t: Throwable): Boolean = runAttemptCount < MAX_RETRIES && t.isTransient()
     }
+}
+
+/**
+ * After a cancel's grace period, checks the half-made file the cancelled upload left on Frame.io and
+ * removes it once Frame.io says it is incomplete (see TransferManager.cancelUpload and runDiscard).
+ */
+class DiscardWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        val token = inputData.getString(KEY_TOKEN) ?: return Result.failure()
+        val settled = FinalishApp.container(applicationContext).transferManager.runDiscard(token, runAttemptCount)
+        return if (settled) Result.success() else Result.retry()
+    }
+
+    companion object {
+        const val KEY_TOKEN = "token"
+    }
+}
+
+/**
+ * Every part of [item] is on Frame.io as [remoteId]. [markDone] shows the upload as done, and is
+ * false when it is no longer the caller's (cancelled, or retried meanwhile): then nothing else is
+ * done, as its staged copy and file may belong to a newer run. Otherwise does what follows an
+ * upload: keeps a thumbnail and drops the private copy, watches the file for comments and stacks
+ * it ("As new version of…"). [update] writes to the upload only while it is still the caller's.
+ * Shared by [UploadWorker] and a cancel that turned out too late (see discardCancelledUpload).
+ */
+internal suspend fun completeUpload(
+    context: Context,
+    item: UploadItem,
+    remoteId: String,
+    markDone: () -> Boolean,
+    update: ((UploadItem) -> UploadItem) -> Unit,
+): Boolean {
+    val c = FinalishApp.container(context)
+    val store = c.transfers
+    // Before it shows as done, so a folder refreshing on that gets the new file.
+    c.repository.invalidateFolder(item.accountId, item.folderId)
+    if (!markDone()) return false
+    if (store.stagedFile(item.id).exists()) {
+        saveThumbnail(store.stagedFile(item.id), item.mimeType, store.stagedThumb(item.id))
+            ?.let { t -> update { it.copy(thumbnailPath = t.absolutePath) } }
+        store.dropStaged(item.id, keepThumb = true)
+    }
+    // Its project, so comments count on the right card (the check fills it in otherwise).
+    val projectId = dev.finalish.core.util.runCatchingCancellable { c.repository.folder(item.accountId, item.folderId).projectId }.getOrDefault("")
+    c.activityWatch.watchUpload(item.accountId, projectId, remoteId, item.name)
+    dev.finalish.core.notify.ActivityWatch.checkAfterUpload(context)
+    // "As new version of…"; the upload stays in the folder (and says so) if that fails.
+    item.stackOntoId?.let { target ->
+        stackUpload(context, item, target, remoteId)?.let { e ->
+            update { it.copy(error = context.getString(R.string.core_transfer_not_stacked, e.userMessage(context))) }
+        }
+    }
+    return true
 }
 
 /**
