@@ -281,6 +281,7 @@ class ComponentsScreenshotTest {
     }
 
     /** The launcher icons for "Matching app icon", one per accent (as the adaptive icon's 66% safe zone). */
+    @OptIn(coil3.annotation.ExperimentalCoilApi::class)
     @Test fun projectCovers() = snap("project_covers") {
         // Preview handler: each fake URL draws as a flat colour instead of loading.
         val colors = mapOf("a" to 0xFF3D4F7A, "b" to 0xFFC9B48E, "c" to 0xFFB84A4A, "d" to 0xFF9BD36A, "e" to 0xFFCFC6B8)
