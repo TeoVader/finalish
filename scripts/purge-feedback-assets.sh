@@ -73,16 +73,18 @@ gh issue list --repo "$REPO" --state all --limit 100000 \
   --json number,state,closedAt,body \
   --jq ".[] | [.number, .state, (.closedAt // \"\"), ([.body // \"\" | scan(\"${FOLDER_RE}\")] | unique | join(\" \")), (if (.body // \"\" | test(\"${APP_MARKER_RE}\")) then 1 else 0 end)] | @tsv" \
   > "$WORK/issues.tsv"
-
-# Closed before the cutoff but written by hand: never deleted by age.
-awk -F'\t' -v cutoff="$BEFORE" '$2 == "CLOSED" && $3 != "" && substr($3, 1, 10) < cutoff && $5 != 1 { print $1 }' \
-  "$WORK/issues.tsv" > "$WORK/manual-issues.txt"
+[ "$(wc -l < "$WORK/issues.tsv")" -lt 100000 ] || die "issue list hit --limit 100000; refusing to guess which folders are orphaned"
 
 # Issues to delete: in-app reports closed before the cutoff, plus the requested ones.
 {
   awk -F'\t' -v cutoff="$BEFORE" '$2 == "CLOSED" && $3 != "" && substr($3, 1, 10) < cutoff && $5 == 1 { print $1 }' "$WORK/issues.tsv"
   for n in "${REQUESTED_ISSUES[@]}"; do echo "$n"; done
 } | sort -nu > "$WORK/expired-issues.txt"
+
+# Closed before the cutoff but written by hand: never deleted by age (only when named with --issue).
+awk -F'\t' -v cutoff="$BEFORE" \
+  'FILENAME == ARGV[1] { gone[$1] = 1; next } !($1 in gone) && $2 == "CLOSED" && $3 != "" && substr($3, 1, 10) < cutoff && $5 != 1 { print $1 }' \
+  "$WORK/expired-issues.txt" "$WORK/issues.tsv" > "$WORK/manual-issues.txt"
 for n in "${REQUESTED_ISSUES[@]}"; do
   grep -q "^${n}"$'\t' "$WORK/issues.tsv" || die "issue #$n not found in $REPO"
 done
@@ -94,12 +96,12 @@ git -C "$WORK/assets" log --format= --name-only HEAD -- reports/ \
   | grep -oE "^${FOLDER_RE}" | sort -u > "$WORK/history-folders.txt" || true
 
 # Folders still linked from an issue that stays.
-awk -F'\t' 'NR == FNR { gone[$1] = 1; next } !($1 in gone) { n = split($4, f, " "); for (i = 1; i <= n; i++) print f[i] }' \
+awk -F'\t' 'FILENAME == ARGV[1] { gone[$1] = 1; next } !($1 in gone) { n = split($4, f, " "); for (i = 1; i <= n; i++) print f[i] }' \
   "$WORK/expired-issues.txt" "$WORK/issues.tsv" | sort -u > "$WORK/kept-folders.txt"
 
 {
   # Folders of the expiring issues.
-  awk -F'\t' 'NR == FNR { gone[$1] = 1; next } ($1 in gone) { n = split($4, f, " "); for (i = 1; i <= n; i++) print f[i] }' \
+  awk -F'\t' 'FILENAME == ARGV[1] { gone[$1] = 1; next } ($1 in gone) { n = split($4, f, " "); for (i = 1; i <= n; i++) print f[i] }' \
     "$WORK/expired-issues.txt" "$WORK/issues.tsv"
   # Folders no issue links to (the issue was deleted, or never created), uploaded before the cutoff.
   comm -23 "$WORK/history-folders.txt" "$WORK/kept-folders.txt" \
