@@ -77,8 +77,10 @@ delete issues), `git` and [`git-filter-repo`](https://github.com/newren/git-filt
    ```bash
    scripts/purge-feedback-assets.sh
    ```
-   - issues closed more than 11 months ago (`--months N` or `--before YYYY-MM-DD` to change the
-     cutoff);
+   - in-app reports closed more than 11 months ago (`--months N` or `--before YYYY-MM-DD` to change
+     the cutoff). A report is an issue whose body ends with the relay's `_Sent from the in-app
+     reporter._` line; issues written by hand are never deleted by age (the dry run counts the ones
+     it keeps), only when named with `--issue`;
    - the `reports/<date>-<id>/` folders those issues link to;
    - folders no issue links to (the issue was deleted, or creating it failed after the upload) that
      were uploaded before the cutoff, including folders that are only left in the history.
@@ -138,7 +140,7 @@ Contents), make a new one, replace the `FEEDBACK_GITHUB_TOKEN` secret and re-run
 workflow. Until then reports wait in the app's queue and fail with a relay error after a few retries.
 
 **Pointing a build elsewhere.** The app uses the relay above by default.
-`finalish.reportRelay` (Gradle property, `local.properties` or `FINALISH_REPORTRELAY`) overrides it;
+`finalish.reportRelay` (`FINALISH_REPORTRELAY`, Gradle property or `local.properties`, in that order) overrides it;
 an empty relay leaves only "Share report".
 
 ## Testing

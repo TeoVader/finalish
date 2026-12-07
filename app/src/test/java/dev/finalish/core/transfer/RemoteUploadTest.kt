@@ -113,7 +113,7 @@ class RemoteUploadTest : ViewModelTest() {
     }
 
     @Test fun `a network drop while asking deletes nothing and is retried`() = runBlocking {
-        frameio.drop(status)
+        frameio.offline(status)
         try {
             frameio.api.discardIfIncomplete("acc", "r1")
             fail("expected the drop to surface")
@@ -277,7 +277,7 @@ class RemoteUploadTest : ViewModelTest() {
         }
         frameio.on(status, data("""{"id":"r1"}"""))
         discardCancelledUpload(frameio.api, store, c) { fail("not complete") }
-        frameio.drop(status)
+        frameio.offline(status)
         discardCancelledUpload(frameio.api, store, c) { fail("not complete") }
         assertFalse(deleted())
         assertEquals(TransferState.Cancelled, store.upload("u1")!!.state)

@@ -15,10 +15,13 @@ val localProps = Properties().apply {
     if (f.exists()) f.inputStream().use { load(it) }
 }
 
+// Environment variables (FINALISH_*, e.g. CI secrets) win over Gradle properties and
+// local.properties, so a value on a developer machine never ends up in a CI build. An empty
+// variable counts as unset.
 fun config(name: String): String =
-    (project.findProperty(name) as String?)
+    System.getenv(name.uppercase().replace('.', '_'))?.takeIf { it.isNotEmpty() }
+        ?: (project.findProperty(name) as String?)
         ?: localProps.getProperty(name)
-        ?: System.getenv(name.uppercase().replace('.', '_'))
         ?: ""
 
 val allowDebugSignedRelease = config("finalish.allowDebugSignedRelease") == "true"
