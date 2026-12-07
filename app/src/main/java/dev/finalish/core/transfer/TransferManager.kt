@@ -368,8 +368,9 @@ class TransferManager(
     }
 
     /**
-     * Work that may delete a file on Frame.io (see runDiscard, [inSession]), running now: [signOut]
-     * stops it and waits for it.
+     * Work of the session running now: what may delete a file on Frame.io (see runDiscard,
+     * [inSession]) or queue uploads (a folder upload, see [sessionWork]). [signOut] stops it and
+     * waits for it.
      */
     private val sessionJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
 
@@ -395,8 +396,8 @@ class TransferManager(
     }
 
     /**
-     * Runs [block] (a check that may delete a file this session made, see completedStaleFile) as
-     * work of the session: a [signOut] landing meanwhile stops it and waits for it. Unlike
+     * Runs [block] (a check that may delete a file this session made, see completedStaleFile, or a
+     * folder upload queuing its files, see FolderUploadWorker) as work of the session: a [signOut] landing meanwhile stops it and waits for it. Unlike
      * [inSession] it stops with its caller (a worker stopped by WorkManager). Listed before [block]
      * runs, so [block] only has to check the session right before its DELETE.
      */
@@ -489,6 +490,11 @@ class TransferManager(
             step { folderUploadJobDir(context).deleteRecursively() }
             step { heldFolders.clear() }
         } finally {
+            // Work of the session that started during the steps above (a folder upload WorkManager
+            // started before its job was deleted, a check reading the session after the first bump)
+            // is stopped and awaited before the transfers are cleared, so it can't add to them after.
+            sessionEpoch.incrementAndGet()
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { stopDiscards() }
             // Forgets the saved discards with the uploads, in one step: a cancel landing from here on
             // finds nothing to cancel, and one that landed meanwhile can no longer save its discard.
             store.clearAll()
