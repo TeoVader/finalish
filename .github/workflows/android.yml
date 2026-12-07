@@ -99,6 +99,8 @@ jobs:
 
       # The Adobe client ID goes only into tagged releases: on a public repository the APK artifacts of
       # every push are downloadable, and Adobe allows public distribution only once the app is approved.
+      # The repository holds no client ID (gradle.properties has none), so the debug APK and manual
+      # runs are built without one; these variables take precedence over any Gradle property.
       - name: Build release
         if: env.HAS_KEY == 'true' && env.RELEASE == 'true'
         env:
