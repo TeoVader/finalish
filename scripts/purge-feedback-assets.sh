@@ -9,7 +9,9 @@
 #   scripts/purge-feedback-assets.sh [--repo owner/name] [--months 11] [--before YYYY-MM-DD]
 #                                    [--issue N]... [--folder reports/<date>-<id>]... [--apply]
 #
-#   --months N    reports whose issue was closed more than N months ago expire (default 11)
+#   --months N    reports whose issue was closed more than N months ago expire (default 11). Only
+#                 issues the relay created expire (body ending with the in-app reporter marker);
+#                 issues written by hand are never deleted unless named with --issue
 #   --before D    use this cutoff date instead of --months
 #   --issue N     also purge this issue and its attachments now (a deletion request), even if open
 #   --folder P    also purge this attachment folder now
@@ -27,6 +29,9 @@ APPLY=0
 REQUESTED_ISSUES=()
 REQUESTED_FOLDERS=()
 FOLDER_RE='reports/[0-9]{4}-[0-9]{2}-[0-9]{2}-[0-9a-f]+'
+# Last line of every issue the relay creates (relay/src/worker.js, issueBody). Labels are no use
+# here: the relay's `bug`/`enhancement` are also put on issues written by hand.
+APP_MARKER_RE='(^|\\n)_Sent from the in-app reporter\\._\\s*$'
 
 die() { echo "error: $*" >&2; exit 1; }
 
@@ -60,17 +65,22 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 echo "Repository: $REPO, branch: $BRANCH"
-echo "Cutoff: issues closed before $BEFORE (and unreferenced folders uploaded before it)"
+echo "Cutoff: in-app reports closed before $BEFORE (and unreferenced folders uploaded before it)"
 
 # number <TAB> state <TAB> closedAt <TAB> space-separated folders linked from the body
+#   <TAB> 1 if the in-app reporter created the issue, else 0
 gh issue list --repo "$REPO" --state all --limit 100000 \
   --json number,state,closedAt,body \
-  --jq ".[] | [.number, .state, (.closedAt // \"\"), ([.body // \"\" | scan(\"${FOLDER_RE}\")] | unique | join(\" \"))] | @tsv" \
+  --jq ".[] | [.number, .state, (.closedAt // \"\"), ([.body // \"\" | scan(\"${FOLDER_RE}\")] | unique | join(\" \")), (if (.body // \"\" | test(\"${APP_MARKER_RE}\")) then 1 else 0 end)] | @tsv" \
   > "$WORK/issues.tsv"
 
-# Issues to delete: closed before the cutoff, plus the requested ones.
+# Closed before the cutoff but written by hand: never deleted by age.
+awk -F'\t' -v cutoff="$BEFORE" '$2 == "CLOSED" && $3 != "" && substr($3, 1, 10) < cutoff && $5 != 1 { print $1 }' \
+  "$WORK/issues.tsv" > "$WORK/manual-issues.txt"
+
+# Issues to delete: in-app reports closed before the cutoff, plus the requested ones.
 {
-  awk -F'\t' -v cutoff="$BEFORE" '$2 == "CLOSED" && $3 != "" && substr($3, 1, 10) < cutoff { print $1 }' "$WORK/issues.tsv"
+  awk -F'\t' -v cutoff="$BEFORE" '$2 == "CLOSED" && $3 != "" && substr($3, 1, 10) < cutoff && $5 == 1 { print $1 }' "$WORK/issues.tsv"
   for n in "${REQUESTED_ISSUES[@]}"; do echo "$n"; done
 } | sort -nu > "$WORK/expired-issues.txt"
 for n in "${REQUESTED_ISSUES[@]}"; do
@@ -108,6 +118,9 @@ if [ -s "$WORK/shared.txt" ]; then
 fi
 
 echo
+if [ -s "$WORK/manual-issues.txt" ]; then
+  echo "Keeping $(wc -l < "$WORK/manual-issues.txt") old closed issues not sent from the in-app reporter (use --issue to delete one)."
+fi
 echo "Issues to delete ($(wc -l < "$WORK/expired-issues.txt")):"
 sed 's/^/  #/' "$WORK/expired-issues.txt"
 echo "Folders to purge from the history of $BRANCH ($(wc -l < "$WORK/purge-folders.txt")):"
