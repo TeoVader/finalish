@@ -155,12 +155,15 @@ class LoginViewModel(app: Application, private val auth: AuthManager) : AndroidV
             return
         }
         _state.value = _state.value.copy(error = null)
+        // Built first: the loopback listener only accepts the redirect carrying this attempt's state.
+        val authorizeUri = auth.buildAuthorizeUri()
+        val expectedState = authorizeUri.getQueryParameter("state").orEmpty()
         if (cfg.isLoopback) {
             val previous = loopbackJob
             loopbackJob = viewModelScope.launch {
                 // A second "Sign in": the old listener must let go of the port before this one binds it.
                 previous?.cancelAndJoin()
-                runCatching { LoopbackReceiver.awaitRedirect(cfg.redirectUri) }
+                runCatching { LoopbackReceiver.awaitRedirect(cfg.redirectUri, expectedState) }
                     .onSuccess { complete(it) }
                     .onFailure {
                         if (it is kotlinx.coroutines.CancellationException) throw it
@@ -178,7 +181,7 @@ class LoginViewModel(app: Application, private val auth: AuthManager) : AndroidV
             .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
             .setShowTitle(true)
             .build()
-        tab.launchUrl(context, auth.buildAuthorizeUri())
+        tab.launchUrl(context, authorizeUri)
     }
 
     private fun complete(uri: Uri) {

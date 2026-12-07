@@ -9,7 +9,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * misbehaving server can't keep it going forever. An empty page with a new cursor doesn't: more
  * items can follow it, and stopping there would leave files out of a folder download. Still, one
  * pass reads at most [maxPages] pages: a server handing out ever-new cursors (with empty pages)
- * can't keep it calling forever.
+ * can't keep it calling forever. With [failAtPageCap], reaching that cap with more pages left
+ * throws [PageCapException] instead of returning a short list, for callers that must not leave
+ * items out silently (a folder download).
  */
 suspend fun <T> allPages(
     first: suspend () -> PageEnvelope<T>,
@@ -17,6 +19,7 @@ suspend fun <T> allPages(
     partial: suspend (List<T>) -> Unit = {},
     limit: Int = 2_000,
     maxPages: Int = MAX_PAGES,
+    failAtPageCap: Boolean = false,
 ): List<T> {
     var page = first()
     val items = page.data.toMutableList()
@@ -25,7 +28,10 @@ suspend fun <T> allPages(
     while (items.size < limit) {
         val after = page.links?.next?.let(::afterCursor) ?: break
         if (!cursors.add(after)) break
-        if (pages >= maxPages) break
+        if (pages >= maxPages) {
+            if (failAtPageCap) throw PageCapException(maxPages, items.size)
+            break
+        }
         pages++
         partial(items.toList())
         page = next(after)
@@ -33,6 +39,10 @@ suspend fun <T> allPages(
     }
     return items
 }
+
+/** A listing stopped at [pages] pages ([items] items read) with more left on the server. */
+class PageCapException(val pages: Int, val items: Int) :
+    IllegalStateException("Listing stopped after $pages pages ($items items): more items were left")
 
 /** Pages one [allPages] pass reads at most (60-100 items each, so well above its item limits). */
 const val MAX_PAGES = 100
