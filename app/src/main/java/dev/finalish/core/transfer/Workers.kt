@@ -346,7 +346,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         // Superseded by a newer run of the same upload, cancelled, or already done (a run stopped
         // after noting it done, then retried by WorkManager): nothing to send. Otherwise this attempt
         // takes it over, and an earlier attempt still finishing a part writes nothing from here on.
-        val item = store.adoptRun(uploadId, id.toString(), runId) ?: return Result.success()
+        val item = store.adoptRun(uploadId, id.toString(), runAttemptCount) { isStopped } ?: return Result.success()
         // After a restart the in-memory batch is empty: rejoin it, so the notification keeps progress and Cancel.
         UploadBatch.join(uploadId, store)
         runCatching { setForeground(UploadBatch.notification(applicationContext, store, id)) }
@@ -389,8 +389,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                     // Cancelled (or retried) while the file was being created: nothing else knows of
                     // it. No part was sent, so it can't be complete (unless it has none): remove it,
                     // unless signed out meanwhile (the next session never deletes this one's files).
-                    if (created.uploadUrls.isNotEmpty() && c.transferManager.isSession(session)) {
-                        withContext(kotlinx.coroutines.NonCancellable) {
+                    if (created.uploadUrls.isNotEmpty()) {
+                        c.transferManager.inSession(session) {
                             dev.finalish.core.util.runCatchingCancellable { c.api.delete(item.accountId, "files", created.id) }
                         }
                     }

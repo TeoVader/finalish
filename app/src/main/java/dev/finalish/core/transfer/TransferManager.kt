@@ -343,7 +343,7 @@ class TransferManager(
     internal suspend fun runDiscard(token: String, attempt: Int): Boolean {
         val session = sessionEpoch.get()
         val job = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
-        job?.let { discards += it }
+        job?.let { sessionJobs += it }
         try {
             val discard = store.pendingDiscard(token) ?: return true
             val settled = discardCancelledUpload(
@@ -361,12 +361,36 @@ class TransferManager(
             if (sessionEpoch.get() == session) store.removeDiscard(token)
             return true
         } finally {
-            job?.let { discards -= it }
+            job?.let { sessionJobs -= it }
         }
     }
 
-    /** Running checks of cancelled uploads' files (see runDiscard), stopped by [signOut]. */
-    private val discards = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
+    /**
+     * Work that may delete a file on Frame.io (see runDiscard, [inSession]), running now: [signOut]
+     * stops it and waits for it.
+     */
+    private val sessionJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<kotlinx.coroutines.Job>()
+
+    /**
+     * Runs [block] (a DELETE of a file this session made) to its end even if the caller is cancelled
+     * (a worker stopped by the cancel that left the file), unless the session [session] has ended:
+     * then nothing runs, and a [signOut] landing meanwhile stops it and waits for it. Returns once it
+     * is over.
+     */
+    internal suspend fun inSession(session: Int, block: suspend () -> Unit) {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val me = kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]!!
+            // Listed before the session is checked: a sign-out from here on stops it.
+            sessionJobs += me
+            try {
+                if (isSession(session)) block()
+            } finally {
+                sessionJobs -= me
+            }
+        }
+        job.start()
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { job.join() }
+    }
 
     /** Bumped by [signOut]: work started in an earlier session must not act on the account signed in since. */
     private val sessionEpoch = java.util.concurrent.atomic.AtomicInteger()
@@ -437,7 +461,7 @@ class TransferManager(
     }
 
     private suspend fun stopDiscards() {
-        val pending = discards.toList()
+        val pending = sessionJobs.toList()
         pending.forEach { it.cancel() }
         kotlinx.coroutines.withTimeoutOrNull(5_000) { pending.forEach { it.join() } }
     }

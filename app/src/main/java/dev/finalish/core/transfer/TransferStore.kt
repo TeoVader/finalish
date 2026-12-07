@@ -316,7 +316,12 @@ class TransferStore(root: File) {
 
     // ---- Sign-out ------------------------------------------------------------
 
-    /** Forgets every transfer and queued comment and deletes offline copies and staged files. */
+    /**
+     * Forgets every transfer and queued comment and deletes offline copies and staged files. Saved
+     * before returning (call off the main thread): the end of the session is noted right after, and
+     * the app killed in between must not read the previous session's uploads and discards back. A
+     * save queued earlier can't bring them back either: it saves the lists as they are when it runs.
+     */
     fun clearAll() {
         _downloads.value = emptyList()
         synchronized(sessionLock) {
@@ -325,13 +330,14 @@ class TransferStore(root: File) {
         }
         _pending.value = emptyList()
         _device.value = emptyList()
-        write(deviceFile, DeviceDownload.serializer(), _device)
-        offlineDir.listFiles()?.forEach { it.deleteRecursively() }
+        // The discards first: they are what could delete a file on Frame.io.
+        writeNow(discardsFile, PendingDiscard.serializer(), _discards)
+        writeNow(uploadsFile, UploadItem.serializer(), _uploads)
+        writeNow(pendingFile, PendingComment.serializer(), _pending)
+        writeNow(deviceFile, DeviceDownload.serializer(), _device)
+        writeNow(downloadsFile, DownloadItem.serializer(), _downloads)
+        offlineDir.listFiles()?.forEach { if (it != downloadsFile) it.deleteRecursively() }
         stagingDir.deleteRecursively()
-        write(downloadsFile, DownloadItem.serializer(), _downloads)
-        write(uploadsFile, UploadItem.serializer(), _uploads)
-        write(pendingFile, PendingComment.serializer(), _pending)
-        write(discardsFile, PendingDiscard.serializer(), _discards)
     }
 
     // ---- IO ------------------------------------------------------------------

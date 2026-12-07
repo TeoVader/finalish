@@ -99,17 +99,24 @@ internal fun UploadItem.ownedBy(runId: String): Boolean = workId == null || work
 internal fun uploadRunId(requestId: String, attempt: Int): String = "$requestId#$attempt"
 
 /**
- * Attempt [runId] of request [requestId] takes upload [id] over, when the request still has it (as
+ * Attempt [attempt] of request [requestId] takes upload [id] over, when the request still has it (as
  * claimQueued left it, or an earlier attempt of the same request) and it is neither done nor
- * cancelled. From then on only this attempt may write. The upload as taken over, or null.
+ * cancelled. From then on only this attempt may write. Never taken back by an earlier attempt that
+ * gets here late (WorkManager counts every start of a request, retries, system stops and process
+ * death included, so a later attempt always has a higher number), nor by one already [stopped]:
+ * the later attempt that has it would otherwise find it gone and leave it queued with no run.
+ * The upload as taken over, or null.
  */
-internal fun TransferStore.adoptRun(id: String, requestId: String, runId: String): UploadItem? {
+internal fun TransferStore.adoptRun(id: String, requestId: String, attempt: Int, stopped: () -> Boolean = { false }): UploadItem? {
+    val runId = uploadRunId(requestId, attempt)
     var adopted: UploadItem? = null
     val ok = updateUploadIf(
         id,
         mine = {
             val w = it.workId
-            (w == null || w == requestId || w.startsWith("$requestId#")) &&
+            val laterThanOwner = w == null || w == requestId ||
+                (w.startsWith("$requestId#") && (w.removePrefix("$requestId#").toIntOrNull() ?: Int.MAX_VALUE) < attempt)
+            laterThanOwner && !stopped() &&
                 it.state != TransferState.Done && it.state != TransferState.Cancelled
         },
     ) { it.copy(workId = runId).also { a -> adopted = a } }
@@ -290,7 +297,8 @@ internal fun TransferStore.markDone(id: String, remoteId: String, mine: (UploadI
  * went through first), it is kept and, if the upload is still as the cancel left it, [complete]
  * finishes the upload with it (its argument marks it done; false when it was retried or cancelled
  * again meanwhile). Nothing is asked nor deleted once [discard] is no longer saved in [store]
- * (signed out: TransferStore.clearAll), and [mayDelete] is asked right before the DELETE too.
+ * (signed out: TransferStore.clearAll), and [mayDelete] is asked right before the DELETE too;
+ * nor deleted while an upload still names the file.
  * Returns false when Frame.io can't tell (offline, server error): the file is left alone, to be
  * asked again later; true when settled (a stray incomplete file is better than deleting a finished one).
  */
@@ -303,7 +311,10 @@ internal suspend fun discardCancelledUpload(
 ): Boolean {
     val current = { store.pendingDiscard(discard.token) != null && mayDelete() }
     if (!current()) return true
-    val found = runCatchingCancellable { api.discardIfIncomplete(discard.accountId, discard.remoteFileId, current) }
+    // An upload still names the file (e.g. the app was killed before the cancel was saved, and the
+    // upload came back queued to resume into it): it is in use, never deleted.
+    val unused = { store.uploads.value.none { it.remoteFileId == discard.remoteFileId } }
+    val found = runCatchingCancellable { api.discardIfIncomplete(discard.accountId, discard.remoteFileId) { current() && unused() } }
         .getOrElse { return false }
     if (found != RemoteUpload.Complete) return true
     val item = store.upload(discard.uploadId)?.takeIf { it.workId == discard.token } ?: return true
@@ -316,20 +327,30 @@ internal suspend fun discardCancelledUpload(
  * (its socket closed), so a part being sent stops mid-way instead of going on to the end. Call it
  * on a dispatcher with other threads (Dispatchers.IO): the cancel runs on one while this one waits.
  */
-internal suspend fun okhttp3.Call.executeCancellable(): okhttp3.Response = coroutineScope {
-    val call = this@executeCancellable
-    val finished = java.util.concurrent.atomic.AtomicBoolean()
-    val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
-        try {
-            awaitCancellation()
-        } finally {
-            if (!finished.get()) call.cancel()
-        }
-    }
+internal suspend fun okhttp3.Call.executeCancellable(): okhttp3.Response {
+    val call = this
+    var response: okhttp3.Response? = null
     try {
-        call.execute()
-    } finally {
-        finished.set(true)
-        canceller.cancel()
+        return coroutineScope {
+            val finished = java.util.concurrent.atomic.AtomicBoolean()
+            val canceller = launch(start = CoroutineStart.UNDISPATCHED) {
+                try {
+                    awaitCancellation()
+                } finally {
+                    if (!finished.get()) call.cancel()
+                }
+            }
+            try {
+                call.execute().also { response = it }
+            } finally {
+                finished.set(true)
+                canceller.cancel()
+            }
+        }
+    } catch (t: Throwable) {
+        // Cancelled just as the answer came: coroutineScope throws instead of returning it, so
+        // nobody else would close it.
+        response?.close()
+        throw t
     }
 }
