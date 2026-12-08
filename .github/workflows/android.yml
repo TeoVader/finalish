@@ -120,7 +120,8 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: finalish-apks
-          retention-days: 7
+          # 1 giorno: basta al job publish; lo spazio di Actions del piano è solo 0,5 GB
+          retention-days: 1
           path: app/build/outputs/apk/**/*.apk
 
       # The App Bundle Play asks for; kept out of the GitHub release, which ships the APK.
@@ -128,7 +129,7 @@ jobs:
         if: env.HAS_KEY == 'true' && env.RELEASE == 'true'
         with:
           name: finalish-bundle
-          retention-days: 30
+          retention-days: 3
           path: app/build/outputs/bundle/release/*.aab
 
   publish:
