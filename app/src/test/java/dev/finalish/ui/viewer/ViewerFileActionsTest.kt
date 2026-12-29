@@ -82,4 +82,34 @@ class ViewerFileActionsTest : ViewModelTest() {
         player.setVolume(false)
         assertFalse(player.muted)
     }
+
+    @Test fun `fileLoaded is true only after a fresh error-free file response`() {
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on("GET accounts/acc/files/pdf-ok", FakeFrameio.data("""{"id":"pdf-ok","type":"file","name":"Brief.pdf","media_type":"application/pdf"}"""))
+        frameio.on("GET accounts/acc/files/pdf-ok/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/pdf-ok/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+        val container = FinalishApp.container(app)
+        val okVm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { PlayerController(app) }
+
+        okVm.bind("acc", "pdf-ok", "file")
+        val loadedState = awaitValue(okVm.state) { it.fileLoaded }
+        assertTrue(loadedState.fileLoaded)
+
+        // Offline / network error must not mark fileLoaded = true (avoids false "Downloads disabled").
+        frameio.offline("GET accounts/acc/files/pdf-offline")
+        frameio.on("GET accounts/acc/files/pdf-offline/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/pdf-offline/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+        frameio.repository.stash(Asset(id = "pdf-offline", name = "Brief.pdf", mediaType = "application/pdf"))
+        val offlineVm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { PlayerController(app) }
+
+        offlineVm.bind("acc", "pdf-offline", "file")
+        val offlineState = awaitValue(offlineVm.state) { !it.loading }
+        assertFalse(offlineState.fileLoaded)
+    }
 }

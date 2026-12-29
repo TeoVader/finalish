@@ -171,7 +171,8 @@ internal fun MediaArea(
                             )
                         } else OtherStage(
                             file, Modifier.fillMaxSize(), onOpenWith = openWith, onDownload = download,
-                            downloadsDisabled = !canDownload, onOpenOnFrameio = openOnFrameio,
+                            downloadsDisabled = !state.access.download || (state.fileLoaded && !canDownload),
+                            onOpenOnFrameio = openOnFrameio,
                         )
                     }
                 }

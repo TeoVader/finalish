@@ -68,6 +68,7 @@ fun OfficeStage(
     val original = file.mediaLinks?.original?.let { it.downloadUrl ?: it.inlineUrl }
     val unavailable = offlinePath == null && original == null && (!canDownload || fileLoaded)
     val doc by produceState<Result<OfficeDoc>?>(null, file.id, offlinePath, original != null, unavailable) {
+        value = null
         if (original == null && offlinePath == null && !unavailable) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {

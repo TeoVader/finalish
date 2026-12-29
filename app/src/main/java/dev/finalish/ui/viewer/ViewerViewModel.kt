@@ -212,7 +212,7 @@ class ViewerViewModel(
                 _state.update {
                     it.copy(
                         loading = r.loading && r.data == null,
-                        fileLoaded = !r.loading,
+                        fileLoaded = !r.loading && r.error == null && r.data != null && r.data.media.mediaLinks?.withoutUrls != true,
                         error = if (r.data == null) r.error else null,
                     )
                 }
