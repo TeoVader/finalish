@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/hero.png" alt="Final(ish): video review on Android, an unofficial Frame.io client" width="100%">
+  <img src="docs/images/hero.png" alt="Final(ish): video review on Android, an unofficial app for Frame.io" width="100%">
 </p>
 
 <p align="center">
@@ -13,9 +13,9 @@
 
 # Final(ish)
 
-*Open source. Native. Unofficial Frame.io client.*
+*Open source. Native. Unofficial app for Frame.io.*
 
-**A free, open-source, unofficial [Frame.io](https://frame.io) client for Android.**
+**A free, open-source, unofficial app for [Frame.io](https://frame.io) on Android.**
 Review videos, leave time-coded comments, approve versions and share review links from your Android phone
 or tablet. Built with Kotlin, Jetpack Compose and Media3, designed to feel fast and look great.
 Website: [teovader.github.io/finalish](https://teovader.github.io/finalish/) ·
@@ -26,7 +26,7 @@ Download: [Google Play](https://play.google.com/store/apps/details?id=dev.finali
   <a href="https://play.google.com/store/apps/details?id=dev.finalish"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Get it on Google Play" height="80"></a>
 </p>
 
-Frame.io has no official Android app (as of November 2026). Final(ish) brings the Frame.io review workflow to
+Frame.io has no official Android app (as of December 2026). Final(ish) brings the Frame.io review workflow to
 Android phones and tablets, using the official Frame.io **V4** API.
 
 **Which Frame.io accounts work.** Final(ish) uses the Frame.io V4 API and signs in with an Adobe ID.
@@ -99,7 +99,7 @@ to link them to an Adobe ID.
 - **Phones and tablets**: on wide screens the tab bar becomes a side bar and lists keep a readable width.
 - **Six languages**: English, Italiano, Deutsch, Español, Français and Português (Brasil), switchable in Settings.
 - **Report bugs** by shaking the phone: logs are sanitised and the screenshot is only attached if you turn it on.
-- **Try it first** in demo mode, no account needed. Works on every Frame.io plan, Free included.
+- **Try it first** in demo mode, no account needed. Works on personal Free, Pro and Team plans (company or school Enterprise / Federated ID accounts need Adobe review or admin approval).
 
 The full list, area by area: [docs/features.md](docs/features.md).
 
@@ -139,7 +139,7 @@ Or build it yourself with JDK 21 and the Android SDK:
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/
 ```
 
-A debug build needs your own free Adobe Developer credential to sign in (or use demo mode, no account needed).
+Local and debug builds sign in out of the box using the OAuth Native App client ID committed in `gradle.properties` (or use demo mode, no account needed); register your own free Adobe Developer credential if you maintain a fork or distribute your own build.
 Setup, release signing, tests and the code layout: [docs/building.md](docs/building.md).
 
 ## How this was built

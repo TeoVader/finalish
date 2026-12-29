@@ -1,6 +1,6 @@
 Application non officielle. Final(ish) n'est ni affiliée à Adobe ou Frame.io, ni approuvée ou sponsorisée par eux. Adobe et Frame.io sont des marques déposées ou des marques commerciales d'Adobe aux États-Unis et/ou dans d'autres pays.
 
-Final(ish) est un client Frame.io gratuit et open source pour smartphones et tablettes Android. Frame.io n'a pas d'application Android officielle (novembre 2026) : Final(ish) apporte la revue vidéo de Frame.io sur Android, pour que monteurs, producteurs et clients revoient les montages, commentent au timecode et valident les versions où qu'ils soient.
+Final(ish) est une app pour Frame.io gratuite et open source pour smartphones et tablettes Android. Frame.io n'a pas d'application Android officielle (décembre 2026) : Final(ish) apporte la revue vidéo de Frame.io sur Android, pour que monteurs, producteurs et clients revoient les montages, commentent au timecode et valident les versions où qu'ils soient.
 
 REVUE
 • Lecteur précis à l'image près avec timecode, vitesse de 0,25× à 2×, boucle, vraies résolutions jusqu'en 4K et picture-in-picture
@@ -21,13 +21,13 @@ ENVOI ET TÉLÉCHARGEMENT
 ET AUSSI
 • Notifications des nouveaux commentaires, mentions et liens de partage ouverts, sans serveur
 • Recherche dans tout le compte
-• Compatible avec toutes les offres Frame.io, y compris Free
+• Compatible avec les offres personnelles Free, Pro et Team (les comptes Enterprise d'entreprise ou d'établissement scolaire nécessitent la validation d'Adobe ou l'approbation d'un administrateur)
 • Smartphones et tablettes, en portrait et en paysage
 • Français, anglais, italien, allemand, espagnol et portugais (Brésil)
 • Mode démo : essayez l'application sans compte
 
 Connectez-vous avec votre propre Adobe ID ; un compte Frame.io existant (V4) est nécessaire.
-Les comptes Adobe d'entreprise ou d'établissement scolaire (Enterprise ou Federated ID) ne peuvent pas encore se connecter dans certains cas.
+Les comptes Enterprise et Federated ID sont bloqués par Adobe tant que l'app n'est pas validée ou approuvée par un administrateur.
 
 Pour ouvrir les liens Frame.io dans l'application, activez « Liens Frame.io » dans Paramètres › Autorisations de l'application.
 

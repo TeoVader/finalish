@@ -1,1 +1,1 @@
-Cliente não oficial do Frame.io para Android: revise vídeos, comente no timecode
+App não oficial para Frame.io no Android: revise vídeos e comente no timecode
