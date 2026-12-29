@@ -6,8 +6,8 @@ GitHub credential ships in the app. Same design as the relay behind bambuddy-mob
 1. When the report form opens, the app asks `POST /challenge` for a signed ticket and solves its
    proof of work (about a second) while the user writes.
 2. On Send, the app posts `POST /report` (multipart: the report JSON plus screenshot, logs and any
-   attached images or recordings, up to 10 MB each and 20 MB in all). It retries in the background
-   until it goes through.
+   attached images or recordings, up to 10 files, 10 MB each and 20 MB in all). It retries in the
+   background until it goes through.
 3. The relay stores the files on the `feedback-assets` branch (an orphan branch, never mixed with
    the code) under `reports/<date>-<id>/`, each with its own name (`clip.mp4`, `clip-2.mp4`), and
    opens the issue with the screenshot inline, links to the rest, the device, the
@@ -57,9 +57,12 @@ Repository secrets (Settings → Secrets and variables → Actions):
 | `FEEDBACK_GITHUB_TOKEN` | GitHub fine-grained token on the feedback repository only: **Issues** and **Contents** read & write |
 
 Then run the "Report relay" workflow (it also runs on every push to `relay/`). It deploys, sets the
-token, generates the ticket-signing secret on the first run and prints the relay URL. The app's
-default is `https://finalish-report-relay.<subdomain>.workers.dev`; `finalish.reportRelay` (gradle
-property, `local.properties` or `FINALISH_REPORTRELAY`) overrides it.
+token, generates the ticket-signing secret on the first run and prints the relay URL (of the form
+`https://finalish-report-relay.<subdomain>.workers.dev`). `app/build.gradle.kts` reads the URL from
+`FINALISH_REPORTRELAY` (environment variable) or `finalish.reportRelay` (Gradle property or
+`local.properties`): in local builds it is empty by default, so the app falls back to "Share
+report"; official and CI builds configure it through the repository variable `FINALISH_REPORTRELAY`
+(Settings → Secrets and variables → Actions → Variables).
 
 The relay used to keep its counters in a Workers KV namespace (`RELAY`). It no longer uses it: once
 the new version is deployed, the namespace can be deleted from the Cloudflare dashboard (Storage &
