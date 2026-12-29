@@ -373,4 +373,7 @@
     <string name="settings_account_people">Personnes du compte</string>
     <string name="home_share_in_upload_started">Envoi démarré</string>
     <string name="home_share_in_view_transfers">Voir</string>
+    <string name="home_filter_projects">Filtrer les projets</string>
+    <string name="home_filter_projects_hint">Filtrer les projets et espaces de travail…</string>
+    <string name="home_no_projects_match">Aucun projet ne correspond à « %1$s ».</string>
 </resources>

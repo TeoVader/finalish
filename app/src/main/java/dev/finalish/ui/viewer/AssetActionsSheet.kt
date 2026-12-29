@@ -86,6 +86,7 @@ fun AssetActionsSheet(
     state: ViewerState,
     vm: ViewerViewModel,
     onNewShare: () -> Unit,
+    onNewShareVersion: () -> Unit = onNewShare,
     onVersions: () -> Unit,
     onMove: () -> Unit,
     onCopy: () -> Unit = {},
@@ -99,6 +100,9 @@ fun AssetActionsSheet(
 ) {
     val context = LocalContext.current
     var page by remember { mutableStateOf(ActionsPage.Main) }
+    var shareSingleVersion by remember { mutableStateOf(false) }
+    val isStack = vm.onStack && state.versions.size > 1
+    val vNum = state.versionNumber.coerceAtLeast(1)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -122,10 +126,24 @@ fun AssetActionsSheet(
                         Header(file, state)
                         // Mockup: three quick actions as tiles, everything else in grouped rows.
                         Row(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                            if (access.share) QuickTile(Icons.Rounded.Link, stringResource(R.string.viewer_action_share), Modifier.weight(1f)) { onDismiss(); onNewShare() }
-                            if (downloadable) QuickTile(Icons.Rounded.FileDownload, stringResource(R.string.viewer_action_download), Modifier.weight(1f)) { vm.saveToDevice(); onDismiss() }
+                            if (access.share) QuickTile(
+                                Icons.Rounded.Link,
+                                if (isStack) stringResource(R.string.viewer_action_share_stack) else stringResource(R.string.viewer_action_share),
+                                Modifier.weight(1f),
+                            ) { onDismiss(); onNewShare() }
+                            if (downloadable) QuickTile(
+                                Icons.Rounded.FileDownload,
+                                if (isStack) stringResource(R.string.viewer_action_download_version, vNum) else stringResource(R.string.viewer_action_download),
+                                Modifier.weight(1f),
+                            ) { vm.saveToDevice(); onDismiss() }
                             if (state.offlinePath != null || downloadable) QuickTile(
-                                Icons.Rounded.DownloadForOffline, if (state.offlinePath != null) stringResource(R.string.viewer_action_offline_done) else stringResource(R.string.viewer_action_offline), Modifier.weight(1f),
+                                Icons.Rounded.DownloadForOffline,
+                                when {
+                                    state.offlinePath != null -> stringResource(R.string.viewer_action_offline_done)
+                                    isStack -> stringResource(R.string.viewer_action_offline_version, vNum)
+                                    else -> stringResource(R.string.viewer_action_offline)
+                                },
+                                Modifier.weight(1f),
                             ) {
                                 if (state.offlinePath != null) vm.removeOffline() else vm.downloadForOffline()
                                 onDismiss()
@@ -135,7 +153,13 @@ fun AssetActionsSheet(
                             Text(stringResource(R.string.viewer_msg_downloads_disabled), Modifier.padding(16.dp))
                         }
                         if (access.share) Group {
-                            ActionRow(Icons.Rounded.AddLink, stringResource(R.string.viewer_action_add_to_existing_share), chevron = true) { page = ActionsPage.Shares }
+                            if (isStack) {
+                                ActionRow(Icons.Rounded.Link, stringResource(R.string.viewer_action_share_version, vNum)) { onDismiss(); onNewShareVersion() }
+                                ActionRow(Icons.Rounded.AddLink, stringResource(R.string.viewer_action_add_stack_to_share), chevron = true) { shareSingleVersion = false; page = ActionsPage.Shares }
+                                ActionRow(Icons.Rounded.AddLink, stringResource(R.string.viewer_action_add_version_to_share, vNum), chevron = true) { shareSingleVersion = true; page = ActionsPage.Shares }
+                            } else {
+                                ActionRow(Icons.Rounded.AddLink, stringResource(R.string.viewer_action_add_to_existing_share), chevron = true) { shareSingleVersion = false; page = ActionsPage.Shares }
+                            }
                         }
                         if (state.versions.size > 1 || access.manage || onCompareTake != null) Group {
                             if (state.versions.size > 1) {
@@ -151,9 +175,9 @@ fun AssetActionsSheet(
                                 ActionRow(Icons.Rounded.Image, stringResource(R.string.viewer_action_save_frame)) { onDownloadStill(); onDismiss() }
                             }
                             if (access.manage) {
-                                ActionRow(Icons.AutoMirrored.Rounded.DriveFileMove, stringResource(R.string.viewer_action_move_to)) { onDismiss(); onMove() }
-                                ActionRow(Icons.Rounded.ContentCopy, stringResource(R.string.viewer_action_copy_to)) { onDismiss(); onCopy() }
-                                ActionRow(Icons.Rounded.LibraryAdd, stringResource(R.string.viewer_action_duplicate)) { vm.duplicate(); onDismiss() }
+                                ActionRow(Icons.AutoMirrored.Rounded.DriveFileMove, stringResource(if (isStack) R.string.viewer_action_move_stack_to else R.string.viewer_action_move_to)) { onDismiss(); onMove() }
+                                ActionRow(Icons.Rounded.ContentCopy, stringResource(if (isStack) R.string.viewer_action_copy_stack_to else R.string.viewer_action_copy_to)) { onDismiss(); onCopy() }
+                                ActionRow(Icons.Rounded.LibraryAdd, stringResource(if (isStack) R.string.viewer_action_duplicate_stack else R.string.viewer_action_duplicate)) { vm.duplicate(); onDismiss() }
                             }
                             ActionRow(Icons.Rounded.FolderOpen, stringResource(R.string.viewer_action_show_in_project)) { onDismiss(); onViewInProject() }
                             ActionRow(Icons.AutoMirrored.Rounded.Send, stringResource(R.string.viewer_action_send_link)) {
@@ -163,7 +187,7 @@ fun AssetActionsSheet(
                         }
                         if (access.manage) {
                             Group {
-                                ActionRow(Icons.Rounded.DriveFileRenameOutline, stringResource(R.string.viewer_action_rename)) { onDismiss(); onRename() }
+                                ActionRow(Icons.Rounded.DriveFileRenameOutline, stringResource(if (isStack) R.string.viewer_action_rename_stack else R.string.viewer_action_rename)) { onDismiss(); onRename() }
                             }
                             // A stack can't be deleted through the API (only on the web).
                             if (vm.boundType != "version_stack") Group {
@@ -187,7 +211,7 @@ fun AssetActionsSheet(
                         dev.finalish.ui.shares.SharesPicker(
                             shares = shares,
                             onPick = { share ->
-                                vm.addToShare(share)
+                                vm.addToShare(share, singleVersion = shareSingleVersion)
                                 onDismiss()
                             },
                             onBack = { page = ActionsPage.Main },

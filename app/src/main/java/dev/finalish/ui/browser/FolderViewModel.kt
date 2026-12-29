@@ -90,7 +90,14 @@ class FolderViewModel(
 
     private val _filters = MutableStateFlow(
         saved.get<ArrayList<String>>("fieldFilters").orEmpty().mapNotNull { e ->
-            e.split('\u0000').takeIf { it.size == 3 }?.let { (f, op, v) -> FilterOp.entries.find { it.name == op }?.let { FieldFilter(f, it, v) } }
+            val parts = e.split('\u0000')
+            when (parts.size) {
+                3 -> FilterOp.entries.find { it.name == parts[1] }?.let { FieldFilter(parts[0], it, parts[2]) }
+                5 -> FilterOp.entries.find { it.name == parts[1] }?.let {
+                    FieldFilter(parts[0], it, parts[2], displayValue = parts[3].ifEmpty { null }, fieldType = parts[4])
+                }
+                else -> null
+            }
         },
     )
 
@@ -98,7 +105,11 @@ class FolderViewModel(
         viewModelScope.launch { _filter.collect { saved["filter"] = it } }
         viewModelScope.launch { _kind.collect { saved["kind"] = it.name } }
         viewModelScope.launch {
-            _filters.collect { list -> saved["fieldFilters"] = ArrayList(list.map { "${it.field}\u0000${it.op.name}\u0000${it.value}" }) }
+            _filters.collect { list ->
+                saved["fieldFilters"] = ArrayList(
+                    list.map { "${it.field}\u0000${it.op.name}\u0000${it.value}\u0000${it.displayValue.orEmpty()}\u0000${it.fieldType}" },
+                )
+            }
         }
     }
     /** Field filters ("Bitrate greater than 20"); for this visit only, like the official Filters. */
@@ -114,27 +125,93 @@ class FolderViewModel(
 
     /** Subfolders' files for "Flatten folders" (null until loaded or when off). */
     private val _flat = MutableStateFlow<List<Asset>?>(null)
+    private val _flatTruncated = MutableStateFlow(false)
     private var flatJob: Job? = null
     val flattening: StateFlow<Boolean> = combine(settings, _flat) { s, f -> s.flattenFolders && f == null }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
 
+    /** True when the listing hit a pagination cap (2,000 items in folder or 40 folders / 500 files flattened). */
+    val truncated: StateFlow<Boolean> = combine(settings, _remote, _flatTruncated) { s, r, flatTrunc ->
+        if (s.flattenFolders) flatTrunc else r.truncated
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), false)
+
+    private val _people = MutableStateFlow<List<dev.finalish.core.model.User>>(emptyList())
+    private var peopleProject = ""
+
+    /** Loads project members once so user metadata filters can offer real names and userIds. */
+    fun loadPeople(projectId: String) {
+        if (account.isBlank() || projectId.isBlank() || projectId == peopleProject) return
+        peopleProject = projectId
+        viewModelScope.launch {
+            runCatching { repo.members(account, "projects", projectId).map { it.user }.filter { it.id != null } }
+                .onSuccess { _people.value = it }
+        }
+    }
+
     /** Fields present on the folder's files, for the Filters / Sort / card-fields pickers. */
-    val fields: StateFlow<List<FieldInfo>> = combine(_remote, _flat) { r, flat -> fieldsIn(flat ?: r.data.orEmpty()) }
+    val fields: StateFlow<List<FieldInfo>> = combine(_remote, _flat, _people) { r, flat, people ->
+        fieldsIn(flat ?: r.data.orEmpty(), people)
+    }
         .flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), emptyList())
 
-    /** Visible items: folders first, filtered by the search field, the type chips and the field filters. */
+    /** Visible items: folders first, filtered by the smart search field, the type chips and the field filters. */
     private fun arrange(all: List<Asset>, f: String, k: KindFilter, filters: List<FieldFilter>, s: dev.finalish.core.data.AppSettings): List<Asset> {
         val q = f.trim()
-        val filtered = (if (q.isBlank()) all else all.filter { it.name.contains(q, ignoreCase = true) })
+        val ranks: Map<String, Int>?
+        val textFiltered = if (q.isBlank()) {
+            ranks = null
+            all
+        } else {
+            val map = HashMap<String, Int>(all.size)
+            val kept = ArrayList<Asset>(all.size)
+            for (a in all) {
+                val r = searchRank(q, a)
+                if (r != null) {
+                    map[a.id] = r
+                    kept.add(a)
+                }
+            }
+            ranks = map
+            kept
+        }
+        val filtered = textFiltered
             .filter { k == KindFilter.All || (!it.isFolder && k.matches(it)) }
             .filter { a -> filters.all { it.matches(a) } }
         val files = s.sortField?.let { fieldComparator(it, s.sortReversed) }
             ?: localOrder(s.sort).let { if (s.sortReversed) it.reversed() else it }
         return filtered.sortedWith(
             compareBy<Asset> { if (it.isFolder) 0 else 1 }
-                .then { a, b -> if (a.isFolder && b.isFolder) a.name.compareTo(b.name, ignoreCase = true) else files.compare(a, b) },
+                .then { a, b ->
+                    val rCmp = if (ranks != null) (ranks[a.id] ?: Int.MAX_VALUE).compareTo(ranks[b.id] ?: Int.MAX_VALUE) else 0
+                    if (rCmp != 0) rCmp
+                    else if (a.isFolder && b.isFolder) a.name.compareTo(b.name, ignoreCase = true)
+                    else files.compare(a, b)
+                },
         )
+    }
+
+    private fun searchRank(query: String, a: Asset): Int? {
+        if (a.isFolder) return dev.finalish.core.util.SearchText.rank(query, a.name, a.creator?.displayName)
+        val m = a.media
+        val meta = a.effectiveMetadata()
+        val ext = m.name.substringAfterLast('.', "").takeIf { it != m.name }
+        val extra = ArrayList<String?>(meta.size + 6)
+        if (m.name != a.name) extra.add(m.name)
+        extra.add(ext)
+        extra.add(m.mediaType)
+        extra.add(a.creator?.displayName)
+        if (m.creator?.displayName != a.creator?.displayName) extra.add(m.creator?.displayName)
+        for (field in meta) {
+            when (field.fieldType) {
+                "select", "select_multi" -> field.selectedOptions.forEach { extra.add(it.displayName) }
+                "text", "long_text", "" -> field.textValue?.let { extra.add(it) }
+                else -> if (field.name.equals("Video Codec", ignoreCase = true) || field.name.equals("Audio Codec", ignoreCase = true)) {
+                    field.textValue?.let { extra.add(it) }
+                }
+            }
+        }
+        return dev.finalish.core.util.SearchText.rank(query, a.name, *extra.toTypedArray())
     }
 
     private val _items = MutableStateFlow<List<Asset>>(emptyList())
@@ -148,7 +225,14 @@ class FolderViewModel(
         }
         viewModelScope.launch {
             // Flatten on/off: load (or drop) the subfolders' files.
-            settings.map { it.flattenFolders }.distinctUntilChanged().collect { on -> if (on) loadFlat() else { flatJob?.cancel(); _flat.value = null } }
+            settings.map { it.flattenFolders }.distinctUntilChanged().collect { on ->
+                if (on) loadFlat()
+                else {
+                    flatJob?.cancel()
+                    _flat.value = null
+                    _flatTruncated.value = false
+                }
+            }
         }
     }
 
@@ -156,12 +240,15 @@ class FolderViewModel(
         if (account.isBlank()) return
         flatJob?.cancel()
         flatJob = viewModelScope.launch {
-            runCatching { repo.descendantFiles(account, folderId, settings.value.sort) }
-                .onSuccess { _flat.value = it }
+            runCatching { repo.descendantFilesResult(account, folderId, settings.value.sort) }
+                .onSuccess { (items, truncated) ->
+                    _flat.value = items
+                    _flatTruncated.value = truncated
+                }
                 .onFailure {
                     // A newer load replacing this one isn't a failure.
                     if (it is kotlinx.coroutines.CancellationException) throw it
-                    _messages.emit(it.userMessage()); _flat.value = emptyList()
+                    _messages.emit(it.userMessage()); _flat.value = emptyList(); _flatTruncated.value = false
                 }
         }
     }
@@ -757,7 +844,15 @@ enum class KindFilter(@StringRes val labelRes: Int) {
         Images -> a.kind == dev.finalish.core.model.MediaKind.Image
         Audio -> a.kind == dev.finalish.core.model.MediaKind.Audio
         Documents -> a.kind == dev.finalish.core.model.MediaKind.Pdf || a.kind == dev.finalish.core.model.MediaKind.Other
-        Review -> a.statusField?.textValue.orEmpty().lowercase().let { "review" in it || "await" in it || "pending" in it }
+        Review -> dev.finalish.core.util.SearchText.normalize(a.statusField?.textValue.orEmpty()).let { norm ->
+            REVIEW_STEMS.any { it in norm }
+        }
+    }
+
+    companion object {
+        // Covers English, Italian, German, Spanish, French and Portuguese review/approval statuses
+        // after diacritic stripping (e.g. prüfung -> prufung, revisión/révision/revisão -> revision/revisao).
+        private val REVIEW_STEMS = listOf("review", "await", "pending", "revis", "approv", "attesa", "pruf", "aguard")
     }
 }
 

@@ -329,4 +329,24 @@
     <string name="viewer_delete_comment_title">Eliminare il commento?</string>
     <string name="viewer_delete_comment_body">Il commento, eventuali disegni e le risposte verranno rimossi da Frame.io.</string>
     <string name="viewer_msg_empty_stack">Stack di versioni vuoto — eliminalo su Frame.io.</string>
+    <string name="viewer_tool_ellipse">Ellisse</string>
+    <string name="viewer_filter_drawings">Disegni</string>
+    <string name="viewer_filter_attachments">Allegati</string>
+    <string name="viewer_search_comments">Cerca nei commenti</string>
+    <string name="viewer_search_comments_hint">Cerca commenti o autori…</string>
+    <string name="viewer_search_comments_timed_hint">Cerca commenti, autori o timecode (01:23)…</string>
+    <string name="viewer_jump_to_timecode">Vai a %1$s</string>
+    <string name="viewer_export_comments">Esporta commenti</string>
+    <string name="viewer_export_text">Testo strutturato</string>
+    <string name="viewer_export_resolve_csv">CSV per DaVinci Resolve</string>
+    <string name="viewer_action_share_stack">Condividi stack</string>
+    <string name="viewer_action_share_version">Condividi V%1$d</string>
+    <string name="viewer_action_download_version">Scarica V%1$d</string>
+    <string name="viewer_action_offline_version">Offline V%1$d</string>
+    <string name="viewer_action_add_stack_to_share">Aggiungi stack a link esistente</string>
+    <string name="viewer_action_add_version_to_share">Aggiungi V%1$d a link esistente</string>
+    <string name="viewer_action_move_stack_to">Sposta stack in…</string>
+    <string name="viewer_action_copy_stack_to">Copia stack in…</string>
+    <string name="viewer_action_duplicate_stack">Duplica stack</string>
+    <string name="viewer_action_rename_stack">Rinomina stack</string>
 </resources>

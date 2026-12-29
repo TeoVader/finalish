@@ -25,13 +25,17 @@ data class ViewerRoute(
     val offline: Boolean = false,
     /** Optional siblings (file ids) for swiping between assets in a folder. */
     val folderId: String? = null,
+    /** Optional comment to select and seek to on open (from deep links or notifications). */
+    val commentId: String? = null,
+    /** Optional timestamp in ms to seek to on open (from `?t=...` deep links). */
+    val initialMs: Long? = null,
 )
 
 @Serializable
 data class CompareRoute(val leftId: String, val rightId: String)
 
 @Serializable
-data class SharesRoute(val projectId: String, val projectName: String)
+data class SharesRoute(val projectId: String, val projectName: String, val shareId: String? = null)
 
 @Serializable
 /** [projectId]: the project a folder belongs to (scope "folders"), whose role decides who manages its members. */

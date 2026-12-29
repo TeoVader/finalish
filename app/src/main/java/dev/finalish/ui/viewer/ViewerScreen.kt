@@ -83,10 +83,12 @@ fun ViewerScreen(
     onOpenFolder: (projectId: String, rootFolderId: String, folderId: String, title: String, focusId: String?) -> Unit = { _, _, _, _, _ -> },
     /** The folder's images, to swipe through in place: only the picture slides, the rest stays. */
     siblings: List<Asset>? = null,
+    initialCommentId: String? = null,
+    initialMs: Long? = null,
     vm: ViewerViewModel = viewModel(factory = ViewerViewModel.Factory, key = "viewer-$assetId"),
 ) {
     // Bound during composition (idempotent) so a file opened from a card has its stage on the first frame.
-    remember(vm) { vm.bind(accountId, assetId, type); true }
+    remember(vm) { vm.bind(accountId, assetId, type, initialCommentId = initialCommentId, initialMs = initialMs); true }
     val state by vm.state.collectAsStateWithLifecycle()
     val composer by vm.composer.collectAsStateWithLifecycle()
     val settings by vm.settings.collectAsStateWithLifecycle()
@@ -103,7 +105,7 @@ fun ViewerScreen(
     // Full screen: comments beside the picture (mockup), toggled from the top bar.
     var fsComments by rememberSaveable { mutableStateOf(false) }
     var fullscreen by rememberSaveable { mutableStateOf(false) }
-    var share by remember { mutableStateOf(false) }
+    var shareTarget by remember { mutableStateOf<Asset?>(null) }
     var actions by remember { mutableStateOf(false) }
     val newVersionPicker = androidx.activity.compose.rememberLauncherForActivityResult(
         androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -164,8 +166,7 @@ fun ViewerScreen(
                 controller.isPlaying || state.kind !in setOf(MediaKind.Video) -> emptyList()
                 else -> state.comments.filter { c ->
                     val start = vm.commentMs(c) ?: return@filter false
-                    val end = start + ((c.duration ?: 0) * 1000.0 / fps).toLong().coerceAtLeast((1000 / fps).toLong())
-                    controller.positionMs in start..end && (c.annotation != null || c.anchor != null)
+                    (c.annotation != null || c.anchor != null) && isCommentVisibleAt(controller.positionMs, start, c.duration, fps)
                 }
             }
         }
@@ -269,11 +270,14 @@ fun ViewerScreen(
             )
         }
 
+        val openDefaultShare: () -> Unit = {
+            shareTarget = if (type == "version_stack") file.copy(id = assetId, type = "version_stack", name = state.displayName) else file
+        }
         when {
             immersive -> {
                 val panelVisible = fsComments && (file.kind == MediaKind.Video || file.kind == MediaKind.Image)
                 val panel: @Composable (Modifier) -> Unit = { m ->
-                    SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = m)
+                    SidePanel(state, composer, vm, fps, timeLabel, onShare = openDefaultShare, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = m)
                 }
                 if (boxW > boxH) {
                     // Landscape: comments beside the picture (mockup).
@@ -306,7 +310,7 @@ fun ViewerScreen(
                         TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen, onDownloadStill = requestDownloadStill)
                     }
                 }
-                SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.width(400.dp).fillMaxHeight().statusBarsPadding())
+                SidePanel(state, composer, vm, fps, timeLabel, onShare = openDefaultShare, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.width(400.dp).fillMaxHeight().statusBarsPadding())
             }
             else -> Column(Modifier.fillMaxSize().background(Palette.Ink)) {
                 ViewerTopBar(file, state, onBack, onMore = { actions = true }, onVersions = { vm.setTab(PanelTab.Versions) }, onStatus = { opt -> file.statusField?.let { vm.setSelect(it, opt) } })
@@ -340,7 +344,7 @@ fun ViewerScreen(
                 if ((file.kind == MediaKind.Video || file.kind == MediaKind.Audio) && !(typing && boxH < 760.dp)) {
                     TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen, onDownloadStill = requestDownloadStill)
                 }
-                SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.weight(1f))
+                SidePanel(state, composer, vm, fps, timeLabel, onShare = openDefaultShare, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.weight(1f))
             }
         }
 
@@ -367,7 +371,8 @@ fun ViewerScreen(
             file = file,
             state = state,
             vm = vm,
-            onNewShare = { share = true },
+            onNewShare = { shareTarget = if (type == "version_stack") file.copy(id = assetId, type = "version_stack", name = state.displayName) else file },
+            onNewShareVersion = { shareTarget = file },
             onVersions = { vm.setTab(PanelTab.Versions) },
             onMove = { scope.launch { copying = false; moveRoot = vm.projectRoot() } },
             onCopy = { scope.launch { copying = true; moveRoot = vm.projectRoot() } },
@@ -434,8 +439,9 @@ fun ViewerScreen(
         )
     }
 
-    if (share && file != null) {
-        val target = if (type == "version_stack") file.copy(id = assetId, type = "version_stack") else file
-        CreateShareSheet(vm.accountId, file.projectId, listOf(target), onDismiss = { share = false })
+    shareTarget?.let { target ->
+        if (file != null) {
+            CreateShareSheet(vm.accountId, file.projectId, listOf(target), onDismiss = { shareTarget = null })
+        }
     }
 }

@@ -54,4 +54,63 @@ class AnnotationCodecTest {
         assertEquals(emptyList<Shape>(), AnnotationCodec.decode("not json"))
         assertEquals(emptyList<Shape>(), AnnotationCodec.decode(null))
     }
+
+    @Test fun decodesCircleAndEllipseAndRoundTripsEllipse() {
+        val webCircle = """[{"tool":"circle","color":"#00FF00","size":6,"x":0.2,"y":0.3,"w":0.4,"h":0.4}]"""
+        val decoded = AnnotationCodec.decode(webCircle)
+        assertEquals(1, decoded.size)
+        assertEquals(DrawTool.Ellipse, decoded[0].tool)
+        assertEquals(0.2f, decoded[0].points[0].x, 1e-4f)
+        assertEquals(0.6f, decoded[0].points[1].x, 1e-4f)
+
+        val centerCircle = """[{"tool":"ellipse","color":"#FF0000","size":8,"cx":0.5,"cy":0.5,"rx":0.2,"ry":0.1}]"""
+        val decodedCenter = AnnotationCodec.decode(centerCircle)
+        assertEquals(1, decodedCenter.size)
+        assertEquals(DrawTool.Ellipse, decodedCenter[0].tool)
+        assertEquals(0.3f, decodedCenter[0].points[0].x, 1e-4f)
+        assertEquals(0.6f, decodedCenter[0].points[1].y, 1e-4f)
+
+        val encoded = AnnotationCodec.encode(decoded)!!
+        val back = AnnotationCodec.decode(encoded)
+        assertEquals(DrawTool.Ellipse, back.single().tool)
+        assertEquals(0.2f, back.single().points[0].x, 1e-4f)
+        assertEquals(0.7f, back.single().points[1].y, 1e-4f)
+    }
+
+    @Test fun rdpSimplificationReducesDensePenStrokeWhilePreservingShape() {
+        // 100 nearly-collinear points forming an L-shape corner (0.1,0.1) -> (0.5,0.1) -> (0.5,0.9).
+        val dense = buildList {
+            for (i in 0..50) add(Offset(0.1f + 0.4f * (i / 50f), 0.1f))
+            for (i in 1..50) add(Offset(0.5f, 0.1f + 0.8f * (i / 50f)))
+        }
+        val simplified = simplifyRdp(dense)
+        assertEquals(3, simplified.size)
+        assertEquals(0.1f, simplified[0].x, 1e-5f)
+        assertEquals(0.1f, simplified[0].y, 1e-5f)
+        assertEquals(0.5f, simplified[1].x, 1e-5f)
+        assertEquals(0.1f, simplified[1].y, 1e-5f)
+        assertEquals(0.5f, simplified[2].x, 1e-5f)
+        assertEquals(0.9f, simplified[2].y, 1e-5f)
+
+        // Also verified through AnnotationCodec.encode().
+        val encoded = AnnotationCodec.encode(listOf(Shape(DrawTool.Pen, red, 8f, dense)))!!
+        val decoded = AnnotationCodec.decode(encoded).single()
+        assertTrue("Expected >= 80% point reduction, got ${decoded.points.size}", decoded.points.size <= 10)
+    }
+
+    @Test fun commentVisibilityWindowAllowsHalfFrameTolerance() {
+        // 24 fps -> 1 frame = 41.67 ms, half-frame = 20 ms.
+        assertTrue(isCommentVisibleAt(positionMs = 999L, commentStartMs = 1000L, durationFrames = null, fps = 24.0))
+        assertTrue(isCommentVisibleAt(positionMs = 980L, commentStartMs = 1000L, durationFrames = null, fps = 24.0))
+        assertTrue(isCommentVisibleAt(positionMs = 1020L, commentStartMs = 1000L, durationFrames = null, fps = 24.0))
+        org.junit.Assert.assertFalse(isCommentVisibleAt(positionMs = 950L, commentStartMs = 1000L, durationFrames = null, fps = 24.0))
+
+        // Range comment: 24 frames at 24 fps = 1000 ms (1000..2000 ± 20 ms).
+        assertTrue(isCommentVisibleAt(positionMs = 2015L, commentStartMs = 1000L, durationFrames = 24, fps = 24.0))
+        org.junit.Assert.assertFalse(isCommentVisibleAt(positionMs = 2050L, commentStartMs = 1000L, durationFrames = 24, fps = 24.0))
+
+        // 60 fps -> half-frame clamped to minimum 16 ms.
+        assertTrue(isCommentVisibleAt(positionMs = 984L, commentStartMs = 1000L, durationFrames = null, fps = 60.0))
+        org.junit.Assert.assertFalse(isCommentVisibleAt(positionMs = 980L, commentStartMs = 1000L, durationFrames = null, fps = 60.0))
+    }
 }

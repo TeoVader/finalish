@@ -250,4 +250,29 @@ class FolderViewModelTest : ViewModelTest() {
         assertTrue(shown.single().contains(app.resources.getQuantityString(dev.finalish.R.plurals.browser_msg_saving_offline, 2, 2)))
         assertTrue(shown.single().contains(app.resources.getQuantityString(dev.finalish.R.plurals.browser_msg_folders_skipped, 1, 1)))
     }
+
+    @Test fun `smart search matches multi-token name, status, codec and creator with relevance ranking`() {
+        frameio.on(
+            "GET accounts/acc/folders/f2/children",
+            page(
+                """{"id":"meta","type":"file","name":"Take_01.mov","media_type":"video/quicktime","creator":{"name":"Elena"},"metadata":[{"field_type":"select","field_definition_name":"Status","value":[{"id":"1","display_name":"Approved"}]},{"field_type":"text","field_definition_name":"Video Codec","value":"ProRes"}]}""",
+                """{"id":"sub","type":"file","name":"superprores_clip.mov","media_type":"video/quicktime"}""",
+                """{"id":"bound","type":"file","name":"A004_ProRes_V2.mov","media_type":"video/quicktime"}""",
+                """{"id":"prefix","type":"file","name":"prores_master.mov","media_type":"video/quicktime"}""",
+            ),
+        )
+        val settings = SettingsStore(app, testScope)
+        val transfers = TransferStore(app.filesDir.resolve("folder-smart-test").apply { deleteRecursively() })
+        val smartVm = FolderViewModel(app, SavedStateHandle(), frameio.repository, settings, transfers, TransferManager(app, transfers, settings, testScope))
+        smartVm.bind("acc", "f2")
+        awaitValue(smartVm.items) { it.size == 4 }
+
+        // Relevance order: prefix -> boundary -> substring -> metadata match.
+        smartVm.setFilter("prores")
+        assertEquals(listOf("prefix", "bound", "sub", "meta"), awaitValue(smartVm.items) { it.firstOrNull()?.id == "prefix" }.map { it.id })
+
+        // Multi-token AND across name + creator + status.
+        smartVm.setFilter("elena approved")
+        assertEquals(listOf("meta"), awaitValue(smartVm.items) { it.size == 1 }.map { it.id })
+    }
 }

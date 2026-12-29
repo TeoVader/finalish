@@ -150,8 +150,8 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         }
     }
 
-    fun addToShare(share: dev.finalish.core.model.Share) {
-        val a = session.browsedAsset() ?: return
+    fun addToShare(share: dev.finalish.core.model.Share, singleVersion: Boolean = false) {
+        val a = (if (singleVersion) state.value.file else session.browsedAsset()) ?: return
         scope.launch {
             messages.report({ session.str(R.string.viewer_msg_added_to_share, share.name ?: session.str(R.string.viewer_msg_share_fallback)) }) {
                 repo.addToShare(account, share.id, a.id)
@@ -365,9 +365,10 @@ internal fun burnAnnotationsOntoBitmap(
         strokeJoin = android.graphics.Paint.Join.ROUND
     }
     val path = android.graphics.Path()
+    val minDim = minOf(w, h)
     for (s in shapes) {
         if (s.points.isEmpty()) continue
-        val sw = (s.size / 1000f * w).coerceIn(2f, (w * 0.025f).coerceAtLeast(18f))
+        val sw = (s.size / 1000f * minDim).coerceIn(2f, (minDim * 0.025f).coerceAtLeast(18f))
         paint.color = android.graphics.Color.argb(
             (s.color.alpha * 255).toInt(),
             (s.color.red * 255).toInt(),
@@ -425,6 +426,16 @@ internal fun burnAnnotationsOntoBitmap(
                     maxOf(a.x, b.x) * w, maxOf(a.y, b.y) * h,
                 )
                 canvas.drawRoundRect(rect, sw * 1.2f, sw * 1.2f, paint)
+            }
+            DrawTool.Ellipse -> {
+                paint.style = android.graphics.Paint.Style.STROKE
+                val a = s.points.first()
+                val b = s.points.last()
+                val rect = android.graphics.RectF(
+                    minOf(a.x, b.x) * w, minOf(a.y, b.y) * h,
+                    maxOf(a.x, b.x) * w, maxOf(a.y, b.y) * h,
+                )
+                canvas.drawOval(rect, paint)
             }
         }
     }

@@ -319,4 +319,24 @@
     <string name="viewer_delete_comment_title">Kommentar löschen?</string>
     <string name="viewer_delete_comment_body">Dadurch werden der Kommentar sowie Zeichnungen und Antworten auf Frame.io entfernt.</string>
     <string name="viewer_msg_empty_stack">Leerer Versionsstapel — auf Frame.io löschen.</string>
+    <string name="viewer_tool_ellipse">Ellipse</string>
+    <string name="viewer_filter_drawings">Zeichnungen</string>
+    <string name="viewer_filter_attachments">Anhänge</string>
+    <string name="viewer_search_comments">Kommentare durchsuchen</string>
+    <string name="viewer_search_comments_hint">Kommentare oder Autoren suchen…</string>
+    <string name="viewer_search_comments_timed_hint">Kommentare, Autoren oder Timecode (01:23)…</string>
+    <string name="viewer_jump_to_timecode">Zu %1$s springen</string>
+    <string name="viewer_export_comments">Kommentare exportieren</string>
+    <string name="viewer_export_text">Strukturierter Text</string>
+    <string name="viewer_export_resolve_csv">DaVinci Resolve CSV</string>
+    <string name="viewer_action_share_stack">Stapel teilen</string>
+    <string name="viewer_action_share_version">V%1$d teilen</string>
+    <string name="viewer_action_download_version">V%1$d laden</string>
+    <string name="viewer_action_offline_version">V%1$d offline</string>
+    <string name="viewer_action_add_stack_to_share">Stapel zu Freigabelink hinzufügen</string>
+    <string name="viewer_action_add_version_to_share">V%1$d zu Freigabelink hinzufügen</string>
+    <string name="viewer_action_move_stack_to">Stapel verschieben nach…</string>
+    <string name="viewer_action_copy_stack_to">Stapel kopieren nach…</string>
+    <string name="viewer_action_duplicate_stack">Stapel duplizieren</string>
+    <string name="viewer_action_rename_stack">Stapel umbenennen</string>
 </resources>

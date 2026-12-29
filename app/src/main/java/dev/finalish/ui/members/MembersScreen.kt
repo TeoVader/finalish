@@ -566,9 +566,8 @@ private fun AddMemberSheet(scope: String, state: MembersUiState, onEvent: (Membe
                 when {
                     list == null -> Text(stringResource(R.string.members_loading), color = Palette.TextTertiary, modifier = Modifier.padding(12.dp))
                     else -> {
-                        val q = query.trim().lowercase()
-                        val filtered = list.filter { q.isEmpty() || it.user.displayName.lowercase().contains(q) || it.user.email.orEmpty().lowercase().contains(q) }
-                        val groupsFiltered = groupCandidates.filter { q.isEmpty() || it.name.lowercase().contains(q) }
+                        val filtered = list.filter { dev.finalish.core.util.SearchText.matches(query, it.user.displayName, it.user.email) }
+                        val groupsFiltered = groupCandidates.filter { dev.finalish.core.util.SearchText.matches(query, it.name) }
                         if (filtered.isEmpty() && groupsFiltered.isEmpty()) Text(
                             if (list.isEmpty()) stringResource(R.string.members_everyone_member) else stringResource(R.string.members_no_matches),
                             color = Palette.TextTertiary, modifier = Modifier.padding(12.dp),

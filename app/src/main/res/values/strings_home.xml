@@ -362,4 +362,7 @@
     <string name="settings_account_people">People in the account</string>
     <string name="home_share_in_upload_started">Upload started</string>
     <string name="home_share_in_view_transfers">View</string>
+    <string name="home_filter_projects">Filter projects</string>
+    <string name="home_filter_projects_hint">Filter projects and workspaces…</string>
+    <string name="home_no_projects_match">No projects match “%1$s”.</string>
 </resources>

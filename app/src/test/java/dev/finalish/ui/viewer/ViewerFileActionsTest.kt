@@ -295,4 +295,19 @@ class ViewerFileActionsTest : ViewModelTest() {
         assertEquals(true, tcDf.dropFrame)
         assertEquals("01:00:00;00", formatTime(0L, 29.97, dev.finalish.core.data.TimeFormat.SourceTimecode, tcDf.startFrame, tcDf.dropFrame))
     }
+
+    @Test fun `reorderVersion reloads full paginated versionsNow when response has more pages`() = runBlocking {
+        frameio.on(
+            "PATCH accounts/acc/version_stacks/st1/versions",
+            """{"data":[{"id":"v3","name":"V3.mov"}],"links":{"next":"/v4/accounts/acc/version_stacks/st1/versions?after=cur2"}}""",
+        )
+        frameio.on(
+            "GET accounts/acc/version_stacks/st1/children",
+            FakeFrameio.page("""{"id":"v3","name":"V3.mov"}""", """{"id":"v2","name":"V2.mov"}""", """{"id":"v1","name":"V1.mov"}"""),
+        )
+
+        val reordered = frameio.repository.reorderVersion("acc", "st1", "v3", above = "v2")
+        assertEquals(listOf("v3", "v2", "v1"), reordered.map { it.id })
+        assertTrue("GET accounts/acc/version_stacks/st1/children" in frameio.calls)
+    }
 }

@@ -128,7 +128,8 @@ internal fun MediaArea(
     Box(modifier.background(Color.Black)) {
         val stage: @Composable () -> Unit = {
             ZoomBox(
-                enabled = !composer.drawing && !composer.placingAnchor && state.kind != MediaKind.Pdf,
+                enabled = !composer.placingAnchor && state.kind != MediaKind.Pdf,
+                multiTouchOnly = composer.drawing,
                 resetKey = zoomReset,
                 onScaleChange = { zoom = it },
                 onTap = {
@@ -206,8 +207,8 @@ internal fun MediaArea(
             }
         }
 
-        // Image tools (mockup): zoom level, tap to go back to Fit.
-        if (file.kind == MediaKind.Image && !composer.drawing && !composer.placingAnchor && chromeVisible && zoomed) {
+        // Zoom chip (images, or video/images while zoomed during drawing): tap to go back to Fit.
+        if ((file.kind == MediaKind.Image || composer.drawing) && !composer.placingAnchor && chromeVisible && zoomed) {
             Row(
                 Modifier.align(Alignment.BottomStart).padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),

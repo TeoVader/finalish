@@ -102,4 +102,29 @@ class SearchViewModelTest : ViewModelTest() {
         assertEquals(1, p2.results?.size)
         assertTrue(p2.pageSeq > p1.pageSeq)
     }
+
+    @Test fun `combinable MediaKind and Project filters narrow SearchUi results`() {
+        frameio.on(
+            "POST accounts/acc1/search",
+            """{"data":[
+                {"type":"file_result","result":{"id":"f1","type":"file","name":"clip.mov","media_type":"video/quicktime","project_id":"p1"}},
+                {"type":"file_result","result":{"id":"f2","type":"file","name":"still.jpg","media_type":"image/jpeg","project_id":"p1"}},
+                {"type":"file_result","result":{"id":"f3","type":"file","name":"cut.mp4","media_type":"video/mp4","project_id":"p2"}}
+            ],"links":{"next":null}}""",
+        )
+        vm.onEvent(SearchEvent.SetAccount("acc1"))
+        vm.onEvent(SearchEvent.SetQuery("cut"))
+        vm.onEvent(SearchEvent.Submit)
+        awaitValue(vm.ui) { it.results?.size == 3 }
+
+        vm.onEvent(SearchEvent.SetMediaKind(dev.finalish.core.model.MediaKind.Video))
+        assertEquals(listOf("f1", "f3"), vm.ui.value.filteredResults?.map { (it as dev.finalish.core.data.SearchResult.AssetHit).asset.id })
+
+        vm.onEvent(SearchEvent.SetProject("p2"))
+        assertEquals(listOf("f3"), vm.ui.value.filteredResults?.map { (it as dev.finalish.core.data.SearchResult.AssetHit).asset.id })
+
+        // Tapping same project clears it.
+        vm.onEvent(SearchEvent.SetProject("p2"))
+        assertEquals(listOf("f1", "f3"), vm.ui.value.filteredResults?.map { (it as dev.finalish.core.data.SearchResult.AssetHit).asset.id })
+    }
 }

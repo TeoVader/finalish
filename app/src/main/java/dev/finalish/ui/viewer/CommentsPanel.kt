@@ -59,15 +59,22 @@ import androidx.compose.material.icons.rounded.Draw
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.HorizontalRule
+import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.Place
 import androidx.compose.material.icons.automirrored.rounded.Reply
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Schedule
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SpaceBar
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -125,28 +132,183 @@ fun CommentsList(
     onDeleteAttachment: (Comment, String) -> Unit = { _, _ -> },
     /** False for a viewer: no marking done, no "Reply in Frame.io". */
     canComment: Boolean = true,
+    /** Enables search/filter bar, direct timecode jump and comment export actions. */
+    fps: Double = 24.0,
+    onJumpToMs: ((Long) -> Unit)? = null,
+    onExport: ((CommentExportFormat) -> Unit)? = null,
 ) {
-    val comments = state.visibleComments
+    var searching by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var onlyDrawings by remember { mutableStateOf(false) }
+    var onlyAttachments by remember { mutableStateOf(false) }
+    var exportMenu by remember { mutableStateOf(false) }
+    val showTools = onJumpToMs != null || onExport != null
+
+    val baseComments = state.visibleComments
+    val hasDrawings = remember(state.comments) { state.comments.any { !it.annotation.isNullOrBlank() || it.anchor != null } }
+    val hasAttachments = remember(state.comments) { state.comments.any { !it.attachments.isNullOrEmpty() } }
+    val jumpMs = remember(searchQuery, fps, state.kind) {
+        if (state.kind == MediaKind.Video || state.kind == MediaKind.Audio) parseTimecodeToMs(searchQuery, fps) else null
+    }
+    val comments = remember(baseComments, searchQuery, onlyDrawings, onlyAttachments) {
+        baseComments.filter { c ->
+            val drawingOk = !onlyDrawings || !c.annotation.isNullOrBlank() || c.anchor != null
+            val attachOk = !onlyAttachments || !c.attachments.isNullOrEmpty()
+            val textOk = searchQuery.isBlank() || dev.finalish.core.util.SearchText.matches(
+                searchQuery,
+                c.text,
+                c.author.displayName,
+                timeOf(c),
+                *c.replies.flatMap { listOf(it.text, it.author.displayName) }.toTypedArray(),
+            )
+            drawingOk && attachOk && textOk
+        }
+    }
     val openCount = remember(state.comments) { state.comments.count { !it.isCompleted } }
     val completedCount = state.comments.size - openCount
+    val hasSubFilters = searchQuery.isNotBlank() || onlyDrawings || onlyAttachments
+
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 12.dp),
     ) {
         item(key = "filters", contentType = "filters") {
-            Row(
-                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CommentFilter.entries.forEach { f ->
-                    val count = when (f) {
-                        CommentFilter.All -> state.comments.size
-                        CommentFilter.Open -> openCount
-                        CommentFilter.Completed -> completedCount
+            Column {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        Modifier
+                            .weight(1f)
+                            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        CommentFilter.entries.forEach { f ->
+                            val count = when (f) {
+                                CommentFilter.All -> state.comments.size
+                                CommentFilter.Open -> openCount
+                                CommentFilter.Completed -> completedCount
+                            }
+                            Chip("${stringResource(f.labelRes)} $count", state.filter == f) { onFilter(f) }
+                        }
+                        if (showTools && hasDrawings) {
+                            Chip(stringResource(R.string.viewer_filter_drawings), onlyDrawings) { onlyDrawings = !onlyDrawings }
+                        }
+                        if (showTools && hasAttachments) {
+                            Chip(stringResource(R.string.viewer_filter_attachments), onlyAttachments) { onlyAttachments = !onlyAttachments }
+                        }
                     }
-                    Chip("${stringResource(f.labelRes)} $count", state.filter == f) { onFilter(f) }
+                    if (showTools) {
+                        Icon(
+                            Icons.Rounded.Search,
+                            stringResource(R.string.viewer_search_comments),
+                            tint = if (searching || searchQuery.isNotBlank()) Palette.AccentBright else Palette.TextSecondary,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .pressable({
+                                    searching = !searching
+                                    if (!searching) searchQuery = ""
+                                }, scaleTo = 0.88f)
+                                .padding(7.dp),
+                        )
+                    }
+                    if (onExport != null && state.comments.isNotEmpty()) {
+                        Box {
+                            Icon(
+                                Icons.Rounded.IosShare,
+                                stringResource(R.string.viewer_export_comments),
+                                tint = Palette.TextSecondary,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .pressable({ exportMenu = true }, scaleTo = 0.88f)
+                                    .padding(7.dp),
+                            )
+                            DropdownMenu(exportMenu, onDismissRequest = { exportMenu = false }, shape = dev.finalish.ui.theme.MenuShape) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.viewer_export_text)) },
+                                    onClick = { exportMenu = false; onExport(CommentExportFormat.Text) },
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.viewer_export_resolve_csv)) },
+                                    onClick = { exportMenu = false; onExport(CommentExportFormat.ResolveCsv) },
+                                )
+                            }
+                        }
+                    }
+                }
+                AnimatedVisibility(searching && showTools) {
+                    Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Palette.Surface2)
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = Palette.TextTertiary, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        stringResource(
+                                            if (state.kind == MediaKind.Video || state.kind == MediaKind.Audio) R.string.viewer_search_comments_timed_hint
+                                            else R.string.viewer_search_comments_hint,
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = Palette.TextTertiary,
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Palette.Text),
+                                    cursorBrush = SolidColor(Palette.Accent),
+                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                    keyboardActions = KeyboardActions(onSearch = {
+                                        if (jumpMs != null && onJumpToMs != null) onJumpToMs(jumpMs)
+                                    }),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (searchQuery.isNotEmpty()) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    stringResource(R.string.viewer_clear),
+                                    tint = Palette.TextTertiary,
+                                    modifier = Modifier.size(16.dp).pressable({ searchQuery = "" }),
+                                )
+                            }
+                        }
+                        if (jumpMs != null && onJumpToMs != null) {
+                            Row(
+                                Modifier
+                                    .padding(top = 6.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Palette.AccentContainer)
+                                    .pressable({ onJumpToMs(jumpMs) }, scaleTo = 0.96f)
+                                    .padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(Icons.Rounded.Schedule, null, tint = Palette.AccentBright, modifier = Modifier.size(15.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    stringResource(R.string.viewer_jump_to_timecode, searchQuery.trim()),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Palette.AccentBright,
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -155,9 +317,9 @@ fun CommentsList(
             comments.isEmpty() -> item(key = "empty", contentType = "empty") {
                 EmptyState(
                     Icons.Rounded.ChatBubbleOutline,
-                    if (state.filter == CommentFilter.All) stringResource(R.string.viewer_comments_empty_title) else stringResource(R.string.viewer_comments_empty_filtered),
+                    if (state.filter == CommentFilter.All && !hasSubFilters) stringResource(R.string.viewer_comments_empty_title) else stringResource(R.string.viewer_comments_empty_filtered),
                     // A role that can't comment reads the note under the list instead of an invitation.
-                    if (state.filter == CommentFilter.All && canComment) {
+                    if (state.filter == CommentFilter.All && !hasSubFilters && canComment) {
                         stringResource(
                             when (state.kind) {
                                 MediaKind.Video -> R.string.viewer_comments_empty_body_video
@@ -733,6 +895,8 @@ fun CommentComposer(
             ) {
                 if (timed && composer.editing == null) {
                     Live { ToolChip(Icons.Rounded.Schedule, if (composer.attachTime) currentTime() else stringResource(R.string.viewer_no_time), composer.attachTime, onToggleTime, mono = composer.attachTime) }
+                }
+                if (timed && (composer.editing == null || composer.editing.timestamp != null)) {
                     Live {
                         val range = rangeLabel()
                         ToolChip(Icons.Rounded.SpaceBar, range ?: stringResource(R.string.viewer_range), composer.rangeStartMs != null, onToggleRange, mono = range != null)
@@ -838,7 +1002,7 @@ fun CommentComposer(
                 )
                 Spacer(Modifier.width(4.dp))
             }
-            val canSend = composer.text.isNotBlank() && !composer.sending
+            val canSend = (composer.text.isNotBlank() || composer.shapes.isNotEmpty() || composer.attachments.isNotEmpty() || !composer.editing?.attachments.isNullOrEmpty()) && !composer.sending
             val sendScale by animateFloatAsState(if (canSend) 1f else 0.86f, label = "send")
             Box(
                 Modifier
@@ -910,6 +1074,7 @@ private fun DrawToolbar(
                 DrawTool.Arrow to Icons.Rounded.NorthEast,
                 DrawTool.Line to Icons.Rounded.HorizontalRule,
                 DrawTool.Rect to Icons.Rounded.CropSquare,
+                DrawTool.Ellipse to Icons.Rounded.RadioButtonUnchecked,
             ).forEach { (tool, icon) ->
                 val sel = composer.tool == tool
                 Box(

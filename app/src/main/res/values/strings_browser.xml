@@ -449,4 +449,19 @@
         <item quantity="other">Couldn\'t delete %1$d items</item>
     </plurals>
     <string name="search_remove_recent">Remove from recent searches</string>
+    <string name="browser_op_before">before</string>
+    <string name="browser_op_after">after</string>
+    <string name="browser_pick_date">Pick a date</string>
+    <string name="browser_hint_bitrate">e.g. 15 Mbps</string>
+    <string name="browser_hint_duration">e.g. 1:30 or 90s</string>
+    <string name="browser_hint_file_size">e.g. 500 MB</string>
+    <string name="browser_truncated_folder">Showing the first 2,000 items. Use Search to find everything.</string>
+    <string name="browser_truncated_flatten">Showing up to 500 files across 40 folders. Use Search for the full project.</string>
+    <string name="browser_open_search">Search</string>
+    <string name="search_all_projects">All projects</string>
+    <string name="notifications_new_version_one">A new version was added to %1$s</string>
+    <plurals name="notifications_new_versions_many">
+        <item quantity="one">%1$d new version was added to %2$s</item>
+        <item quantity="other">%1$d new versions were added to %2$s</item>
+    </plurals>
 </resources>

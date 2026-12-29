@@ -122,4 +122,102 @@ class ActivityWatchPerformanceTest : ViewModelTest() {
         assertTrue(reopened.recentlyOpened("acc-old").isEmpty())
         assertEquals(listOf("new-file"), reopened.recentlyOpened("acc-new").map { it.fileId })
     }
+
+    @Test fun `ActivityCheck resolves real guest reviewer names via audit log and records commentId`() = runBlocking {
+        val watch = newWatch()
+        val now = java.time.Instant.now()
+        val seenAt = now.minusSeconds(3_600).toString()
+        val commentAt = now.minusSeconds(60).toString()
+        watch.watchFile("acc", "p1", "f1", "Cut.mp4", seenAt)
+        frameio.on("GET me", data("""{"id":"me","name":"Noa"}"""))
+        frameio.on("GET accounts", page("""{"id":"acc","display_name":"Studio"}"""))
+        frameio.on(
+            "GET accounts/acc/files/f1/comments",
+            page("""{"id":"c99","text":"Looks sharp","created_at":"$commentAt"}"""),
+        )
+        frameio.on(
+            "GET accounts/acc/audit_logs",
+            page("""{"resource_id":"c99","event_type":"comment_created","user":{"name":"Client Marta"}}"""),
+        )
+
+        val check = ActivityCheck(
+            context = app,
+            watch = watch,
+            repo = frameio.repository,
+            api = frameio.api,
+            loadSettings = { AppSettings(notifications = true, notifyComments = true) },
+            isSignedIn = { true },
+            isForeground = { true },
+        )
+        check.pass()
+
+        val ev = watch.snapshot().events.single { it.kind == ActivityEvent.Kind.Comments }
+        assertEquals(listOf("Client Marta"), ev.actors)
+        assertEquals("c99", ev.commentId)
+    }
+
+    @Test fun `ActivityCheck pre-check skips comments fetch when commentCount and updatedAt match`() = runBlocking {
+        val watch = newWatch()
+        val now = java.time.Instant.now()
+        val recent = now.minusSeconds(3_600).toString()
+        val updated = now.minusSeconds(1_800).toString()
+        // Seed a recent event so prune() keeps it and backfill=false.
+        watch.update {
+            WatchState(
+                files = listOf(
+                    WatchedFile("f1", "acc", "p1", "Cut.mp4", seenUntil = recent, commentCount = 3, updatedAt = updated),
+                ),
+                events = listOf(
+                    ActivityEvent("old", ActivityEvent.Kind.UploadReady, "acc", "p1", "Cut.mp4", fileId = "f1", at = recent, read = true),
+                ),
+            )
+        }
+        frameio.on("GET me", data("""{"id":"me","name":"Noa"}"""))
+        frameio.on("GET accounts", page("""{"id":"acc","display_name":"Studio"}"""))
+        frameio.on(
+            "GET accounts/acc/files/f1",
+            data("""{"id":"f1","name":"Cut.mp4","project_id":"p1","updated_at":"$updated","metadata":[{"field_type":"number","field_definition_name":"Comment Count","value":3.0}]}"""),
+        )
+
+        val check = ActivityCheck(
+            context = app,
+            watch = watch,
+            repo = frameio.repository,
+            api = frameio.api,
+            loadSettings = { AppSettings(notifications = true, notifyComments = true) },
+            isSignedIn = { true },
+            isForeground = { true },
+        )
+        check.pass()
+
+        assertTrue("GET accounts/acc/files/f1" in frameio.calls)
+        assertFalse("GET accounts/acc/files/f1/comments" in frameio.calls)
+    }
+
+    @Test fun `ActivityCheck detects new versions added to watched version stack`() = runBlocking {
+        val watch = newWatch()
+        watch.watchStack("acc", "p1", "st1", "Hero Cut", versionCount = 2)
+        frameio.on("GET me", data("""{"id":"me","name":"Noa"}"""))
+        frameio.on("GET accounts", page("""{"id":"acc","display_name":"Studio"}"""))
+        frameio.on(
+            "GET accounts/acc/version_stacks/st1/children",
+            page("""{"id":"v3"}""", """{"id":"v2"}""", """{"id":"v1"}"""),
+        )
+
+        val check = ActivityCheck(
+            context = app,
+            watch = watch,
+            repo = frameio.repository,
+            api = frameio.api,
+            loadSettings = { AppSettings(notifications = true, notifyComments = true) },
+            isSignedIn = { true },
+            isForeground = { true },
+        )
+        check.pass()
+
+        val ev = watch.snapshot().events.single { it.kind == ActivityEvent.Kind.NewVersion }
+        assertEquals("st1", ev.fileId)
+        assertEquals(1, ev.count)
+        assertEquals(3, watch.snapshot().stacks.single().versionCount)
+    }
 }

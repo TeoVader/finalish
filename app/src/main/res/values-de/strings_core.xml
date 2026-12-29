@@ -198,4 +198,9 @@
     <string name="core_folder_upload_failed">„%1$s“ konnte nicht hochgeladen werden</string>
     <string name="core_notify_public_activity">Neue Aktivität in Final(ish)</string>
     <string name="core_notify_public_transfer">Übertragung in Final(ish)</string>
+    <string name="core_notify_new_version_one">Neue Version hochgeladen (V%1$d)</string>
+    <plurals name="core_notify_new_versions">
+        <item quantity="one">%1$d neue Version hochgeladen (V%2$d)</item>
+        <item quantity="other">%1$d neue Versionen hochgeladen (V%2$d)</item>
+    </plurals>
 </resources>

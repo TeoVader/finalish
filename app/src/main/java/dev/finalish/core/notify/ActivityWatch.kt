@@ -70,6 +70,20 @@ data class WatchedFile(
     val touchedAt: Long = System.currentTimeMillis(),
     /** Comments from others since the user last opened the file (project card badge). */
     val unread: Int = 0,
+    /** Last observed comment count for lightweight pre-check skipping. */
+    val commentCount: Int? = null,
+    /** Last observed file updatedAt for lightweight pre-check skipping. */
+    val updatedAt: String? = null,
+)
+
+@Serializable
+data class WatchedStack(
+    val stackId: String,
+    val accountId: String,
+    val projectId: String,
+    val name: String,
+    val versionCount: Int,
+    val touchedAt: Long = System.currentTimeMillis(),
 )
 
 @Serializable
@@ -93,6 +107,8 @@ data class ActivityEvent(
     val title: String,
     val fileId: String? = null,
     val shareId: String? = null,
+    /** Latest comment ID for direct jump from notifications. */
+    val commentId: String? = null,
     /** Who did it, newest last; empty for the app's own events (an upload finished). */
     val actors: List<String> = emptyList(),
     val count: Int = 1,
@@ -101,13 +117,14 @@ data class ActivityEvent(
     val at: String,
     val read: Boolean = false,
 ) {
-    enum class Kind { Comments, Replies, Mention, UploadReady, ShareViewed }
+    enum class Kind { Comments, Replies, Mention, UploadReady, ShareViewed, NewVersion }
 }
 
 @Serializable
 internal data class WatchState(
     val files: List<WatchedFile> = emptyList(),
     val shares: List<WatchedShare> = emptyList(),
+    val stacks: List<WatchedStack> = emptyList(),
     val events: List<ActivityEvent> = emptyList(),
     /** Projects whose activity doesn't post phone notifications (still listed in Notifications). */
     val muted: Set<String> = emptySet(),
@@ -186,6 +203,7 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
             // Bounded: the most recently touched items, nothing idle for two weeks.
             files = s.files.filter { now - it.touchedAt < MAX_AGE_MS || it.awaitingReady }.sortedByDescending { it.touchedAt }.take(MAX_FILES),
             shares = s.shares.filter { now - it.touchedAt < MAX_AGE_MS }.sortedByDescending { it.touchedAt }.take(MAX_SHARES),
+            stacks = s.stacks.filter { now - it.touchedAt < MAX_AGE_MS }.sortedByDescending { it.touchedAt }.take(MAX_STACKS),
             events = s.events.filter { now - parse(it.at).toEpochMilli() < EVENT_AGE_MS }.sortedByDescending { parse(it.at) }.take(MAX_EVENTS),
         )
     }
@@ -239,13 +257,39 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
     }
 
     /** The user looked at [fileId] and its comments up to [latestComment]. */
-    fun watchFile(accountId: String, projectId: String, fileId: String, name: String, latestComment: String?) = update { s ->
+    fun watchFile(
+        accountId: String,
+        projectId: String,
+        fileId: String,
+        name: String,
+        latestComment: String?,
+        commentCount: Int? = null,
+        updatedAt: String? = null,
+    ) = update { s ->
         val old = s.files.firstOrNull { it.fileId == fileId }
         val seen = listOfNotNull(old?.seenUntil, latestComment).maxByOrNull { parse(it) }
-        val item = WatchedFile(fileId, accountId, projectId, name, seen ?: Instant.now().toString(), old?.awaitingReady == true)
+        val item = WatchedFile(
+            fileId = fileId,
+            accountId = accountId,
+            projectId = projectId,
+            name = name,
+            seenUntil = seen ?: Instant.now().toString(),
+            awaitingReady = old?.awaitingReady == true,
+            commentCount = commentCount ?: old?.commentCount,
+            updatedAt = updatedAt ?: old?.updatedAt,
+        )
         s.copy(
             files = listOf(item) + s.files.filterNot { it.fileId == fileId },
             events = s.events.map { if (it.fileId == fileId) it.copy(read = true) else it },
+        )
+    }
+
+    /** The user opened a version stack: notify when new versions are added to it. */
+    fun watchStack(accountId: String, projectId: String, stackId: String, name: String, versionCount: Int) = update { s ->
+        val item = WatchedStack(stackId, accountId, projectId, name, versionCount)
+        s.copy(
+            stacks = listOf(item) + s.stacks.filterNot { it.stackId == stackId },
+            events = s.events.map { if (it.fileId == stackId && it.kind == ActivityEvent.Kind.NewVersion) it.copy(read = true) else it },
         )
     }
 
@@ -324,6 +368,7 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
     companion object {
         const val MAX_FILES = 30
         const val MAX_SHARES = 15
+        const val MAX_STACKS = 20
         const val MAX_AGE_MS = 14L * 24 * 60 * 60 * 1000
         const val MAX_EVENTS = 200
         const val EVENT_AGE_MS = 30L * 24 * 60 * 60 * 1000
@@ -453,7 +498,7 @@ class ActivityCheck internal constructor(
         if (!settings.notifications || !isSessionActive(epoch)) return@withContext
         // Short-circuit before any HTTP calls when nothing is watched.
         val initial = watch.snapshot()
-        if (initial.files.isEmpty() && initial.shares.isEmpty()) return@withContext
+        if (initial.files.isEmpty() && initial.shares.isEmpty() && initial.stacks.isEmpty()) return@withContext
         try {
             val (me, reachable) = coroutineScope {
                 val meJob = async { runCatchingCancellable { repo.me() }.getOrNull() }
@@ -470,6 +515,7 @@ class ActivityCheck internal constructor(
                     s.copy(
                         files = s.files.filter { it.accountId in reachable },
                         shares = s.shares.filter { it.accountId in reachable },
+                        stacks = s.stacks.filter { it.accountId in reachable },
                     )
                 }
             }
@@ -499,7 +545,17 @@ class ActivityCheck internal constructor(
                         }
                     }
                 } else emptyList()
-                (fileJobs + shareJobs).awaitAll()
+                val stackJobs = if (settings.notifyComments || settings.notifyUploads) {
+                    state.stacks.map { st ->
+                        async {
+                            gate.withPermit {
+                                if (!isSessionActive(epoch)) return@withPermit
+                                runCatchingCancellable { checkStack(epoch, st, quiet(st.projectId)) }
+                            }
+                        }
+                    }
+                } else emptyList()
+                (fileJobs + shareJobs + stackJobs).awaitAll()
             }
         } finally {
             // Single atomic flush at the end of the pass for all updates collected above.
@@ -562,7 +618,33 @@ class ActivityCheck internal constructor(
         }
         val quiet = quietFor(w.projectId)
         if (!comments || !isSessionActive(epoch)) return
-        val page = try {
+        // Lightweight pre-check: when we have a baseline commentCount/updatedAt and aren't backfilling,
+        // inspect the file metadata first so quiet files skip paginated comments() requests.
+        var latestCommentCount: Int? = w.commentCount
+        var latestUpdatedAt: String? = w.updatedAt
+        if (!backfill && (w.commentCount != null || w.updatedAt != null)) {
+            val probe = try {
+                api.file(w.accountId, w.fileId, include = "metadata").data
+            } catch (e: retrofit2.HttpException) {
+                if (e.code() == 404 && isSessionActive(epoch)) {
+                    watch.updateIfSession(epoch, deferFlush = true) { s -> s.copy(files = s.files.filterNot { it.fileId == w.fileId }) }
+                    return
+                }
+                null
+            } catch (e: Throwable) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                null
+            }
+            if (!isSessionActive(epoch)) return
+            if (probe != null) {
+                val sameCount = w.commentCount != null && probe.commentCount != null && probe.commentCount == w.commentCount
+                val sameUpdated = w.updatedAt != null && probe.updatedAt != null && probe.updatedAt == w.updatedAt
+                latestCommentCount = probe.commentCount ?: latestCommentCount
+                latestUpdatedAt = probe.updatedAt ?: latestUpdatedAt
+                if (sameCount && sameUpdated) return
+            }
+        }
+        val rawPage = try {
             allPages(
                 first = { api.comments(w.accountId, w.fileId) },
                 next = { api.comments(w.accountId, w.fileId, after = it) },
@@ -575,6 +657,8 @@ class ActivityCheck internal constructor(
             throw e
         }
         if (!isSessionActive(epoch)) return
+        // Resolve real guest reviewer names from the author cache / audit log instead of showing "Guest reviewer".
+        val page = runCatchingCancellable { repo.nameGuestAuthors(w.accountId, rawPage) }.getOrDefault(rawPage)
         val all = page + page.flatMap { it.replies }
         val since = ActivityWatch.parse(w.seenUntil)
         val fresh = all.filter { ActivityWatch.parse(it.createdAt).isAfter(since) && it.owner?.id != me?.id }
@@ -589,9 +673,79 @@ class ActivityCheck internal constructor(
             record(epoch, eventsFor(w, page, earlier, me?.id).map { it.copy(read = true) })
         }
         if (fresh.isNotEmpty() && !quiet && isSessionActive(epoch)) Notifier.comments(context, w, fresh)
-        if (newest != null && ActivityWatch.parse(newest).isAfter(since) && isSessionActive(epoch)) {
+        val countNow = latestCommentCount ?: all.size
+        if ((newest != null && ActivityWatch.parse(newest).isAfter(since)) || countNow != w.commentCount || latestUpdatedAt != w.updatedAt) {
+            if (isSessionActive(epoch)) {
+                watch.updateIfSession(epoch, deferFlush = true) { s ->
+                    s.copy(
+                        files = s.files.map {
+                            if (it.fileId == w.fileId) {
+                                it.copy(
+                                    seenUntil = if (newest != null && ActivityWatch.parse(newest).isAfter(since)) newest else it.seenUntil,
+                                    unread = it.unread + fresh.size,
+                                    commentCount = countNow,
+                                    updatedAt = latestUpdatedAt ?: it.updatedAt,
+                                )
+                            } else it
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun checkStack(epoch: Int, st: WatchedStack, quiet: Boolean) {
+        val versions = try {
+            allPages(
+                first = { api.versionIds(st.accountId, st.stackId) },
+                next = { api.versionIds(st.accountId, st.stackId, after = it) },
+            )
+        } catch (e: retrofit2.HttpException) {
+            if (e.code() == 404 && isSessionActive(epoch)) {
+                watch.updateIfSession(epoch, deferFlush = true) { s -> s.copy(stacks = s.stacks.filterNot { it.stackId == st.stackId }) }
+            }
+            throw e
+        }
+        if (!isSessionActive(epoch)) return
+        val newCount = versions.size
+        if (newCount > st.versionCount) {
+            val added = newCount - st.versionCount
+            val at = Instant.now().toString()
+            record(
+                epoch,
+                listOf(
+                    ActivityEvent(
+                        id = "version:${st.stackId}:$newCount",
+                        kind = ActivityEvent.Kind.NewVersion,
+                        accountId = st.accountId,
+                        projectId = st.projectId,
+                        title = st.name,
+                        fileId = st.stackId,
+                        count = added,
+                        at = at,
+                    ),
+                ),
+            )
+            if (!quiet && isSessionActive(epoch)) {
+                val link = Notifier.viewLink(st.projectId, st.stackId)
+                val text = if (added == 1) {
+                    context.getString(R.string.core_notify_new_version_one, newCount)
+                } else {
+                    context.resources.getQuantityString(R.plurals.core_notify_new_versions, added, added, newCount)
+                }
+                Notifier.post(
+                    context,
+                    "version:${st.stackId}",
+                    title = st.name,
+                    text = text,
+                    link = link,
+                    actions = listOfNotNull(link?.let { Notifier.openAction(context, "version:${st.stackId}", it) }),
+                )
+            }
+        }
+        if (newCount != st.versionCount && isSessionActive(epoch)) {
             watch.updateIfSession(epoch, deferFlush = true) { s ->
-                s.copy(files = s.files.map { if (it.fileId == w.fileId) it.copy(seenUntil = newest, unread = it.unread + fresh.size) else it })
+                s.copy(stacks = s.stacks.map { if (it.stackId == st.stackId) it.copy(versionCount = newCount) else it })
             }
         }
     }
@@ -613,7 +767,15 @@ class ActivityCheck internal constructor(
                     who.size == 1 -> context.getString(R.string.core_notify_share_opened_by, who[0])
                     else -> res.getQuantityString(R.plurals.core_notify_share_opened_by_others, who.size - 1, who[0], who.size - 1)
                 }
-                Notifier.post(context, "share:${w.shareId}", title = w.name, text = text, link = null)
+                val link = Notifier.shareLink(w.projectId, w.shareId)
+                Notifier.post(
+                    context,
+                    "share:${w.shareId}",
+                    title = w.name,
+                    text = text,
+                    link = link,
+                    actions = listOf(Notifier.openAction(context, "share:${w.shareId}", link)),
+                )
             }
         }
         val newest = events.mapNotNull { it.insertedAt }.maxByOrNull { ActivityWatch.parse(it) }
@@ -646,6 +808,7 @@ class ActivityCheck internal constructor(
                     projectId = w.projectId,
                     title = w.name,
                     fileId = w.fileId,
+                    commentId = last.id,
                     actors = sorted.mapNotNull { it.author.displayName }.distinct(),
                     count = sorted.size,
                     text = last.text.takeIf { it.isNotBlank() && kind != ActivityEvent.Kind.Comments },
@@ -665,8 +828,16 @@ internal object Notifier {
     private const val CHANNEL = "activity"
 
     /** Null while the project isn't known: `project//view/…` wouldn't parse and would open the browser. */
-    fun viewLink(projectId: String, fileId: String): String? =
-        if (projectId.isBlank()) null else "https://next.frame.io/project/$projectId/view/$fileId"
+    fun viewLink(projectId: String, fileId: String, commentId: String? = null): String? {
+        if (projectId.isBlank()) return null
+        val base = "https://next.frame.io/project/$projectId/view/$fileId"
+        return if (commentId.isNullOrBlank()) base else "$base?comment_id=${java.net.URLEncoder.encode(commentId, "UTF-8")}"
+    }
+
+    /** Deep link that opens the share's editor inside [SharesRoute] when the project is known. */
+    fun shareLink(projectId: String, shareId: String): String =
+        if (projectId.isBlank()) "https://next.frame.io/share/$shareId"
+        else "https://next.frame.io/project/$projectId/shares/$shareId"
 
     fun comments(context: Context, w: WatchedFile, fresh: List<Comment>) {
         val sorted = fresh.sortedBy { ActivityWatch.parse(it.createdAt) }
@@ -678,7 +849,7 @@ internal object Notifier {
         }
         val style = NotificationCompat.InboxStyle().setBigContentTitle("$title · ${w.name}")
         sorted.takeLast(5).forEach { style.addLine("${it.author.displayName(context)}: ${it.text}") }
-        val link = viewLink(w.projectId, w.fileId)
+        val link = viewLink(w.projectId, w.fileId, commentId = sorted.last().id)
         post(
             context, "comments:${w.fileId}",
             title = "$title · ${w.name}",

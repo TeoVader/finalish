@@ -101,7 +101,7 @@ fun InfoPanel(
         file.metadata
             .filter { it !== status && it !== rating && it !== seenBy }
             .filter { it.mutable || !it.isEmpty() }
-            .filter { fieldFilter.keeps(it) && (q.isEmpty() || it.name.contains(q, ignoreCase = true)) }
+            .filter { fieldFilter.keeps(it) && (q.isEmpty() || dev.finalish.core.util.SearchText.matches(q, it.name, it.textValue)) }
             .sortedBy { if (it.mutable) 0 else 1 }
     }
 

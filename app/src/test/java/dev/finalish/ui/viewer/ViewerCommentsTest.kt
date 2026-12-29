@@ -143,4 +143,63 @@ class ViewerCommentsTest : ViewModelTest() {
         assertTrue(comments.composer.value.shapes.isEmpty())
         assertTrue(comments.composer.value.redoShapes.isEmpty())
     }
+
+    @Test fun `annotation-only comment can be sent without text`() {
+        frameio.on(create, FakeFrameio.data("""{"id":"c1","text":"","file_id":"f1","annotation":"[{\"tool\":\"rect\"}]"}"""))
+        val rect = Shape(DrawTool.Rect, androidx.compose.ui.graphics.Color.Red, 8f, listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.1f), androidx.compose.ui.geometry.Offset(0.4f, 0.4f)))
+        comments.addShape(rect)
+        comments.send()
+
+        assertEquals(listOf(create), frameio.calls)
+        assertEquals(listOf("c1"), session.state.value.comments.map { it.id })
+    }
+
+    @Test fun `offline pending comment preserves anchor and pdf page on reload`() {
+        frameio.on("GET accounts/acc/files/f1/comments", FakeFrameio.page())
+        val draft = dev.finalish.core.data.CommentDraft(
+            text = "Pin check",
+            page = 3,
+            anchorX = 0.25f,
+            anchorY = 0.75f,
+        )
+        transfers.addPending(
+            dev.finalish.core.transfer.PendingComment(
+                localId = "pending-1",
+                accountId = "acc",
+                fileId = "f1",
+                draft = draft,
+            ),
+        )
+
+        comments.load("f1")
+
+        val stateAfter = dev.finalish.testing.awaitValue(session.state) { s -> s.comments.any { it.id == "pending-1" } }
+        val loaded = stateAfter.comments.single { it.id == "pending-1" }
+        assertEquals(3, loaded.page)
+        assertEquals(0.25f, loaded.anchor?.x ?: -1f, 1e-4f)
+        assertEquals(0.75f, loaded.anchor?.y ?: -1f, 1e-4f)
+        transfers.removePending("pending-1")
+    }
+
+    @Test fun `startEdit allows clearing range duration on a comment`() {
+        frameio.on("PATCH accounts/acc/comments/c1", FakeFrameio.data("""{"id":"c1","text":"Hold shot","file_id":"f1","timestamp":24,"duration":null}"""))
+        val existing = dev.finalish.core.model.Comment(
+            id = "c1",
+            text = "Hold shot",
+            fileId = "f1",
+            timestamp = kotlinx.serialization.json.JsonPrimitive(24),
+            duration = 48,
+        )
+        session.state.value = session.state.value.copy(comments = listOf(existing))
+
+        comments.startEdit(existing)
+        assertTrue(comments.composer.value.rangeStartMs != null)
+        comments.toggleRange() // clears range
+        assertEquals(null, comments.composer.value.rangeStartMs)
+        comments.send()
+
+        val patchBody = frameio.bodies.single { it.first == "PATCH accounts/acc/comments/c1" }.second
+        assertTrue(patchBody, patchBody.contains("\"duration\":null"))
+        assertEquals(null, session.state.value.comments.single().duration)
+    }
 }
