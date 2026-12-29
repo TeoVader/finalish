@@ -158,7 +158,7 @@ internal fun ProjectStack(
                             .align(Alignment.TopEnd)
                             .padding(10.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(Color(0xA60A0A0C))
+                            .background(Palette.Ink.copy(alpha = 0.65f))
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                     )
                 }
@@ -197,7 +197,7 @@ internal fun ProjectStack(
                     Box(
                         Modifier
                             .matchParentSize()
-                            .background(Color(0xFF14141A).copy(alpha = if (front != null) 0.36f else 0.72f))
+                            .background(Palette.Surface1.copy(alpha = if (front != null) 0.36f else 0.72f))
                             .border(1.dp, Color.White.copy(alpha = 0.18f), barShape),
                     )
                     Row(
@@ -242,15 +242,19 @@ internal fun ProjectStack(
                                 }
                             }
                         }
-                        Icon(
-                            Icons.Rounded.MoreHoriz, stringResource(R.string.home_project_options),
-                            tint = Color.White.copy(alpha = 0.9f),
-                            modifier = Modifier
-                                .padding(start = 2.dp)
-                                .size(24.dp)
+                        Box(
+                            Modifier
+                                .size(44.dp, barHeight)
                                 .clip(CircleShape)
                                 .pressable(onMenu, scaleTo = 0.85f),
-                        )
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                Icons.Rounded.MoreHoriz, stringResource(R.string.home_project_options),
+                                tint = Color.White.copy(alpha = 0.9f),
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
                     }
                 }
             }

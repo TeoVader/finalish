@@ -3,6 +3,7 @@ package dev.finalish.ui.settings
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,6 +30,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.finalish.R
@@ -66,6 +70,7 @@ fun ThemeSheet(settings: AppSettings, onChange: ((AppSettings) -> AppSettings) -
                                 .clip(RoundedCornerShape(18.dp))
                                 .background(if (selected) Palette.Surface3 else Palette.Surface2)
                                 .then(if (selected) Modifier.border(2.dp, t.color, RoundedCornerShape(18.dp)) else Modifier)
+                                .semantics { selectedSemantic = selected }
                                 .pressable({ onChange { it.copy(accent = t.name, dynamicAccent = false) } }, scaleTo = 0.94f)
                                 .padding(vertical = 12.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -128,11 +133,17 @@ private fun Preview() {
 
 @Composable
 private fun Toggle(label: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             Text(sub, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
         }
-        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent))
+        Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent))
     }
 }

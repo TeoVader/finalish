@@ -61,6 +61,10 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -278,58 +282,74 @@ private val COMPACT_HEIGHT = 480.dp
 @Composable
 internal fun FloatingNav(current: Int, badge: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, vertical: Boolean = false) {
     if (vertical) return VerticalNav(current, badge, onSelect, modifier)
-    Row(
-        modifier
-            .shadow(28.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
-            .clip(RoundedCornerShape(28.dp))
-            .background(Palette.Surface3.copy(alpha = 0.97f))
-            .border(1.dp, Palette.Hairline, RoundedCornerShape(28.dp))
-            .padding(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        val measurer = androidx.compose.ui.text.rememberTextMeasurer()
-        val labelStyle = MaterialTheme.typography.labelLarge
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        HomeTab.entries.forEachIndexed { i, t ->
-            val selected = i == current
-            val label = stringResource(t.labelRes)
-            // The open pill fits its label: long words (Italian "Trasferimenti") were cut at a fixed width.
-            val open = remember(label, labelStyle, density) {
-                with(density) { measurer.measure(label, labelStyle, maxLines = 1).size.width.toDp() } + 22.dp + 8.dp + 32.dp
-            }.coerceAtLeast(116.dp)
-            val bg by animateColorAsState(if (selected) Palette.Accent else Color.Transparent, Motion.snappy(), label = "navbg")
-            val fg by animateColorAsState(if (selected) Palette.OnAccent else Palette.TextSecondary, Motion.snappy(), label = "navfg")
-            val w by animateDpAsState(if (selected) open else 54.dp, Motion.snappy(), label = "navw")
-            Box(
-                Modifier
-                    .width(w)
-                    .height(48.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(bg)
-                    .testTag("home_tab_${t.name.lowercase()}")
-                    .pressable({ onSelect(i) }, scaleTo = 0.92f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box {
-                        Icon(t.icon, label, tint = fg, modifier = Modifier.size(22.dp))
-                        if (t == HomeTab.Transfers && badge > 0) {
-                            // Amber dot: something is moving (uploads or offline downloads).
-                            Box(
-                                Modifier.align(Alignment.TopEnd).padding(start = 14.dp).size(8.dp)
-                                    .clip(androidx.compose.foundation.shape.CircleShape).background(Palette.Amber),
-                            )
-                        }
-                    }
-                    // The label opens with the pill instead of popping in while it is still growing.
-                    androidx.compose.animation.AnimatedVisibility(
-                        selected,
-                        enter = androidx.compose.animation.expandHorizontally(Motion.snappy()) + fadeIn(Motion.enter()),
-                        exit = androidx.compose.animation.shrinkHorizontally(Motion.snappy()) + fadeOut(Motion.exit()),
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val inactiveWidth = if (maxWidth < 340.dp) 48.dp else 54.dp
+        val maxOpen = (maxWidth - 14.dp - inactiveWidth * (HomeTab.entries.size - 1)).coerceAtLeast(88.dp)
+        Row(
+            Modifier
+                .shadow(28.dp, RoundedCornerShape(28.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                .clip(RoundedCornerShape(28.dp))
+                .background(Palette.Surface3.copy(alpha = 0.97f))
+                .border(1.dp, Palette.Hairline, RoundedCornerShape(28.dp))
+                .padding(6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+            val labelStyle = MaterialTheme.typography.labelLarge
+            val density = androidx.compose.ui.platform.LocalDensity.current
+            HomeTab.entries.forEachIndexed { i, t ->
+                val selected = i == current
+                val label = stringResource(t.labelRes)
+                // The open pill fits its label while capping responsively so 200% font scale on 360 dp never clips sibling tabs.
+                val open = remember(label, labelStyle, density, maxOpen) {
+                    val measured = with(density) { measurer.measure(label, labelStyle, maxLines = 1).size.width.toDp() } + 22.dp + 8.dp + 32.dp
+                    measured.coerceIn(116.dp.coerceAtMost(maxOpen), maxOpen)
+                }
+                val bg by animateColorAsState(if (selected) Palette.Accent else Color.Transparent, Motion.snappy(), label = "navbg")
+                val fg by animateColorAsState(if (selected) Palette.OnAccent else Palette.TextSecondary, Motion.snappy(), label = "navfg")
+                val w by animateDpAsState(if (selected) open else inactiveWidth, Motion.snappy(), label = "navw")
+                Box(
+                    Modifier
+                        .width(w)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(bg)
+                        .testTag("home_tab_${t.name.lowercase()}")
+                        .semantics { selectedSemantic = selected }
+                        .pressable({ onSelect(i) }, scaleTo = 0.92f, role = Role.Tab),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = if (selected) 10.dp else 0.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Row {
-                            Spacer(Modifier.width(8.dp))
-                            Text(label, style = MaterialTheme.typography.labelLarge, color = fg, maxLines = 1, softWrap = false)
+                        Box {
+                            Icon(t.icon, label, tint = fg, modifier = Modifier.size(22.dp))
+                            if (t == HomeTab.Transfers && badge > 0) {
+                                // Amber dot: something is moving (uploads or offline downloads).
+                                Box(
+                                    Modifier.align(Alignment.TopEnd).padding(start = 14.dp).size(8.dp)
+                                        .clip(androidx.compose.foundation.shape.CircleShape).background(Palette.Amber),
+                                )
+                            }
+                        }
+                        // The label opens with the pill instead of popping in while it is still growing.
+                        androidx.compose.animation.AnimatedVisibility(
+                            selected,
+                            enter = androidx.compose.animation.expandHorizontally(Motion.snappy()) + fadeIn(Motion.enter()),
+                            exit = androidx.compose.animation.shrinkHorizontally(Motion.snappy()) + fadeOut(Motion.exit()),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = fg,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                         }
                     }
                 }
@@ -360,7 +380,8 @@ private fun VerticalNav(current: Int, badge: Int, onSelect: (Int) -> Unit, modif
                     .clip(RoundedCornerShape(22.dp))
                     .background(bg)
                     .testTag("home_tab_${t.name.lowercase()}")
-                    .pressable({ onSelect(i) }, scaleTo = 0.92f),
+                    .semantics { selectedSemantic = selected }
+                    .pressable({ onSelect(i) }, scaleTo = 0.92f, role = Role.Tab),
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(t.icon, label, tint = fg, modifier = Modifier.size(22.dp))

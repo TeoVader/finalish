@@ -4,6 +4,7 @@ package dev.finalish.ui.settings
 
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Autorenew
+import androidx.compose.material.icons.rounded.BrandingWatermark
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
@@ -50,6 +52,8 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -68,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -121,8 +126,12 @@ fun SettingsTab(
     var cacheSize by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) { cacheSize = withContext(Dispatchers.IO) { dirBytes(context.cacheDir) } }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
+    val cacheClearedMsg = stringResource(R.string.settings_cache_cleared)
     var themeSheet by remember { mutableStateOf(false) }
+    var watermarkSheet by remember { mutableStateOf(false) }
 
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxSize()) {
     LazyColumn(
         Modifier.fillMaxSize().statusBarsPadding(),
         contentPadding = PaddingValues(bottom = contentPadding.calculateBottomPadding() + 24.dp),
@@ -263,6 +272,12 @@ fun SettingsTab(
                 Row0(Icons.Rounded.Groups, stringResource(R.string.settings_groups), onClick = onOpenGroups)
                 Divider()
                 Row0(Icons.Rounded.Tune, stringResource(R.string.settings_metadata_fields), onClick = onOpenMetadataFields)
+                if (session.accountId != null) {
+                    Divider()
+                    Row0(Icons.Rounded.BrandingWatermark, stringResource(R.string.settings_watermark_templates)) {
+                        watermarkSheet = true
+                    }
+                }
             }
         }
 
@@ -288,6 +303,8 @@ fun SettingsTab(
                             container.clearCaches()
                             dirBytes(context.cacheDir)
                         }
+                        snackbar.currentSnackbarData?.dismiss()
+                        snackbar.showSnackbar(cacheClearedMsg)
                     }
                 },
             )
@@ -377,8 +394,20 @@ fun SettingsTab(
             }
         }
     }
+    SnackbarHost(
+        snackbar,
+        Modifier.align(Alignment.BottomCenter).padding(bottom = contentPadding.calculateBottomPadding() + 8.dp),
+    )
+    }
     if (themeSheet) {
         ThemeSheet(settings, onChange = { f -> container.settings.update(f) }, onDismiss = { themeSheet = false })
+    }
+    if (watermarkSheet && session.accountId != null) {
+        dev.finalish.ui.shares.WatermarkTemplatesManagerSheet(
+            accountId = session.accountId,
+            onDismiss = { watermarkSheet = false },
+            onMessage = { msg -> scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(msg) } },
+        )
     }
 }
 
@@ -447,14 +476,17 @@ private fun <T> ChoiceRow(icon: ImageVector, label: String, value: T, options: L
 @Composable
 private fun ToggleRow(icon: ImageVector, label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, tint = Palette.TextSecondary, modifier = Modifier.size(22.dp))
         Spacer(Modifier.width(16.dp))
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(
-            checked = checked, onCheckedChange = onChange,
+            checked = checked, onCheckedChange = null,
             colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
         )
     }

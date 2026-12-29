@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -114,6 +115,7 @@ fun AssetPickerSheet(
     }
 
     ModalBottomSheet(
+        modifier = Modifier.offset(x = dev.finalish.ui.components.LocalSideBarWidth.current / 2),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Surface1,
@@ -220,20 +222,27 @@ private fun PickRow(a: Asset, selected: Boolean, onToggle: () -> Unit, onOpen: (
         Modifier
             .fillMaxWidth()
             .pressable(onOpen ?: onToggle, scaleTo = 0.98f)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(start = 8.dp, end = 16.dp, top = 6.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selectable) Box(
             Modifier
-                .size(26.dp)
+                .size(44.dp)
                 .clip(CircleShape)
-                .then(if (selected) Modifier.background(Palette.Accent) else Modifier.border(1.5.dp, Palette.Outline, CircleShape))
                 .pressable(onToggle, scaleTo = 0.85f),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.browser_selected), tint = Palette.OnAccent, modifier = Modifier.size(16.dp))
-        } else Spacer(Modifier.size(26.dp))
-        Spacer(Modifier.width(12.dp))
+            Box(
+                Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .then(if (selected) Modifier.background(Palette.Accent) else Modifier.border(1.5.dp, Palette.Outline, CircleShape)),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.browser_selected), tint = Palette.OnAccent, modifier = Modifier.size(16.dp))
+            }
+        } else Spacer(Modifier.size(44.dp))
+        Spacer(Modifier.width(4.dp))
         Box(Modifier.width(60.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(8.dp)).background(Palette.Surface3)) {
             AssetThumbnail(a, Modifier.fillMaxSize(), scrubbable = false)
         }

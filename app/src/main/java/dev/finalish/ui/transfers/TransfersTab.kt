@@ -396,16 +396,23 @@ private fun DownloadRow(d: DownloadItem, onOpen: () -> Unit, onRetry: () -> Unit
             }
         }
         if (d.state == TransferState.Failed || d.state == TransferState.Cancelled) {
+            Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onRetry, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright, modifier = Modifier.size(22.dp))
+            }
+        }
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onRemove, scaleTo = 0.85f),
+            contentAlignment = Alignment.Center,
+        ) {
             Icon(
-                Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright,
-                modifier = Modifier.padding(8.dp).size(22.dp).pressable(onRetry, scaleTo = 0.85f),
+                if (d.state == TransferState.Done) Icons.Rounded.DeleteOutline else Icons.Rounded.Close,
+                stringResource(R.string.transfers_remove), tint = Palette.TextTertiary,
+                modifier = Modifier.size(22.dp),
             )
         }
-        Icon(
-            if (d.state == TransferState.Done) Icons.Rounded.DeleteOutline else Icons.Rounded.Close,
-            stringResource(R.string.transfers_remove), tint = Palette.TextTertiary,
-            modifier = Modifier.padding(8.dp).size(22.dp).pressable(onRemove, scaleTo = 0.85f),
-        )
     }
 }
 
@@ -461,19 +468,25 @@ internal fun UploadRow(u: UploadItem, onRetry: () -> Unit, onCancel: () -> Unit,
         }
         when (u.state) {
             // Uploaded, but "as new version" didn't go through: retry just that.
-            TransferState.Done -> if (u.error != null && u.stackOntoId != null && u.remoteFileId != null) Icon(
-                Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright,
-                modifier = Modifier.padding(start = 8.dp).size(24.dp).pressable(onRetry, scaleTo = 0.85f),
-            )
+            TransferState.Done -> if (u.error != null && u.stackOntoId != null && u.remoteFileId != null) Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onRetry, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright, modifier = Modifier.size(24.dp))
+            }
             // An import can't be resent from here (the link may need checking): no retry.
-            TransferState.Failed, TransferState.Cancelled -> if (u.remoteSource == null) Icon(
-                Icons.Rounded.Refresh, stringResource(if (u.resumable) R.string.transfers_resume else R.string.transfers_retry), tint = Palette.AccentBright,
-                modifier = Modifier.padding(start = 8.dp).size(24.dp).pressable(onRetry, scaleTo = 0.85f),
-            )
-            TransferState.Running, TransferState.Queued -> Icon(
-                Icons.Rounded.Close, stringResource(R.string.transfers_cancel), tint = Palette.TextTertiary,
-                modifier = Modifier.padding(start = 8.dp).size(22.dp).pressable(onCancel, scaleTo = 0.85f),
-            )
+            TransferState.Failed, TransferState.Cancelled -> if (u.remoteSource == null) Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onRetry, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Refresh, stringResource(if (u.resumable) R.string.transfers_resume else R.string.transfers_retry), tint = Palette.AccentBright, modifier = Modifier.size(24.dp))
+            }
+            TransferState.Running, TransferState.Queued -> Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onCancel, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Close, stringResource(R.string.transfers_cancel), tint = Palette.TextTertiary, modifier = Modifier.size(22.dp))
+            }
             else -> {}
         }
     }
@@ -517,14 +530,18 @@ internal fun DeviceDownloadRow(d: DeviceDownload, onRetry: () -> Unit, onCancel:
         val retryable = (d.folder && d.failedItems.isNotEmpty() && d.state != TransferState.Running && d.state != TransferState.Queued) ||
             (!d.folder && (d.state == TransferState.Failed || d.state == TransferState.Cancelled))
         when {
-            d.state == TransferState.Running || d.state == TransferState.Queued -> Icon(
-                Icons.Rounded.Close, stringResource(R.string.transfers_cancel), tint = Palette.TextTertiary,
-                modifier = Modifier.padding(start = 8.dp).size(22.dp).pressable(onCancel, scaleTo = 0.85f),
-            )
-            retryable -> Icon(
-                Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright,
-                modifier = Modifier.padding(start = 8.dp).size(24.dp).pressable(onRetry, scaleTo = 0.85f),
-            )
+            d.state == TransferState.Running || d.state == TransferState.Queued -> Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onCancel, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Close, stringResource(R.string.transfers_cancel), tint = Palette.TextTertiary, modifier = Modifier.size(22.dp))
+            }
+            retryable -> Box(
+                Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable(onRetry, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright, modifier = Modifier.size(24.dp))
+            }
         }
     }
 }

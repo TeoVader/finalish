@@ -28,8 +28,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -93,6 +95,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextDecoration
@@ -245,6 +250,11 @@ fun CommentsList(
                     }
                 }
                 AnimatedVisibility(searching && showTools) {
+                    val onViewerTextFocus = LocalViewerTextFocus.current
+                    val searchFocusToken = remember { Any() }
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        onDispose { onViewerTextFocus(searchFocusToken, false) }
+                    }
                     Column(Modifier.padding(horizontal = 16.dp).padding(bottom = 8.dp)) {
                         Row(
                             Modifier
@@ -277,7 +287,9 @@ fun CommentsList(
                                     keyboardActions = KeyboardActions(onSearch = {
                                         if (jumpMs != null && onJumpToMs != null) onJumpToMs(jumpMs)
                                     }),
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onFocusChanged { onViewerTextFocus(searchFocusToken, it.isFocused) },
                                 )
                             }
                             if (searchQuery.isNotEmpty()) {
@@ -419,16 +431,22 @@ private fun CommentCard(
                     },
                 )
                 if (comment.failed) {
-                    Text(
-                        stringResource(R.string.viewer_retry),
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Palette.Link,
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .pressable(onRetry)
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    )
+                    Box(Modifier.height(22.dp).wrapContentHeight(unbounded = true)) {
+                        Box(
+                            Modifier
+                                .sizeIn(minWidth = 44.dp, minHeight = 40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .pressable(onRetry)
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                stringResource(R.string.viewer_retry),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Palette.Link,
+                            )
+                        }
+                    }
                 }
                 if (comment.textEditedAt != null) {
                     Text(stringResource(R.string.viewer_comment_edited_suffix), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
@@ -496,21 +514,37 @@ private fun CommentCard(
                     }
                 }
                 onReply?.let {
-                    Row(
-                        Modifier.clip(RoundedCornerShape(8.dp)).pressable(it).padding(horizontal = 4.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.AutoMirrored.Rounded.Reply, null, tint = Palette.TextSecondary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(3.dp))
-                        Text(stringResource(R.string.viewer_reply), style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary)
+                    Box(Modifier.height(24.dp).wrapContentHeight(unbounded = true)) {
+                        Row(
+                            Modifier
+                                .sizeIn(minWidth = 44.dp, minHeight = 40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .pressable(it)
+                                .padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.Reply, null, tint = Palette.TextSecondary, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(3.dp))
+                            Text(stringResource(R.string.viewer_reply), style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary)
+                        }
                     }
                 }
-                Text(
-                    stringResource(R.string.viewer_more),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Palette.TextSecondary,
-                    modifier = Modifier.clip(RoundedCornerShape(8.dp)).pressable({ menu = true }).padding(horizontal = 4.dp, vertical = 2.dp),
-                )
+                Box(Modifier.height(24.dp).wrapContentHeight(unbounded = true)) {
+                    Box(
+                        Modifier
+                            .sizeIn(minWidth = 44.dp, minHeight = 40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .pressable({ menu = true })
+                            .padding(horizontal = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            stringResource(R.string.viewer_more),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Palette.TextSecondary,
+                        )
+                    }
+                }
             }
             comment.attachments?.takeIf { it.isNotEmpty() }?.let { list ->
                 Spacer(Modifier.height(8.dp))
@@ -579,17 +613,22 @@ private fun CommentCard(
                 }
             }
         }
-        Spacer(Modifier.width(6.dp))
+        Spacer(Modifier.width(2.dp))
         AnimatedContent(comment.isCompleted, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "done") { done ->
-            Icon(
-                if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
-                if (done) stringResource(R.string.viewer_mark_open) else stringResource(R.string.viewer_mark_done),
-                tint = if (done) Palette.Green else Palette.TextTertiary,
-                modifier = Modifier
-                    .size(26.dp)
+            Box(
+                Modifier
+                    .size(44.dp)
                     .clip(CircleShape)
                     .pressable(onToggleComplete, scaleTo = 0.8f, enabled = canComment && !comment.pending && !comment.failed),
-            )
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    if (done) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                    if (done) stringResource(R.string.viewer_mark_open) else stringResource(R.string.viewer_mark_done),
+                    tint = if (done) Palette.Green else Palette.TextTertiary,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
         }
         if (menu) {
             CommentActionsSheet(
@@ -648,11 +687,11 @@ private fun CommentActionsSheet(
     androidx.compose.material3.ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
             Row(
-                Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface1).padding(12.dp),
+                Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface2).padding(12.dp),
             ) {
                 Avatar(comment.author, 30.dp)
                 Spacer(Modifier.width(10.dp))
@@ -747,8 +786,14 @@ private fun AttachmentChip(a: dev.finalish.core.model.CommentAttachment, removab
             )
         }
         if (removable) {
-            Spacer(Modifier.width(6.dp))
-            Icon(Icons.Rounded.Close, stringResource(R.string.viewer_remove_attachment), tint = Palette.TextTertiary, modifier = Modifier.size(18.dp).pressable(onRemove))
+            Box(Modifier.height(26.dp).wrapContentHeight(unbounded = true)) {
+                Box(
+                    Modifier.size(40.dp).clip(CircleShape).pressable(onRemove, scaleTo = 0.85f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.viewer_remove_attachment), tint = Palette.TextTertiary, modifier = Modifier.size(18.dp))
+                }
+            }
         }
     }
 }
@@ -817,6 +862,11 @@ fun CommentComposer(
     /** False when the plan has no comment attachments (Free): no File chip. */
     allowAttachments: Boolean = true,
 ) {
+    val onViewerTextFocus = LocalViewerTextFocus.current
+    val composerFocusToken = remember { Any() }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose { onViewerTextFocus(composerFocusToken, false) }
+    }
     var focused by remember { mutableStateOf(false) }
     // On short screens (16:9 phones, landscape) the emoji row would squeeze the field to a sliver.
     val window = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
@@ -863,7 +913,11 @@ fun CommentComposer(
                     Live { ToolChip(Icons.Rounded.Schedule, if (composer.retime) currentTime() else stringResource(R.string.viewer_move_to_playhead), composer.retime, onRetime, mono = composer.retime) }
                     Spacer(Modifier.width(8.dp))
                 }
-                Icon(Icons.Rounded.Close, stringResource(R.string.viewer_cancel), modifier = Modifier.size(20.dp).pressable(onCancelEdit))
+                Box(Modifier.height(24.dp).wrapContentHeight(unbounded = true)) {
+                    Box(Modifier.size(40.dp).clip(CircleShape).pressable(onCancelEdit, scaleTo = 0.85f), contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Close, stringResource(R.string.viewer_cancel), modifier = Modifier.size(20.dp))
+                    }
+                }
             }
         }
         AnimatedVisibility(roomy && focused && composer.editing == null) {
@@ -933,7 +987,11 @@ fun CommentComposer(
                         Icon(Icons.Rounded.Attachment, null, tint = Palette.TextSecondary, modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(5.dp))
                         Text(a.name, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
-                        Icon(Icons.Rounded.Close, stringResource(R.string.viewer_remove), tint = Palette.TextTertiary, modifier = Modifier.padding(start = 2.dp).size(18.dp).pressable({ onRemoveAttachment(a) }))
+                        Box(Modifier.height(24.dp).wrapContentHeight(unbounded = true)) {
+                            Box(Modifier.size(36.dp).clip(CircleShape).pressable({ onRemoveAttachment(a) }, scaleTo = 0.85f), contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Close, stringResource(R.string.viewer_remove), tint = Palette.TextTertiary, modifier = Modifier.size(16.dp))
+                            }
+                        }
                     }
                 }
             }
@@ -975,7 +1033,13 @@ fun CommentComposer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .focusRequester(focus)
-                        .onFocusChanged { if (it.isFocused != focused) { focused = it.isFocused; onFocusChange(it.isFocused) } },
+                        .onFocusChanged {
+                            if (it.isFocused != focused) {
+                                focused = it.isFocused
+                                onViewerTextFocus(composerFocusToken, it.isFocused)
+                                onFocusChange(it.isFocused)
+                            }
+                        },
                 )
             }
             Spacer(Modifier.width(8.dp))
@@ -1043,8 +1107,17 @@ private fun ToolChip(icon: ImageVector, label: String, active: Boolean, onClick:
     }
 }
 
+private val ANNOTATION_COLOR_LABELS = listOf(
+    R.string.viewer_color_red,
+    R.string.viewer_color_yellow,
+    R.string.viewer_color_green,
+    R.string.viewer_color_blue,
+    R.string.viewer_color_purple,
+    R.string.viewer_color_white,
+)
+
 @Composable
-private fun DrawToolbar(
+internal fun DrawToolbar(
     composer: ComposerState,
     onTool: (DrawTool) -> Unit,
     onColor: (Color) -> Unit,
@@ -1060,7 +1133,7 @@ private fun DrawToolbar(
             .padding(bottom = 8.dp)
             .clip(RoundedCornerShape(16.dp))
             .background(Palette.Surface2)
-            .padding(horizontal = 6.dp, vertical = 6.dp),
+            .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Row(
@@ -1079,52 +1152,88 @@ private fun DrawToolbar(
                 val sel = composer.tool == tool
                 Box(
                     Modifier
-                        .size(36.dp)
+                        .size(40.dp, 44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(if (sel) Palette.Surface4 else Color.Transparent)
+                        .semantics { selectedSemantic = sel }
                         .pressable({ onTool(tool) }, scaleTo = 0.88f),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(icon, stringResource(tool.labelRes), tint = if (sel) Palette.Text else Palette.TextSecondary, modifier = Modifier.size(20.dp))
                 }
             }
-            Spacer(Modifier.width(6.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Palette.Annotation.forEach { c ->
+            Spacer(Modifier.width(4.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Palette.Annotation.forEachIndexed { idx, c ->
                     val sel = composer.color == c
+                    val colorLabel = stringResource(ANNOTATION_COLOR_LABELS.getOrElse(idx) { R.string.viewer_color_white })
                     Box(
                         Modifier
-                            .size(if (sel) 24.dp else 20.dp)
+                            .size(36.dp, 44.dp)
                             .clip(CircleShape)
-                            .background(c)
-                            .border(if (sel) 2.dp else 0.dp, Color.White, CircleShape)
-                            .pressable({ onColor(c) }, scaleTo = 0.8f),
-                    )
+                            .semantics {
+                                contentDescription = colorLabel
+                                selectedSemantic = sel
+                            }
+                            .pressable({ onColor(c) }, scaleTo = 0.85f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(if (sel) 24.dp else 20.dp)
+                                .clip(CircleShape)
+                                .background(c)
+                                .border(if (sel) 2.dp else 0.dp, Color.White, CircleShape),
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.width(6.dp))
-            Icon(
-                Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.viewer_undo),
-                tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
-                modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onUndo, enabled = composer.shapes.isNotEmpty()),
-            )
-            Icon(
-                Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.viewer_redo),
-                tint = if (composer.redoShapes.isEmpty()) Palette.TextTertiary else Palette.Text,
-                modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onRedo, enabled = composer.redoShapes.isNotEmpty()),
-            )
-            Icon(
-                Icons.Rounded.DeleteSweep, stringResource(R.string.viewer_clear),
-                tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
-                modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onClearShapes, enabled = composer.shapes.isNotEmpty()),
+            Spacer(Modifier.width(4.dp))
+            Box(
+                Modifier.size(40.dp, 44.dp).clip(RoundedCornerShape(10.dp)).pressable(onUndo, enabled = composer.shapes.isNotEmpty(), scaleTo = 0.88f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.viewer_undo),
+                    tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Box(
+                Modifier.size(40.dp, 44.dp).clip(RoundedCornerShape(10.dp)).pressable(onRedo, enabled = composer.redoShapes.isNotEmpty(), scaleTo = 0.88f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.viewer_redo),
+                    tint = if (composer.redoShapes.isEmpty()) Palette.TextTertiary else Palette.Text,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Box(
+                Modifier.size(40.dp, 44.dp).clip(RoundedCornerShape(10.dp)).pressable(onClearShapes, enabled = composer.shapes.isNotEmpty(), scaleTo = 0.88f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.DeleteSweep, stringResource(R.string.viewer_clear),
+                    tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+        }
+        Box(
+            Modifier
+                .sizeIn(minWidth = 48.dp, minHeight = 44.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .pressable(onDone)
+                .padding(horizontal = 10.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                stringResource(R.string.viewer_done),
+                style = MaterialTheme.typography.labelLarge,
+                color = Palette.AccentBright,
             )
         }
-        Text(
-            stringResource(R.string.viewer_done),
-            style = MaterialTheme.typography.labelLarge,
-            color = Palette.AccentBright,
-            modifier = Modifier.clip(RoundedCornerShape(8.dp)).pressable(onDone).padding(horizontal = 8.dp, vertical = 6.dp),
-        )
     }
 }
 

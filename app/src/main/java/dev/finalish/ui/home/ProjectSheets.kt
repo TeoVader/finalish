@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -49,6 +50,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.IosShare
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
@@ -138,7 +140,7 @@ internal fun ProjectMenuSheet(
         modifier = Modifier.offset(x = dev.finalish.ui.components.LocalSideBarWidth.current / 2),
         onDismissRequest = onDismiss,
         sheetState = androidx.compose.material3.rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         ProjectMenuContent(
             project = project, workspaceName = workspaceName, cover = cover,
@@ -205,7 +207,10 @@ fun ProjectMenuContent(
             }
         }
         Row(
-            Modifier.fillMaxWidth().pressable({ onNotifying(!notifying) }, scaleTo = 0.99f).padding(horizontal = 24.dp, vertical = 6.dp),
+            Modifier
+                .fillMaxWidth()
+                .toggleable(value = notifying, role = Role.Switch, onValueChange = onNotifying)
+                .padding(horizontal = 24.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.NotificationsNone, null, tint = Palette.TextSecondary, modifier = Modifier.size(22.dp))
@@ -215,7 +220,7 @@ fun ProjectMenuContent(
                 Text(stringResource(R.string.home_project_notifications_desc), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
             }
             androidx.compose.material3.Switch(
-                checked = notifying, onCheckedChange = onNotifying,
+                checked = notifying, onCheckedChange = null,
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
             )
         }
@@ -229,7 +234,10 @@ fun ProjectMenuContent(
         if (settings.isNotEmpty()) HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 6.dp, horizontal = 24.dp))
         if (ProjectAction.Rename in settings) MenuRow(Icons.Rounded.Edit, stringResource(R.string.home_rename), null, onRename)
         if (ProjectAction.Restricted in settings) Row(
-            Modifier.fillMaxWidth().pressable(onRestricted, scaleTo = 0.99f).padding(horizontal = 24.dp, vertical = 8.dp),
+            Modifier
+                .fillMaxWidth()
+                .toggleable(value = project.restricted == true, role = Role.Switch, onValueChange = { onRestricted() })
+                .padding(horizontal = 24.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Icon(Icons.Rounded.Lock, null, tint = Palette.TextSecondary, modifier = Modifier.size(22.dp))
@@ -239,7 +247,7 @@ fun ProjectMenuContent(
                 Text(stringResource(R.string.home_restricted_menu_desc), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
             }
             androidx.compose.material3.Switch(
-                checked = project.restricted == true, onCheckedChange = { onRestricted() },
+                checked = project.restricted == true, onCheckedChange = null,
                 colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
             )
         }
@@ -309,7 +317,7 @@ internal fun AccountSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Surface1,
     ) {
-        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(bottom = 24.dp)) {
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
             Row(Modifier.padding(horizontal = 20.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Avatar(session.me, 44.dp)
                 Spacer(Modifier.width(14.dp))

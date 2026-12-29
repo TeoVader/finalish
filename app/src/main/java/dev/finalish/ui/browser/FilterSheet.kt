@@ -80,7 +80,7 @@ fun FilterSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         androidx.activity.compose.BackHandler(field != null || picking) {
             when {

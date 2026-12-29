@@ -41,6 +41,7 @@ object ThemeState {
     var accent by mutableStateOf(AccentTheme.Glicine.color)
     var accentLight by mutableStateOf(AccentTheme.Glicine.light)
     var accentTint by mutableStateOf(AccentTheme.Glicine.tint)
+    var onAccent by mutableStateOf(Color(0xFF0B0A0E))
     var pureBlack by mutableStateOf(false)
 }
 
@@ -62,8 +63,8 @@ object Palette {
     val AccentBright: Color get() = ThemeState.accentLight
     val AccentDeep: Color get() = lerp(ThemeState.accent, Color.Black, 0.25f)
     val AccentContainer: Color get() = ThemeState.accentTint
-    /** Text and icons drawn on top of the accent (every accent is light, so dark ink). */
-    val OnAccent = Color(0xFF0B0A0E)
+    /** Text and icons drawn on top of the accent (dark ink on brand accents, dynamic onPrimary on Material You). */
+    val OnAccent: Color get() = ThemeState.onAccent
     val Link: Color get() = lerp(ThemeState.accent, Color.White, 0.3f)
 
     val Green = Color(0xFF43D29A)
@@ -209,24 +210,21 @@ private fun rememberReducedMotion(): Boolean {
     return off
 }
 
-/** Pushes the saved theme choice into [ThemeState] (Material You uses the wallpaper's primary). */
+/** Pushes the saved theme choice into [ThemeState] synchronously in composition (no 1-frame lag). */
 @Composable
 fun ApplyThemeSettings(accent: String, dynamic: Boolean, pureBlack: Boolean) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dyn = if (dynamic && android.os.Build.VERSION.SDK_INT >= 31) androidx.compose.material3.dynamicDarkColorScheme(context) else null
     val theme = AccentTheme.entries.firstOrNull { it.name == accent } ?: AccentTheme.Glicine
-    androidx.compose.runtime.SideEffect {
-        if (dyn != null) {
-            ThemeState.accent = dyn.primary
-            ThemeState.accentLight = lerp(dyn.primary, Color.White, 0.5f)
-            ThemeState.accentTint = dyn.primaryContainer.copy(alpha = 1f).let { lerp(it, Color.Black, 0.55f) }
-        } else {
-            ThemeState.accent = theme.color
-            ThemeState.accentLight = theme.light
-            ThemeState.accentTint = theme.tint
-        }
-        ThemeState.pureBlack = pureBlack
-    }
+    val targetAccent = dyn?.primary ?: theme.color
+    val targetLight = if (dyn != null) lerp(dyn.primary, Color.White, 0.5f) else theme.light
+    val targetTint = if (dyn != null) dyn.primaryContainer.copy(alpha = 1f).let { lerp(it, Color.Black, 0.55f) } else theme.tint
+    val targetOnAccent = dyn?.onPrimary ?: Color(0xFF0B0A0E)
+    if (ThemeState.accent != targetAccent) ThemeState.accent = targetAccent
+    if (ThemeState.accentLight != targetLight) ThemeState.accentLight = targetLight
+    if (ThemeState.accentTint != targetTint) ThemeState.accentTint = targetTint
+    if (ThemeState.onAccent != targetOnAccent) ThemeState.onAccent = targetOnAccent
+    if (ThemeState.pureBlack != pureBlack) ThemeState.pureBlack = pureBlack
 }
 
 @Composable

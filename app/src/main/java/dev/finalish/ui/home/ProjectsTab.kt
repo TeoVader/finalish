@@ -57,6 +57,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -176,8 +179,18 @@ fun ProjectsTab(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AccountSwitcher(session.account, onClick = { showAccounts = true }, modifier = Modifier.weight(1f))
                         NotificationsBell(accountId, onOpenNotifications)
-                        Spacer(Modifier.width(6.dp))
-                        Avatar(session.me, size = 36.dp, modifier = Modifier.pressable({ showAccounts = true }))
+                        Spacer(Modifier.width(4.dp))
+                        val switchAccountLabel = stringResource(R.string.home_switch_account)
+                        Box(
+                            Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .pressable({ showAccounts = true }, scaleTo = 0.9f)
+                                .semantics { contentDescription = switchAccountLabel },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Avatar(session.me, size = 36.dp)
+                        }
                     }
                     Spacer(Modifier.height(18.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -481,10 +494,15 @@ private fun WorkspaceHeader(group: WorkspaceProjects, accountId: String?, onRena
         Text(group.workspace.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
         Text("${group.projects.size}", style = MaterialTheme.typography.labelMedium, color = Palette.TextTertiary)
         if (!invited) Box {
-            Icon(
-                Icons.Rounded.MoreHoriz, stringResource(R.string.home_workspace_options), tint = Palette.TextTertiary,
-                modifier = Modifier.padding(start = 8.dp).size(26.dp).clip(CircleShape).pressable({ menu = true }, scaleTo = 0.85f),
-            )
+            Box(
+                Modifier.padding(start = 4.dp).size(44.dp).clip(CircleShape).pressable({ menu = true }, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.MoreHoriz, stringResource(R.string.home_workspace_options), tint = Palette.TextTertiary,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
             DropdownMenu(menu, onDismissRequest = { menu = false }, shape = dev.finalish.ui.theme.MenuShape) {
                 DropdownMenuItem(text = { Text(stringResource(R.string.home_members)) }, leadingIcon = { Icon(Icons.Rounded.Group, null) }, onClick = { menu = false; onMembers() })
                 if (access?.projectSettings == true) DropdownMenuItem(text = { Text(stringResource(R.string.home_rename)) }, leadingIcon = { Icon(Icons.Rounded.Edit, null) }, onClick = { menu = false; onRename() })
@@ -527,7 +545,7 @@ internal fun AccountBadge(account: Account?, size: androidx.compose.ui.unit.Dp) 
         Modifier.size(size).clip(RoundedCornerShape(8.dp)).background(Palette.AccentGradient),
         contentAlignment = Alignment.Center,
     ) {
-        Text(Format.initials(account?.displayName ?: "·"), style = MaterialTheme.typography.labelSmall, color = Color.White)
+        Text(Format.initials(account?.displayName ?: "·"), style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
         account?.imageRef?.let { RemoteImage(it, Modifier.matchParentSizeCompat(), fallback = {}) }
     }
 }
@@ -569,6 +587,7 @@ fun Chip(label: String, selected: Boolean, enabled: Boolean = true, onClick: () 
             .clip(RoundedCornerShape(50))
             .background(bg)
             .border(1.dp, edge, RoundedCornerShape(50))
+            .semantics { selectedSemantic = selected }
             .then(if (enabled) Modifier.pressable(onClick) else Modifier.graphicsLayer { alpha = 0.38f })
             .padding(horizontal = 14.dp, vertical = 8.dp),
     ) {

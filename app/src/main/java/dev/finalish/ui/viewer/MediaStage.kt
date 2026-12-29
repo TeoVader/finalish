@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.Spacer
 import dev.finalish.ui.components.pressable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ViewDay
 import androidx.compose.material.icons.rounded.Close
@@ -139,23 +140,30 @@ fun BoxScope.FrameOverlays(
         BoxWithConstraints(Modifier.matchParentSize()) {
             val w = constraints.maxWidth
             val h = constraints.maxHeight
+            val target = 48.dp
             val d = 26.dp
-            val half = with(androidx.compose.ui.platform.LocalDensity.current) { (d / 2).roundToPx() }
+            val half = with(androidx.compose.ui.platform.LocalDensity.current) { (target / 2).roundToPx() }
             pins.forEach { pin ->
                 val on = pin.commentId in selected
                 val pinLabel = stringResource(R.string.viewer_pin_comment, pin.number)
                 Box(
                     Modifier
                         .offset { IntOffset((pin.at.x * w).roundToInt() - half, (pin.at.y * h).roundToInt() - half) }
-                        .size(d)
-                        .clip(CircleShape)
-                        .background(if (on) Palette.Amber else Palette.Accent)
-                        .border(2.dp, Color.White, CircleShape)
+                        .size(target)
                         .pointerInput(pin.commentId) { detectTapGestures { onPin(pin.commentId) } }
                         .semantics { contentDescription = pinLabel },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("${pin.number}", style = MaterialTheme.typography.labelMedium, color = Palette.OnAccent)
+                    Box(
+                        Modifier
+                            .size(d)
+                            .clip(CircleShape)
+                            .background(if (on) Palette.Amber else Palette.Accent)
+                            .border(2.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("${pin.number}", style = MaterialTheme.typography.labelMedium, color = Palette.OnAccent)
+                    }
                 }
             }
         }
@@ -407,10 +415,13 @@ private fun AudioVisual(
     offlinePath: String? = null,
 ) {
     val waveState = rememberWaveformState(file, offlinePath = offlinePath)
+    val reducedMotion = dev.finalish.ui.theme.LocalReducedMotion.current
     var phase by remember { mutableFloatStateOf(0f) }
     val loading = waveState is WaveformState.Loading
-    LaunchedEffect(loading) {
-        while (loading) { androidx.compose.runtime.withFrameMillis { phase = it / 300f } }
+    LaunchedEffect(loading, reducedMotion) {
+        if (loading && !reducedMotion) {
+            while (true) { androidx.compose.runtime.withFrameMillis { phase = it / 300f } }
+        }
     }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
@@ -1013,6 +1024,9 @@ private fun PdfTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 @Composable
 private fun PdfSearchBar(query: String, onQuery: (String) -> Unit, status: String?, onStep: (Int) -> Unit, onClose: () -> Unit) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val reportTextFocus = LocalViewerTextFocus.current
+    val focusToken = remember { Any() }
+    DisposableEffect(focusToken) { onDispose { reportTextFocus(focusToken, false) } }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface3).padding(start = 14.dp, end = 4.dp),
@@ -1029,7 +1043,10 @@ private fun PdfSearchBar(query: String, onQuery: (String) -> Unit, status: Strin
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onStep(1) }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .onFocusChanged { reportTextFocus(focusToken, it.isFocused) },
             )
         }
         status?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary, modifier = Modifier.padding(horizontal = 6.dp)) }

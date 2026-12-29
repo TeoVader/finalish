@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DownloadDone
 import androidx.compose.material.icons.rounded.DownloadForOffline
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -49,6 +50,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -124,7 +126,7 @@ fun InfoPanel(
         }
 
         if (!canDownload) item {
-            Text(stringResource(R.string.viewer_msg_downloads_disabled))
+            DownloadsDisabledNote(containerColor = Palette.Surface2)
         }
 
         technicalSummary(file).takeIf { it.isNotEmpty() }?.let { cells -> item { SummaryStrip(cells) } }
@@ -232,12 +234,22 @@ fun InfoPanel(
                     }
                 }
                 Spacer(Modifier.height(8.dp))
+                val onViewerTextFocus = LocalViewerTextFocus.current
+                val fieldSearchToken = remember { Any() }
+                androidx.compose.runtime.DisposableEffect(Unit) {
+                    onDispose { onViewerTextFocus(fieldSearchToken, false) }
+                }
                 androidx.compose.foundation.text.BasicTextField(
                     fieldQuery, { fieldQuery = it },
                     singleLine = true,
                     textStyle = MaterialTheme.typography.bodyMedium.copy(color = Palette.Text),
                     cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
-                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Palette.Surface3).padding(horizontal = 12.dp, vertical = 9.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Palette.Surface3)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .onFocusChanged { onViewerTextFocus(fieldSearchToken, it.isFocused) },
                     decorationBox = { inner ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.Search, null, tint = Palette.TextTertiary, modifier = Modifier.size(16.dp))
@@ -274,6 +286,27 @@ fun InfoPanel(
             editing = null
             if (f.fieldType == "number") vm.setNumber(f, v.toDoubleOrNull()) else vm.setText(f, v)
         }
+    }
+}
+
+/** Styled note shown wherever downloads are disabled for a file or role. */
+@Composable
+internal fun DownloadsDisabledNote(modifier: Modifier = Modifier, containerColor: Color = Palette.Surface2) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(containerColor)
+            .padding(horizontal = 14.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.Info, null, tint = Palette.TextTertiary, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            stringResource(R.string.viewer_msg_downloads_disabled),
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.TextTertiary,
+        )
     }
 }
 
@@ -494,7 +527,7 @@ fun VersionsPanel(
                     Text(
                         stringResource(R.string.viewer_version_short, number),
                         style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
+                        color = if (current) Palette.OnAccent else Color.White,
                         modifier = Modifier
                             .padding(5.dp)
                             .clip(RoundedCornerShape(5.dp))

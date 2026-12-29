@@ -136,7 +136,15 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
             s.size == 5 && s[2] == "metadata" && s[3] == "field_definitions" && method == "DELETE" -> {
                 fields.removeAll { it.jsonObject["id"].str() == s[4] }; 204 to null
             }
-            s.size == 3 && s[2] == "session_watermark_templates" -> page(WATERMARKS)
+            s.size == 3 && s[2] == "session_watermark_templates" && method == "GET" -> page(watermarks)
+            s.size == 3 && s[2] == "session_watermark_templates" && method == "POST" -> {
+                val w = JsonObject(dataOf(body) + mapOf("id" to JsonPrimitive(UUID.randomUUID().toString())))
+                watermarks += w; 201 to buildJsonObject { put("data", w) }
+            }
+            s.size == 4 && s[2] == "session_watermark_templates" && method == "PATCH" -> {
+                val i = watermarks.indexOfFirst { it.jsonObject["id"].str() == s[3] }
+                if (i < 0) 404 to null else { watermarks[i] = JsonObject(watermarks[i].jsonObject + dataOf(body)); data(watermarks[i]) }
+            }
             s.size == 5 && s[2] == "files" && s[4] == "status" -> data(buildJsonObject {
                 put("id", s[3]); put("upload_complete", true); put("upload_failed", false)
             })
@@ -167,6 +175,7 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
     )
     private val groupPeople = mutableMapOf("g1" to mutableListOf(0, 1, 2), "g2" to mutableListOf(3, 4), "g3" to mutableListOf(1, 5))
     private val fields = FIELDS.toMutableList()
+    private val watermarks = WATERMARKS.toMutableList()
     private val posted = mutableMapOf<String, MutableList<JsonElement>>()
 
     private fun recount(id: String) {

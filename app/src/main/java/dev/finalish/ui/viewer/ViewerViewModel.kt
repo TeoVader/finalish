@@ -484,16 +484,28 @@ class ViewerViewModel(
     fun setPdfPage(p: Int) = _state.update { it.copy(pdfPage = p) }
 
     fun selectComment(c: Comment?) {
-        _state.update { it.copy(selectedCommentId = c?.id) }
-        if (c == null) return
-        session.commentMs(c)?.let {
-            player.pause()
-            player.seekTo(it)
+        if (c != null) {
+            session.commentMs(c)?.let {
+                player.pause()
+                player.seekTo(it)
+            }
         }
-        c.page?.let { p -> _state.update { it.copy(pdfPage = p) } }
+        _state.update { it.copy(selectedCommentId = c?.id, pdfPage = c?.page ?: it.pdfPage) }
     }
 
     fun clearSelection() = _state.update { it.copy(selectedCommentId = null) }
+
+    /** Jumps to the previous ([delta] < 0) or next ([delta] > 0) timed comment on the timeline. */
+    fun stepComment(delta: Int) {
+        val target = adjacentTimedComment(
+            comments = _state.value.visibleComments,
+            selectedId = _state.value.selectedCommentId,
+            positionMs = player.positionMs,
+            commentMs = session::commentMs,
+            delta = delta,
+        ) ?: return
+        selectComment(target)
+    }
 
     /**
      * Reorders a version inside its stack. [above] means "place after this one"
@@ -708,5 +720,32 @@ class ViewerViewModel(
                 ) { PlayerController(app) }
             }
         }
+    }
+}
+
+/**
+ * Picks the previous ([delta] < 0) or next ([delta] > 0) timed comment relative to either the
+ * currently selected comment (when the playhead is still near it) or the current [positionMs].
+ */
+internal fun adjacentTimedComment(
+    comments: List<Comment>,
+    selectedId: String?,
+    positionMs: Long,
+    commentMs: (Comment) -> Long?,
+    delta: Int,
+): Comment? {
+    if (delta == 0) return null
+    val timed = comments.mapNotNull { c -> commentMs(c)?.let { ms -> c to ms } }
+        .sortedWith(compareBy<Pair<Comment, Long>>({ it.second }, { it.first.createdAt.orEmpty() }, { it.first.id }))
+    if (timed.isEmpty()) return null
+    val selectedIdx = selectedId?.let { id -> timed.indexOfFirst { it.first.id == id } }?.takeIf { it >= 0 }
+    if (selectedIdx != null && kotlin.math.abs(timed[selectedIdx].second - positionMs) <= 500L) {
+        val nextIdx = (selectedIdx + if (delta > 0) 1 else -1).coerceIn(0, timed.lastIndex)
+        return timed[nextIdx].first
+    }
+    return if (delta > 0) {
+        timed.firstOrNull { it.second > positionMs + 250L }?.first ?: timed.first().first
+    } else {
+        timed.lastOrNull { it.second < positionMs - 250L }?.first ?: timed.last().first
     }
 }

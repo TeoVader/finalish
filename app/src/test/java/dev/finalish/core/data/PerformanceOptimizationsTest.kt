@@ -51,74 +51,56 @@ class PerformanceOptimizationsTest : ViewModelTest() {
             page("""{"id":"a1","type":"file","name":"cut.mov","media_links":{"thumbnail":{"url":"$valid"}}}"""),
         )
 
-        val enter = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        frameio.duringCall = {
-            enter.countDown()
-            release.await(2, TimeUnit.SECONDS)
+        suspend fun <T> runConcurrent(call: suspend () -> T): List<T> {
+            val enter = CountDownLatch(1)
+            val joined = CountDownLatch(4)
+            val release = CountDownLatch(1)
+            frameio.repository.onSingleFlightEnter = { joined.countDown() }
+            frameio.duringCall = {
+                enter.countDown()
+                release.await(2, TimeUnit.SECONDS)
+            }
+            val tasks = List(4) { async(Dispatchers.IO) { call() } }
+            try {
+                assertTrue(enter.await(2, TimeUnit.SECONDS))
+                assertTrue(joined.await(2, TimeUnit.SECONDS))
+            } finally {
+                release.countDown()
+            }
+            return tasks.awaitAll()
         }
 
-        // me() single-flight
-        val meTasks = List(4) { async(Dispatchers.IO) { frameio.repository.me() } }
-        assertTrue(enter.await(2, TimeUnit.SECONDS))
-        release.countDown()
-        val mes = meTasks.awaitAll()
-        assertEquals(List(4) { "u1" }, mes.map { it.id })
-        assertEquals(1, frameio.calls.count { it == "GET me" })
+        try {
+            // me() single-flight
+            val mes = runConcurrent { frameio.repository.me() }
+            assertEquals(List(4) { "u1" }, mes.map { it.id })
+            assertEquals(1, frameio.calls.count { it == "GET me" })
 
-        // accounts() single-flight
-        val accEnter = CountDownLatch(1)
-        val accRelease = CountDownLatch(1)
-        frameio.duringCall = {
-            accEnter.countDown()
-            accRelease.await(2, TimeUnit.SECONDS)
-        }
-        val accTasks = List(4) { async(Dispatchers.IO) { frameio.repository.accounts() } }
-        assertTrue(accEnter.await(2, TimeUnit.SECONDS))
-        accRelease.countDown()
-        assertEquals(4, accTasks.awaitAll().size)
-        assertEquals(1, frameio.calls.count { it == "GET accounts" })
+            // accounts() single-flight
+            val accs = runConcurrent { frameio.repository.accounts() }
+            assertEquals(4, accs.size)
+            assertEquals(1, frameio.calls.count { it == "GET accounts" })
 
-        // folderPreview() single-flight
-        val folder = Asset(id = "f1", type = "folder", updatedAt = "2026-01-01T00:00:00Z")
-        val fpEnter = CountDownLatch(1)
-        val fpRelease = CountDownLatch(1)
-        frameio.duringCall = {
-            fpEnter.countDown()
-            fpRelease.await(2, TimeUnit.SECONDS)
-        }
-        val fpTasks = List(4) { async(Dispatchers.IO) { frameio.repository.folderPreview("acc", folder) } }
-        assertTrue(fpEnter.await(2, TimeUnit.SECONDS))
-        fpRelease.countDown()
-        assertEquals(4, fpTasks.awaitAll().filterNotNull().size)
-        assertEquals(1, frameio.calls.count { it == "GET accounts/acc/folders/f1/children" })
+            // folderPreview() single-flight
+            val folder = Asset(id = "f1", type = "folder", updatedAt = "2026-01-01T00:00:00Z")
+            val previews = runConcurrent { frameio.repository.folderPreview("acc", folder) }
+            assertEquals(4, previews.filterNotNull().size)
+            assertEquals(1, frameio.calls.count { it == "GET accounts/acc/folders/f1/children" })
 
-        // versionCount() single-flight
-        val stack = Asset(id = "vs1", type = "version_stack", updatedAt = "2026-01-01T00:00:00Z")
-        val vcEnter = CountDownLatch(1)
-        val vcRelease = CountDownLatch(1)
-        frameio.duringCall = {
-            vcEnter.countDown()
-            vcRelease.await(2, TimeUnit.SECONDS)
-        }
-        val vcTasks = List(4) { async(Dispatchers.IO) { frameio.repository.versionCount("acc", stack) } }
-        assertTrue(vcEnter.await(2, TimeUnit.SECONDS))
-        vcRelease.countDown()
-        assertEquals(List(4) { 2 }, vcTasks.awaitAll())
-        assertEquals(1, frameio.calls.count { it == "GET accounts/acc/version_stacks/vs1/children" })
+            // versionCount() single-flight
+            val stack = Asset(id = "vs1", type = "version_stack", updatedAt = "2026-01-01T00:00:00Z")
+            val counts = runConcurrent { frameio.repository.versionCount("acc", stack) }
+            assertEquals(List(4) { 2 }, counts)
+            assertEquals(1, frameio.calls.count { it == "GET accounts/acc/version_stacks/vs1/children" })
 
-        // shareCover() single-flight
-        val scEnter = CountDownLatch(1)
-        val scRelease = CountDownLatch(1)
-        frameio.duringCall = {
-            scEnter.countDown()
-            scRelease.await(2, TimeUnit.SECONDS)
+            // shareCover() single-flight
+            val covers = runConcurrent { frameio.repository.shareCover("acc", "sh1") }
+            assertEquals(List(4) { valid }, covers)
+            assertEquals(1, frameio.calls.count { it == "GET accounts/acc/shares/sh1/assets" })
+        } finally {
+            frameio.duringCall = null
+            frameio.repository.onSingleFlightEnter = null
         }
-        val scTasks = List(4) { async(Dispatchers.IO) { frameio.repository.shareCover("acc", "sh1") } }
-        assertTrue(scEnter.await(2, TimeUnit.SECONDS))
-        scRelease.countDown()
-        assertEquals(List(4) { valid }, scTasks.awaitAll())
-        assertEquals(1, frameio.calls.count { it == "GET accounts/acc/shares/sh1/assets" })
     }
 
     @Test fun `folderPreview selects thumbnail over full-resolution high_quality image`() = runBlocking {

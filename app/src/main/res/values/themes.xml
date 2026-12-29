@@ -4,8 +4,8 @@
         <item name="android:windowBackground">@color/ink</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowLayoutInDisplayCutoutMode" tools:targetApi="27">shortEdges</item>
-        <item name="android:colorPrimary">#FF7C6CFF</item>
-        <item name="android:colorBackground">#FF0B0B10</item>
+        <item name="android:colorPrimary">#FFAE95F4</item>
+        <item name="android:colorBackground">@color/ink</item>
     </style>
 
     <style name="Theme.Finalish.Starting" parent="Theme.SplashScreen">

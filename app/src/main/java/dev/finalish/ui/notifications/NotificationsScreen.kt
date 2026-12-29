@@ -3,15 +3,19 @@ package dev.finalish.ui.notifications
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -57,6 +61,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -166,7 +173,8 @@ fun NotificationsScreen(
 internal fun NotificationList(events: List<ActivityEvent>, projects: Map<String, String>, onOpen: (ActivityEvent) -> Unit) {
     val zone = ZoneId.systemDefault()
     val byDay = remember(events) { events.groupBy { java.time.Instant.parse(it.at).atZone(zone).toLocalDate() } }
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp + navBottom)) {
         byDay.forEach { (day, list) ->
             item(key = "day:$day", contentType = "day") {
                 Text(
@@ -183,8 +191,13 @@ internal fun NotificationList(events: List<ActivityEvent>, projects: Map<String,
 
 @Composable
 private fun NotificationRow(e: ActivityEvent, project: String?, onOpen: (ActivityEvent) -> Unit) {
+    val readState = stringResource(if (e.read) R.string.notifications_state_read else R.string.notifications_state_unread)
     Row(
-        Modifier.fillMaxWidth().pressable({ onOpen(e) }, scaleTo = 0.99f).padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+        Modifier
+            .fillMaxWidth()
+            .semantics { stateDescription = readState }
+            .pressable({ onOpen(e) }, scaleTo = 0.99f)
+            .padding(start = 8.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         // Unread dot, like the official inbox.
@@ -316,7 +329,7 @@ private fun NotificationSettingsSheet(onDismiss: () -> Unit) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(bottom = 16.dp)) {
             Text(stringResource(R.string.notifications_settings), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 24.dp).padding(bottom = 8.dp))
@@ -371,7 +384,10 @@ internal fun BackgroundLimitHint(modifier: Modifier = Modifier, onOpenSettings: 
 @Composable
 private fun SettingSwitch(icon: ImageVector, label: String, detail: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 24.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(16.dp),
     ) {
@@ -380,6 +396,6 @@ private fun SettingSwitch(icon: ImageVector, label: String, detail: String?, che
             Text(label, style = MaterialTheme.typography.bodyLarge)
             detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary) }
         }
-        Switch(checked, onChange, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent))
+        Switch(checked, onCheckedChange = null, colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent))
     }
 }

@@ -1,9 +1,23 @@
 package dev.finalish.ui.navigation
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 
 @Serializable data object LoginRoute
 @Serializable data object HomeRoute
+
+/** One step in the folder breadcrumb trail (project root → nested subfolders). */
+@Serializable
+data class FolderCrumb(val id: String, val name: String)
+
+private val TrailJson = Json { ignoreUnknownKeys = true }
+
+fun encodeFolderTrail(crumbs: List<FolderCrumb>): String =
+    if (crumbs.isEmpty()) "" else TrailJson.encodeToString(crumbs)
+
+fun decodeFolderTrail(raw: String): List<FolderCrumb> =
+    if (raw.isBlank()) emptyList() else runCatching { TrailJson.decodeFromString<List<FolderCrumb>>(raw) }.getOrDefault(emptyList())
 
 @Serializable
 data class FolderRoute(
@@ -16,6 +30,8 @@ data class FolderRoute(
     val projectName: String = "",
     /** An item to scroll to and flash once loaded ("Show in project"). */
     val focusId: String? = null,
+    /** Encoded ancestor trail ([FolderCrumb] list) for clickable subfolder breadcrumbs. */
+    val trail: String = "",
 )
 
 @Serializable

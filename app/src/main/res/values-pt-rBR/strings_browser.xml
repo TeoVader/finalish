@@ -514,4 +514,7 @@
     </plurals>
     <string name="notifications_mention_multi">%1$s mencionaram você em %2$s</string>
     <string name="notifications_link_opened_by_multi">%1$s abriram seu link %2$s</string>
+
+    <string name="notifications_state_unread">Não lida</string>
+    <string name="notifications_state_read">Lida</string>
 </resources>

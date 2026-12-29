@@ -31,6 +31,8 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.pager.rememberPagerState
@@ -112,25 +114,32 @@ fun IntroPager(onDone: () -> Unit, onDemo: () -> Unit) {
         BrandLockup(Modifier.padding(top = 18.dp))
         HorizontalPager(pager, Modifier.weight(1f)) { i ->
             val p = pages[i]
-            // Art and text stay together, centered; tall screens (tablets) don't open a gap between them.
-            Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
-                // The art is drawn for 340 dp; on short screens (16:9 phones) it shrinks to fit,
-                // so the title and text below always have room.
-                BoxWithConstraints(Modifier.padding(top = 16.dp).fillMaxWidth().weight(1f, fill = false), contentAlignment = Alignment.TopCenter) {
-                    val h = minOf(maxHeight, ART_HEIGHT)
-                    val scale = h / ART_HEIGHT
-                    val w = maxWidth
-                    Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(28.dp)).background(Palette.Surface1), contentAlignment = Alignment.Center) {
-                        Box(
-                            Modifier.requiredSize(w / scale, ART_HEIGHT)
-                                .graphicsLayer { scaleX = scale; scaleY = scale },
-                        ) { p.art() }
+            // Capture viewport height before verticalScroll makes maxHeight unbounded.
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val artBudget = (maxHeight * 0.56f).coerceIn(140.dp, ART_HEIGHT)
+                Column(
+                    Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    // The art is drawn for 340 dp; on short screens (16:9 phones, landscape) it shrinks to fit,
+                    // so the title and text below always stay reachable.
+                    BoxWithConstraints(Modifier.padding(top = 16.dp).fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+                        val h = minOf(artBudget, ART_HEIGHT)
+                        val scale = h / ART_HEIGHT
+                        val w = maxWidth
+                        Box(Modifier.fillMaxWidth().height(h).clip(RoundedCornerShape(28.dp)).background(Palette.Surface1), contentAlignment = Alignment.Center) {
+                            Box(
+                                Modifier.requiredSize(w / scale, ART_HEIGHT)
+                                    .graphicsLayer { scaleX = scale; scaleY = scale },
+                            ) { p.art() }
+                        }
                     }
+                    Spacer(Modifier.height(20.dp))
+                    Text(stringResource(p.title), style = MaterialTheme.typography.headlineMedium)
+                    Spacer(Modifier.height(10.dp))
+                    Text(stringResource(p.body), style = MaterialTheme.typography.bodyLarge, color = Palette.TextSecondary)
+                    Spacer(Modifier.height(12.dp))
                 }
-                Spacer(Modifier.height(20.dp))
-                Text(stringResource(p.title), style = MaterialTheme.typography.headlineMedium)
-                Spacer(Modifier.height(10.dp))
-                Text(stringResource(p.body), style = MaterialTheme.typography.bodyLarge, color = Palette.TextSecondary)
             }
         }
         Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -398,19 +407,21 @@ fun PermissionsScreen(onDone: () -> Unit) {
     Box(Modifier.fillMaxSize().background(Palette.Ink), contentAlignment = Alignment.TopCenter) { Column(
         Modifier.fillMaxHeight().widthIn(max = ONBOARDING_WIDTH).statusBarsPadding().navigationBarsPadding().padding(horizontal = 24.dp),
     ) {
-        BrandLockup(Modifier.padding(top = 18.dp))
-        Spacer(Modifier.height(40.dp))
-        Text(stringResource(R.string.onboarding_permissions_title), style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            stringResource(R.string.onboarding_permissions_body),
-            style = MaterialTheme.typography.bodyLarge, color = Palette.TextSecondary,
-        )
-        Spacer(Modifier.height(12.dp))
-        AppPermission.entries.forEach { p ->
-            PermissionRow(p, states[p] == true, onAllow = { request(p) })
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
+            BrandLockup(Modifier.padding(top = 18.dp))
+            Spacer(Modifier.height(40.dp))
+            Text(stringResource(R.string.onboarding_permissions_title), style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stringResource(R.string.onboarding_permissions_body),
+                style = MaterialTheme.typography.bodyLarge, color = Palette.TextSecondary,
+            )
+            Spacer(Modifier.height(12.dp))
+            AppPermission.entries.forEach { p ->
+                PermissionRow(p, states[p] == true, onAllow = { request(p) })
+            }
+            Spacer(Modifier.height(16.dp))
         }
-        Spacer(Modifier.weight(1f))
         Box(
             Modifier.fillMaxWidth().height(54.dp).clip(RoundedCornerShape(16.dp)).background(Palette.Accent).pressable(onDone, scaleTo = 0.97f),
             contentAlignment = Alignment.Center,

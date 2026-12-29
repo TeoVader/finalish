@@ -40,6 +40,33 @@ class DemoInterceptorTest {
         api.deleteFieldDefinition("acc-demo", f.id)
         assertEquals(fields.size, api.fieldDefinitions("acc-demo").data.size)
         assertEquals("Email · Time · bottom right", api.watermarkTemplates("acc-demo").data.first().summary)
+        val created = api.createWatermarkTemplate(
+            "acc-demo",
+            buildJsonObject {
+                putJsonObject("data") {
+                    put("name", "Agency Cut")
+                    putJsonArray("watermark_blocks") {
+                        add(
+                            buildJsonObject {
+                                put("position", "top_left")
+                                putJsonArray("data_points") {
+                                    add(buildJsonObject { put("type", "email"); put("order", 1) })
+                                }
+                            },
+                        )
+                    }
+                }
+            },
+        ).data
+        assertEquals("Agency Cut", created.name)
+        assertTrue(api.watermarkTemplates("acc-demo").data.any { it.id == created.id && it.name == "Agency Cut" })
+        val updated = api.updateWatermarkTemplate(
+            "acc-demo",
+            created.id,
+            buildJsonObject { putJsonObject("data") { put("name", "Agency Final") } },
+        ).data
+        assertEquals("Agency Final", updated.name)
+        assertEquals("Agency Final", api.watermarkTemplates("acc-demo").data.first { it.id == created.id }.name)
         assertTrue(api.fileStatus("acc-demo", "x").data.uploadComplete == true)
     }
 }

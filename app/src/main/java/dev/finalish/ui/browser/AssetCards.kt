@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,6 +28,7 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -70,6 +70,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -137,7 +139,12 @@ fun AssetGridCard(
     // without recomposing the card.
     val inset = animateDpAsState(if (selected) 6.dp else 0.dp, Motion.snappy(), label = "inset")
     val away = !online && !offline && !asset.isFolder
-    Column(modifier.pressable(onClick, onLongClick).alpha(if (away) DIMMED else 1f)) {
+    Column(
+        modifier
+            .then(if (selecting) Modifier.semantics { selectedSemantic = selected } else Modifier)
+            .pressable(onClick, onLongClick)
+            .alpha(if (away) DIMMED else 1f),
+    ) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -205,6 +212,7 @@ fun AssetListRow(
     Row(
         modifier
             .fillMaxWidth()
+            .then(if (selecting) Modifier.semantics { selectedSemantic = selected } else Modifier)
             .alpha(if (away) DIMMED else 1f)
             .clip(RoundedCornerShape(14.dp))
             .background(if (selected) Palette.AccentContainer else Color.Transparent)
@@ -289,12 +297,17 @@ fun FileMenuButton(asset: Asset, onAction: (FileAction) -> Unit, compact: Boolea
     // Nothing the role allows (a viewer on a file): no button rather than an empty menu.
     if (actions.isEmpty()) return
     var open by remember { mutableStateOf(false) }
-    // Compact: under a card, the 32 dp target overflows a text-high row instead of pushing the info line down.
+    // Compact: under a card, the 44 dp target overflows a text-high row instead of pushing the info line down.
     Box(if (compact) Modifier.height(20.dp).wrapContentHeight(unbounded = true) else Modifier) {
-        Icon(
-            Icons.Rounded.MoreHoriz, stringResource(R.string.browser_more_actions_for, asset.name), tint = Palette.TextTertiary,
-            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(10.dp)).pressable({ open = true }, scaleTo = 0.9f).padding(6.dp),
-        )
+        Box(
+            Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ open = true }, scaleTo = 0.9f),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Rounded.MoreHoriz, stringResource(R.string.browser_more_actions_for, asset.name), tint = Palette.TextTertiary,
+                modifier = Modifier.size(20.dp),
+            )
+        }
         androidx.compose.material3.DropdownMenu(
             open, onDismissRequest = { open = false },
             containerColor = Palette.Surface3,
@@ -395,13 +408,13 @@ private fun BoxScope.SelectionBadge(selecting: Boolean, selected: Boolean) {
                 .border(1.5.dp, Color.White, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            if (selected) Icon(Icons.Rounded.CheckCircle, null, tint = Color.White, modifier = Modifier.size(24.dp))
+            if (selected) Icon(Icons.Rounded.Check, null, tint = Palette.OnAccent, modifier = Modifier.size(16.dp))
         }
     }
 }
 
 @Composable
-private fun VersionBadge(modifier: Modifier = Modifier, count: Int? = null) {
+internal fun VersionBadge(modifier: Modifier = Modifier, count: Int? = null) {
     Row(
         modifier
             .clip(RoundedCornerShape(6.dp))
@@ -409,7 +422,7 @@ private fun VersionBadge(modifier: Modifier = Modifier, count: Int? = null) {
             .padding(horizontal = 6.dp, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(Icons.Rounded.Layers, null, tint = Color.White, modifier = Modifier.size(11.dp))
+        Icon(Icons.Rounded.Layers, null, tint = Palette.OnAccent, modifier = Modifier.size(11.dp))
         Spacer(Modifier.width(3.dp))
         // "V3": the head is the newest of [count] versions (mockup); "Empty" if unstacked, "Versions" until counted.
         val label = when {
@@ -417,7 +430,7 @@ private fun VersionBadge(modifier: Modifier = Modifier, count: Int? = null) {
             count <= 0 -> stringResource(R.string.browser_empty)
             else -> stringResource(R.string.browser_version_badge, count)
         }
-        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White)
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Palette.OnAccent)
     }
 }
 
@@ -459,9 +472,6 @@ fun AssetThumbnail(asset: Asset, modifier: Modifier, scrubbable: Boolean, fit: B
                 contentScale = if (fit) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
                 fallback = { KindPlaceholder(asset.kind, Modifier.fillMaxSize(), badge = badge) },
             )
-        } else if (asset.kind == MediaKind.Audio) {
-            // Audio without a picture: waveform bars + discreet format badge (e.g. WAV, FLAC).
-            Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Palette.Surface3, Palette.Surface2))))
         } else {
             KindPlaceholder(asset.kind, Modifier.fillMaxSize(), badge = badge)
         }
@@ -475,23 +485,6 @@ fun AssetThumbnail(asset: Asset, modifier: Modifier, scrubbable: Boolean, fit: B
                     .height(3.dp)
                     .drawBehind { drawRect(accent, size = size.copy(width = size.width * scrub.coerceIn(0f, 1f))) },
             )
-        }
-        if (asset.kind == MediaKind.Audio && thumb == null) {
-            AudioBars(Modifier.align(Alignment.Center).fillMaxWidth(0.6f).fillMaxHeight(0.4f))
-            if (badge != null) {
-                Text(
-                    badge,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = Palette.TextSecondary,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(6.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(Color(0x55000000))
-                        .padding(horizontal = 5.dp, vertical = 1.dp),
-                )
-            }
         }
     }
 }
@@ -520,23 +513,6 @@ private fun FolderTile(asset: Asset, modifier: Modifier, coverUrl: String? = nul
         }
         if (asset.restricted == true) {
             Icon(Icons.Rounded.Lock, stringResource(R.string.browser_restricted), tint = Palette.TextSecondary, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(14.dp))
-        }
-    }
-}
-
-@Composable
-private fun AudioBars(modifier: Modifier) {
-    Canvas(modifier) {
-        val n = 24
-        val w = size.width / (n * 1.6f)
-        for (i in 0 until n) {
-            val h = size.height * (0.25f + 0.75f * ((kotlin.math.sin(i * 1.7) + 1) / 2).toFloat())
-            drawRoundRect(
-                Palette.AccentBright.copy(alpha = 0.7f),
-                topLeft = androidx.compose.ui.geometry.Offset(i * w * 1.6f, (size.height - h) / 2),
-                size = androidx.compose.ui.geometry.Size(w, h),
-                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w / 2),
-            )
         }
     }
 }

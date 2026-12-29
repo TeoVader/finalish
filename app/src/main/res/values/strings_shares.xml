@@ -298,4 +298,21 @@
     <string name="members_make_admin">Make admin</string>
     <string name="shares_empty_active_title">No active share links</string>
     <string name="shares_empty_off_title">No disabled share links</string>
+
+    <string name="shares_color_purple">Purple</string>
+    <string name="shares_color_blue">Blue</string>
+    <string name="shares_color_green">Green</string>
+    <string name="shares_color_amber">Amber</string>
+    <string name="shares_color_red">Red</string>
+    <string name="shares_color_pink">Pink</string>
+    <string name="shares_color_white">White</string>
+    <string name="shares_pos_top_left">Top left</string>
+    <string name="shares_pos_top_center">Top center</string>
+    <string name="shares_pos_top_right">Top right</string>
+    <string name="shares_pos_middle_left">Middle left</string>
+    <string name="shares_pos_middle_center">Center</string>
+    <string name="shares_pos_middle_right">Middle right</string>
+    <string name="shares_pos_bottom_left">Bottom left</string>
+    <string name="shares_pos_bottom_center">Bottom center</string>
+    <string name="shares_pos_bottom_right">Bottom right</string>
 </resources>

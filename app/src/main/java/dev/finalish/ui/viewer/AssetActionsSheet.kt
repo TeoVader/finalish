@@ -106,7 +106,7 @@ fun AssetActionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         // System back steps out of a sub-page before it closes the sheet.
         androidx.activity.compose.BackHandler(page != ActionsPage.Main) { page = ActionsPage.Main }
@@ -150,7 +150,10 @@ fun AssetActionsSheet(
                             }
                         }
                         if (!downloadable) {
-                            Text(stringResource(R.string.viewer_msg_downloads_disabled), Modifier.padding(16.dp))
+                            DownloadsDisabledNote(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                containerColor = Palette.Surface2,
+                            )
                         }
                         if (access.share) Group {
                             if (isStack) {
@@ -234,7 +237,7 @@ private fun Header(file: Asset, state: ViewerState) {
                     Format.clock((d * 1000).toLong()),
                     style = MaterialTheme.typography.labelSmall, color = Color.White,
                     modifier = Modifier.align(Alignment.BottomEnd).padding(5.dp).clip(RoundedCornerShape(5.dp))
-                        .background(Color(0xB30A0A0C)).padding(horizontal = 5.dp, vertical = 1.dp),
+                        .background(Palette.Ink.copy(alpha = 0.7f)).padding(horizontal = 5.dp, vertical = 1.dp),
                 )
             }
         }

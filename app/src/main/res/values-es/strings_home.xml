@@ -390,4 +390,10 @@
     <string name="feedback_device_net_cellular">Datos móviles</string>
     <string name="feedback_device_net_other">Otra</string>
     <string name="feedback_device_value_unknown">Desconocida</string>
+
+    <string name="settings_cache_cleared">Caché vaciada</string>
+    <string name="settings_watermark_templates">Plantillas de marca de agua</string>
+    <string name="home_switch_account">Cambiar de cuenta</string>
+    <string name="common_rate_star">Valorar %1$d de %2$d</string>
+    <string name="common_clear_rating">Quitar valoración</string>
 </resources>
