@@ -3,6 +3,7 @@ package dev.finalish.core.transfer
 import android.content.Context
 import dev.finalish.R
 import dev.finalish.core.util.Format
+import java.util.Locale
 
 /** Smoothed bytes-per-second from successive progress samples (exponential average). */
 class RateMeter {
@@ -33,9 +34,9 @@ class RateMeter {
  * With no known size (a download without Content-Length reports -1) only "25.1 MB · 4.1 MB/s".
  */
 fun transferLabel(done: Long, total: Long, rate: Double?): String {
-    val base = if (total > 0) "${Format.bytes(done)} of ${Format.bytes(total)}" else Format.bytes(done)
+    val base = if (total > 0) "${Format.bytes(done, Locale.US)} of ${Format.bytes(total, Locale.US)}" else Format.bytes(done, Locale.US)
     if (rate == null || rate < 1) return base
-    val speed = "$base · ${Format.bytes(rate.toLong())}/s"
+    val speed = "$base · ${Format.bytes(rate.toLong(), Locale.US)}/s"
     if (total <= 0) return speed
     return "$speed · ${eta(((total - done) / rate).toLong().coerceAtLeast(0))}"
 }
