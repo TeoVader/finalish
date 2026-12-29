@@ -162,7 +162,7 @@ class ViewerViewModel(
                 val settled = _state.first { s ->
                     val targetId = pendingInitialCommentId ?: return@first true
                     val found = s.comments.any { c -> c.id == targetId || c.replies.any { r -> r.id == targetId } }
-                    found || !s.commentsLoading
+                    found || !s.commentsRefreshing
                 }
                 val targetId = pendingInitialCommentId ?: return@launch
                 val match = settled.comments.firstOrNull { c ->
@@ -265,6 +265,7 @@ class ViewerViewModel(
                 error = null,
                 comments = emptyList(),
                 commentsLoading = true,
+                commentsRefreshing = true,
                 selectedCommentId = null,
                 preparing = false,
                 mediaUnavailable = false,

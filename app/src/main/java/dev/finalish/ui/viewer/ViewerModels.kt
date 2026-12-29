@@ -60,6 +60,8 @@ data class ViewerState(
     val error: String? = null,
     val comments: List<Comment> = emptyList(),
     val commentsLoading: Boolean = true,
+    /** True while the latest network fetch for comments is still in flight (even when cached data is shown). */
+    val commentsRefreshing: Boolean = true,
     val filter: CommentFilter = CommentFilter.All,
     val selectedCommentId: String? = null,
     val offlinePath: String? = null,

@@ -139,6 +139,68 @@ class ViewerFileActionsTest : ViewModelTest() {
         assertEquals(listOf(Triple("https://example.com/hq.mp4", 2_000L, false)), loads)
     }
 
+    @Test fun `deep linked comment waits for fresh network response when stale cache lacks target comment`() {
+        // Stale cache has only an older comment c1 (not the newly notified c99).
+        runBlocking {
+            frameio.repository.storeComments(
+                "acc",
+                "vid2",
+                listOf(
+                    dev.finalish.core.model.Comment(
+                        id = "c1",
+                        text = "Older comment",
+                        fileId = "vid2",
+                        timestamp = kotlinx.serialization.json.JsonPrimitive(12),
+                    ),
+                ),
+            )
+        }
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on(
+            "GET accounts/acc/files/vid2/comments",
+            FakeFrameio.page(
+                """{"id":"c1","text":"Older comment","file_id":"vid2","timestamp":12}""",
+                """{"id":"c99","text":"Fresh notification comment","file_id":"vid2","timestamp":72}""",
+            ),
+        )
+        frameio.on(
+            "GET accounts/acc/files/vid2",
+            FakeFrameio.data(
+                """{"id":"vid2","type":"file","name":"Cut2.mp4","media_type":"video/mp4","project_id":"p1","media_links":{"high_quality":{"url":"https://example.com/hq2.mp4"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/vid2/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+
+        val loads = mutableListOf<Triple<String, Long, Boolean>>()
+        val seeks = mutableListOf<Long>()
+        val fakePlayer = object : PlayerController(app) {
+            private var uri: String? = null
+            override val loadedUri: String? get() = uri
+            override fun load(uri: String, startMs: Long, autoplay: Boolean) {
+                this.uri = uri
+                loads += Triple(uri, startMs, autoplay)
+            }
+            override fun pause() = Unit
+            override fun seekTo(ms: Long) {
+                positionMs = ms
+                seeks += ms
+            }
+        }
+        val container = FinalishApp.container(app)
+        val vm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { fakePlayer }
+
+        vm.bind("acc", "vid2", "file", initialCommentId = "c99")
+
+        val settled = awaitValue(vm.state) { it.selectedCommentId == "c99" && !it.commentsRefreshing && it.fileLoaded }
+        assertEquals("c99", settled.selectedCommentId)
+        assertTrue(loads.isNotEmpty())
+        val landedAtTarget = loads.any { it.second == 3_000L && !it.third } || 3_000L in seeks
+        assertTrue("Expected jump to 3000ms (frame 72 @ 24fps), loads=$loads seeks=$seeks", landedAtTarget)
+    }
+
     @Test fun `PlayerController persists muted state across toggles`() {
         val player = PlayerController(app)
         assertFalse(player.muted)

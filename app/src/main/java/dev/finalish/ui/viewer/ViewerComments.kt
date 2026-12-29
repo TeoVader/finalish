@@ -121,6 +121,7 @@ internal class ViewerComments(
                                 .distinctBy { it.id },
                         ),
                         commentsLoading = r.loading && r.data == null,
+                        commentsRefreshing = r.loading,
                     )
                 }
                 if (!r.loading && r.data != null) {
