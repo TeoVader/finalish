@@ -78,65 +78,77 @@ class ViewerFileActionsTest : ViewModelTest() {
     }
 
     @Test fun `deep linked comment arriving from cache before file loads seeks paused at startMs`() {
-        // Pre-seed comments cache so comments arrive immediately before repo.file() completes.
-        runBlocking {
-            frameio.repository.storeComments(
-                "acc",
-                "vid1",
-                listOf(
-                    dev.finalish.core.model.Comment(
-                        id = "c99",
-                        text = "Check this frame",
-                        fileId = "vid1",
-                        timestamp = kotlinx.serialization.json.JsonPrimitive(48),
+        val asyncFrameio = FakeFrameio(
+            app.cacheDir.resolve("test-api-cache-async").apply { deleteRecursively() },
+            async = true,
+        )
+        val commentsSelected = java.util.concurrent.CountDownLatch(1)
+        val latched = java.util.concurrent.atomic.AtomicBoolean(false)
+        val loads = java.util.Collections.synchronizedList(mutableListOf<Triple<String, Long, Boolean>>())
+        var watchJob: kotlinx.coroutines.Job? = null
+        try {
+            // Pre-seed comments cache so comments arrive immediately before repo.file() completes.
+            runBlocking {
+                asyncFrameio.repository.storeComments(
+                    "acc",
+                    "vid1",
+                    listOf(
+                        dev.finalish.core.model.Comment(
+                            id = "c99",
+                            text = "Check this frame",
+                            fileId = "vid1",
+                            timestamp = kotlinx.serialization.json.JsonPrimitive(48),
+                        ),
                     ),
+                )
+            }
+            asyncFrameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+            asyncFrameio.on("GET accounts/acc/files/vid1/comments", FakeFrameio.page("""{"id":"c99","text":"Check this frame","file_id":"vid1","timestamp":48}"""))
+            asyncFrameio.on(
+                "GET accounts/acc/files/vid1",
+                FakeFrameio.data(
+                    """{"id":"vid1","type":"file","name":"Cut.mp4","media_type":"video/mp4","project_id":"p1","media_links":{"high_quality":{"url":"https://example.com/hq.mp4"}}}""",
                 ),
             )
-        }
-        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
-        frameio.on("GET accounts/acc/files/vid1/comments", FakeFrameio.page("""{"id":"c99","text":"Check this frame","file_id":"vid1","timestamp":48}"""))
-        frameio.on(
-            "GET accounts/acc/files/vid1",
-            FakeFrameio.data(
-                """{"id":"vid1","type":"file","name":"Cut.mp4","media_type":"video/mp4","project_id":"p1","media_links":{"high_quality":{"url":"https://example.com/hq.mp4"}}}""",
-            ),
-        )
-        frameio.on("GET accounts/acc/files/vid1/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+            asyncFrameio.on("GET accounts/acc/files/vid1/metadata", FakeFrameio.data("""{"metadata":[]}"""))
 
-        val commentsSelected = java.util.concurrent.CountDownLatch(1)
-        val loads = mutableListOf<Triple<String, Long, Boolean>>()
-        val fakePlayer = object : PlayerController(app) {
-            private var uri: String? = null
-            override val loadedUri: String? get() = uri
-            override fun load(uri: String, startMs: Long, autoplay: Boolean) {
-                this.uri = uri
-                loads += Triple(uri, startMs, autoplay)
+            val fakePlayer = object : PlayerController(app) {
+                @Volatile private var uri: String? = null
+                override val loadedUri: String? get() = uri
+                override fun load(uri: String, startMs: Long, autoplay: Boolean) {
+                    this.uri = uri
+                    loads += Triple(uri, startMs, autoplay)
+                }
+                override fun pause() = Unit
+                override fun seekTo(ms: Long) { positionMs = ms }
             }
-            override fun pause() = Unit
-            override fun seekTo(ms: Long) { positionMs = ms }
-        }
-        val container = FinalishApp.container(app)
-        val vm = ViewerViewModel(
-            app, SavedStateHandle(), frameio.repository, container.settings,
-            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
-        ) { fakePlayer }
+            val container = FinalishApp.container(app)
+            val vm = ViewerViewModel(
+                app, SavedStateHandle(), asyncFrameio.repository, container.settings,
+                container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+            ) { fakePlayer }
 
-        // Hold GET file until the cached comment has been matched while player.loadedUri == null.
-        val watchJob = testScope.launch {
-            vm.state.collect { if (it.selectedCommentId == "c99") commentsSelected.countDown() }
-        }
-        frameio.duringCall = { route ->
-            if (route == "GET accounts/acc/files/vid1") {
-                commentsSelected.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            // Hold GET file on an OkHttp worker thread until the cached comment has been matched
+            // while player.loadedUri == null (never blocking the test thread).
+            watchJob = testScope.launch {
+                vm.state.collect { if (it.selectedCommentId == "c99") commentsSelected.countDown() }
             }
+            asyncFrameio.duringCall = { route ->
+                if (route == "GET accounts/acc/files/vid1") {
+                    latched.set(commentsSelected.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                }
+            }
+
+            vm.bind("acc", "vid1", "file", initialCommentId = "c99")
+
+            awaitValue(vm.state) { it.selectedCommentId == "c99" && it.fileLoaded }
+            assertTrue("Expected cached comment to be selected before GET file released", latched.get())
+            assertEquals(listOf(Triple("https://example.com/hq.mp4", 2_000L, false)), loads.toList())
+        } finally {
+            watchJob?.cancel()
+            asyncFrameio.duringCall = null
+            asyncFrameio.shutdown()
         }
-
-        vm.bind("acc", "vid1", "file", initialCommentId = "c99")
-
-        awaitValue(vm.state) { it.selectedCommentId == "c99" && it.fileLoaded }
-        watchJob.cancel()
-        frameio.duringCall = null
-        assertEquals(listOf(Triple("https://example.com/hq.mp4", 2_000L, false)), loads)
     }
 
     @Test fun `deep linked comment waits for fresh network response when stale cache lacks target comment`() {
@@ -171,19 +183,22 @@ class ViewerFileActionsTest : ViewModelTest() {
         )
         frameio.on("GET accounts/acc/files/vid2/metadata", FakeFrameio.data("""{"metadata":[]}"""))
 
-        val loads = mutableListOf<Triple<String, Long, Boolean>>()
-        val seeks = mutableListOf<Long>()
+        val loads = java.util.Collections.synchronizedList(mutableListOf<Triple<String, Long, Boolean>>())
+        val seeks = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val jumpedToTarget = java.util.concurrent.CountDownLatch(1)
         val fakePlayer = object : PlayerController(app) {
-            private var uri: String? = null
+            @Volatile private var uri: String? = null
             override val loadedUri: String? get() = uri
             override fun load(uri: String, startMs: Long, autoplay: Boolean) {
                 this.uri = uri
                 loads += Triple(uri, startMs, autoplay)
+                if (startMs == 3_000L && !autoplay) jumpedToTarget.countDown()
             }
             override fun pause() = Unit
             override fun seekTo(ms: Long) {
                 positionMs = ms
                 seeks += ms
+                if (ms == 3_000L) jumpedToTarget.countDown()
             }
         }
         val container = FinalishApp.container(app)
@@ -196,9 +211,11 @@ class ViewerFileActionsTest : ViewModelTest() {
 
         val settled = awaitValue(vm.state) { it.selectedCommentId == "c99" && !it.commentsRefreshing && it.fileLoaded }
         assertEquals("c99", settled.selectedCommentId)
+        assertTrue(
+            "Expected jump to 3000ms (frame 72 @ 24fps), loads=${loads.toList()} seeks=${seeks.toList()}",
+            jumpedToTarget.await(2, java.util.concurrent.TimeUnit.SECONDS),
+        )
         assertTrue(loads.isNotEmpty())
-        val landedAtTarget = loads.any { it.second == 3_000L && !it.third } || 3_000L in seeks
-        assertTrue("Expected jump to 3000ms (frame 72 @ 24fps), loads=$loads seeks=$seeks", landedAtTarget)
     }
 
     @Test fun `PlayerController persists muted state across toggles`() {
