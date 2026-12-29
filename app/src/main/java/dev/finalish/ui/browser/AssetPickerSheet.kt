@@ -24,10 +24,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -46,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -56,6 +60,7 @@ import dev.finalish.R
 import dev.finalish.core.data.SortOrder
 import dev.finalish.core.model.Asset
 import dev.finalish.core.util.Format
+import dev.finalish.core.util.SearchText
 import dev.finalish.ui.components.PrimaryButton
 import dev.finalish.ui.components.pressable
 import dev.finalish.ui.theme.Palette
@@ -86,6 +91,7 @@ fun AssetPickerSheet(
     val stack = remember { mutableStateListOf<PickCrumb>() }
     val picked = remember { mutableStateMapOf<String, Asset>() }
     var items by remember { mutableStateOf<List<Asset>?>(null) }
+    var query by remember { mutableStateOf("") }
     val current = stack.lastOrNull()
 
     LaunchedEffect(projectId) {
@@ -99,6 +105,7 @@ fun AssetPickerSheet(
     }
     LaunchedEffect(current?.id) {
         val id = current?.id ?: return@LaunchedEffect
+        query = ""
         items = repo.cachedChildren(accountId, id, SortOrder.NameAsc)
         repo.children(accountId, id, SortOrder.NameAsc).collect { r ->
             r.data?.let { list -> items = list.filter { it.id !in excludeIds && (it.isFolder || accept(it)) } }
@@ -129,9 +136,43 @@ fun AssetPickerSheet(
                     )
                 }
             }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Palette.Surface2)
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(Icons.Rounded.Search, null, tint = Palette.TextTertiary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) {
+                        Text(stringResource(R.string.browser_filter_this_folder), style = MaterialTheme.typography.bodyMedium, color = Palette.TextTertiary)
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = Palette.Text),
+                        cursorBrush = SolidColor(Palette.Accent),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Icon(Icons.Rounded.Close, stringResource(R.string.browser_clear), tint = Palette.TextTertiary, modifier = Modifier.size(18.dp).pressable({ query = "" }))
+                }
+            }
             androidx.activity.compose.BackHandler(stack.size > 1) { stack.removeAt(stack.lastIndex) }
+            val visibleItems = remember(items, query) {
+                items?.let { list ->
+                    if (query.isBlank()) list
+                    else list.filter { a -> SearchText.matches(query, a.name, a.statusField?.textValue, a.creator?.displayName) }
+                }
+            }
             AnimatedContent(
-                targetState = Triple(current?.id, stack.size, items),
+                targetState = Triple(current?.id, stack.size, visibleItems),
                 transitionSpec = { dev.finalish.ui.theme.sheetPage(forward = targetState.second >= initialState.second) },
                 contentKey = { it.first },
                 label = "assetPicker",
@@ -139,7 +180,11 @@ fun AssetPickerSheet(
                 Box(Modifier.fillMaxWidth().heightIn(min = 240.dp, max = 460.dp)) {
                     when {
                         list == null -> CircularProgressIndicator(Modifier.align(Alignment.Center).size(28.dp), strokeWidth = 2.dp)
-                        list.isEmpty() -> Text(stringResource(R.string.browser_nothing_here), color = Palette.TextTertiary, modifier = Modifier.align(Alignment.Center))
+                        list.isEmpty() -> Text(
+                            stringResource(if (query.isNotBlank()) R.string.browser_no_matches else R.string.browser_nothing_here),
+                            color = Palette.TextTertiary,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
                         else -> LazyColumn {
                             items(list, key = { it.id }) { a ->
                                 PickRow(

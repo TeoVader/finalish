@@ -120,20 +120,76 @@ class ViewerViewModel(
 
     private var account: String by session::account
     private var bound = false
+    private var pendingInitialCommentId: String? = null
+    private var pendingInitialMs: Long? = null
+    private var pendingInitialPause: Boolean = false
+    private var initialCommentJob: Job? = null
     /** The asset this viewer was opened on (a version stack's id for a stack). */
     val boundAssetId: String get() = session.boundId
     /** "file" or "version_stack": what the viewer was opened on. */
     val boundType: String get() = session.boundType
     private var fileJob: Job? = null
 
-    fun bind(accountId: String, assetId: String, type: String) {
+    private fun clearPendingInitial() {
+        initialCommentJob?.cancel()
+        initialCommentJob = null
+        pendingInitialCommentId = null
+        pendingInitialMs = null
+        pendingInitialPause = false
+    }
+
+    fun bind(
+        accountId: String,
+        assetId: String,
+        type: String,
+        initialCommentId: String? = null,
+        initialMs: Long? = null,
+    ) {
         if (bound) return
         bound = true
         account = accountId
         session.boundId = assetId
         session.boundType = type
+        pendingInitialCommentId = initialCommentId
+        pendingInitialMs = initialMs
+        pendingInitialPause = initialMs != null
         player.setLoop(settings.value.loopPlayback)
         viewModelScope.launch { runCatching { repo.me() }.onSuccess { me -> _state.update { it.copy(me = me) } } }
+        // Apply deep-linked comment selection once the file's comments arrive, then stop collecting.
+        if (initialCommentId != null) {
+            initialCommentJob?.cancel()
+            initialCommentJob = viewModelScope.launch {
+                val settled = _state.first { s ->
+                    val targetId = pendingInitialCommentId ?: return@first true
+                    val found = s.comments.any { c -> c.id == targetId || c.replies.any { r -> r.id == targetId } }
+                    found || !s.commentsRefreshing
+                }
+                val targetId = pendingInitialCommentId ?: return@launch
+                val match = settled.comments.firstOrNull { c ->
+                    c.id == targetId || c.replies.any { r -> r.id == targetId }
+                }
+                pendingInitialCommentId = null
+                if (match != null) {
+                    if (player.loadedUri == null) {
+                        // Comments arrived before repo.file() loaded the player: stash the seek
+                        // position and pause flag so startPlayback() loads straight at startMs paused.
+                        session.commentMs(match)?.let {
+                            pendingInitialMs = it
+                            pendingInitialPause = true
+                        }
+                        _state.update {
+                            it.copy(selectedCommentId = match.id, pdfPage = match.page ?: it.pdfPage)
+                        }
+                    } else {
+                        pendingInitialMs = null
+                        pendingInitialPause = false
+                        selectComment(match)
+                    }
+                } else {
+                    pendingInitialPause = pendingInitialMs != null
+                }
+            }
+        }
         if (type == "version_stack") {
             val stashedStackName = repo.stashed(assetId)?.takeIf { it.isVersionStack }?.name?.takeIf { it.isNotBlank() }
             if (stashedStackName != null) _state.update { it.copy(stackName = stashedStackName) }
@@ -143,6 +199,13 @@ class ViewerViewModel(
                     // (reorder), so keep it rather than sorting by date. Oldest first here.
                     val versions = r.data.orEmpty().asReversed().toList()
                     _state.update { it.copy(versions = versions, error = if (versions.isEmpty()) r.error else null) }
+                    if (!r.loading && versions.isNotEmpty()) {
+                        val projectId = versions.last().projectId
+                        val stackName = _state.value.displayName.ifBlank { versions.last().name }
+                        if (projectId.isNotBlank()) {
+                            activityWatch.watchStack(accountId, projectId, assetId, stackName, versions.size)
+                        }
+                    }
                     // Open the head; if that came from the cache and the fresh list has a newer head
                     // (uploaded elsewhere), follow it, unless the user already picked a version.
                     val head = versions.lastOrNull()
@@ -173,6 +236,7 @@ class ViewerViewModel(
      */
     fun showSibling(asset: Asset) {
         if (asset.id == _state.value.file?.id || session.boundType != "file") return
+        clearPendingInitial()
         repo.stash(asset)
         session.boundId = asset.id
         selectFile(asset.id)
@@ -183,6 +247,7 @@ class ViewerViewModel(
 
     fun selectVersion(asset: Asset) {
         if (asset.id == _state.value.file?.id) return
+        clearPendingInitial()
         autoHead = null
         selectFile(asset.id)
     }
@@ -200,6 +265,7 @@ class ViewerViewModel(
                 error = null,
                 comments = emptyList(),
                 commentsLoading = true,
+                commentsRefreshing = true,
                 selectedCommentId = null,
                 preparing = false,
                 mediaUnavailable = false,
@@ -288,7 +354,12 @@ class ViewerViewModel(
         }
         preparingJob?.cancel()
         _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = false) }
-        player.load(url, autoplay = settings.value.autoplay && f.kind == MediaKind.Video)
+        val jumpMs = pendingInitialMs
+        val startPaused = pendingInitialPause || jumpMs != null || pendingInitialCommentId != null
+        pendingInitialMs = null
+        pendingInitialPause = false
+        val auto = settings.value.autoplay && f.kind == MediaKind.Video && !startPaused
+        player.load(url, startMs = jumpMs ?: 0L, autoplay = auto)
     }
 
     /** Re-evaluates the chosen rendition after probe() resolves heights or network metered state changes. */
@@ -445,12 +516,23 @@ class ViewerViewModel(
                 repo.reorderVersion(account, session.boundId, file.id, above = above?.id, below = below?.id)
             }
                 .onSuccess { headFirst ->
-                    // Trust the server's order, but keep our objects (the response has no media links).
+                    // Trust the server's order, keeping our cached objects when present.
+                    // If the response was paginated (fewer items than the stack), reload all pages via versionsNow().
                     val byId = list.associateBy { it.id }
                     val confirmed = headFirst.asReversed().mapNotNull { byId[it.id] }
-                    if (confirmed.size == list.size) _state.update { it.copy(versions = confirmed) }
+                    if (confirmed.size == list.size) {
+                        _state.update { it.copy(versions = confirmed) }
+                    } else {
+                        val full = runCatching { repo.versionsNow(account, session.boundId) }.getOrNull()
+                        if (full != null && full.isNotEmpty()) {
+                            val merged = full.asReversed().map { v -> byId[v.id] ?: v }
+                            _state.update { it.copy(versions = merged) }
+                        }
+                    }
                     // "Make current version": follow the new head of the stack.
-                    if (_state.value.versions.lastOrNull() == file && _state.value.file?.id != file.id) selectVersion(file)
+                    if (_state.value.versions.lastOrNull()?.id == file.id && _state.value.file?.id != file.id) {
+                        _state.value.versions.lastOrNull()?.let(::selectVersion)
+                    }
                 }
                 .onFailure { _state.update { s -> s.copy(versions = before) } }
         }
@@ -541,7 +623,7 @@ class ViewerViewModel(
         actions.downloadStill(includeAnnotations = includeAnnotations, shapes = shapes, anchors = anchors)
     }
     fun loadProjectShares() = actions.loadProjectShares()
-    fun addToShare(share: Share) = actions.addToShare(share)
+    fun addToShare(share: Share, singleVersion: Boolean = false) = actions.addToShare(share, singleVersion)
     suspend fun projectLocation(): Triple<String, String, String>? = actions.projectLocation()
     suspend fun projectRoot(): String? = actions.projectRoot()
     fun copyTo(folderId: String, folderName: String) = actions.copyTo(folderId, folderName)

@@ -329,4 +329,24 @@
     <string name="viewer_delete_comment_title">¿Eliminar comentario?</string>
     <string name="viewer_delete_comment_body">Esto elimina el comentario y cualquier dibujo o respuesta de Frame.io.</string>
     <string name="viewer_msg_empty_stack">Pila de versiones vacía — elimínala en Frame.io.</string>
+    <string name="viewer_tool_ellipse">Elipse</string>
+    <string name="viewer_filter_drawings">Dibujos</string>
+    <string name="viewer_filter_attachments">Adjuntos</string>
+    <string name="viewer_search_comments">Buscar comentarios</string>
+    <string name="viewer_search_comments_hint">Buscar comentarios o autores…</string>
+    <string name="viewer_search_comments_timed_hint">Buscar comentarios, autores o timecode (01:23)…</string>
+    <string name="viewer_jump_to_timecode">Ir a %1$s</string>
+    <string name="viewer_export_comments">Exportar comentarios</string>
+    <string name="viewer_export_text">Texto estructurado</string>
+    <string name="viewer_export_resolve_csv">CSV de DaVinci Resolve</string>
+    <string name="viewer_action_share_stack">Compartir pila</string>
+    <string name="viewer_action_share_version">Compartir V%1$d</string>
+    <string name="viewer_action_download_version">Descargar V%1$d</string>
+    <string name="viewer_action_offline_version">V%1$d sin conexión</string>
+    <string name="viewer_action_add_stack_to_share">Añadir pila a un enlace existente</string>
+    <string name="viewer_action_add_version_to_share">Añadir V%1$d a un enlace existente</string>
+    <string name="viewer_action_move_stack_to">Mover pila a…</string>
+    <string name="viewer_action_copy_stack_to">Copiar pila a…</string>
+    <string name="viewer_action_duplicate_stack">Duplicar pila</string>
+    <string name="viewer_action_rename_stack">Renombrar pila</string>
 </resources>

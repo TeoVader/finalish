@@ -486,4 +486,21 @@
         <item quantity="other">Não foi possível excluir %1$d itens</item>
     </plurals>
     <string name="search_remove_recent">Remover das pesquisas recentes</string>
+    <string name="browser_op_before">antes de</string>
+    <string name="browser_op_after">depois de</string>
+    <string name="browser_pick_date">Escolher uma data</string>
+    <string name="browser_hint_bitrate">ex. 15 Mbps</string>
+    <string name="browser_hint_duration">ex. 1:30 ou 90s</string>
+    <string name="browser_hint_file_size">ex. 500 MB</string>
+    <string name="browser_truncated_folder">Mostrando os primeiros 2.000 itens. Use a Busca para encontrar tudo.</string>
+    <string name="browser_truncated_flatten">Mostrando até 500 arquivos em 40 pastas. Use a Busca para todo o projeto.</string>
+    <string name="browser_open_search">Buscar</string>
+    <string name="search_all_projects">Todos os projetos</string>
+    <string name="search_load_more">Carregar mais</string>
+    <string name="notifications_new_version_one">Uma nova versão foi adicionada a %1$s</string>
+    <plurals name="notifications_new_versions_many">
+        <item quantity="one">%1$d nova versão adicionada a %2$s</item>
+        <item quantity="many">%1$d novas versões adicionadas a %2$s</item>
+        <item quantity="other">%1$d novas versões adicionadas a %2$s</item>
+    </plurals>
 </resources>

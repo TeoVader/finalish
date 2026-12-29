@@ -13,6 +13,9 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  * throws [PageCapException] instead of returning a short list, for callers that must not leave
  * items out silently (a folder download).
  */
+/** Items fetched by [allPagesCapped] along with whether a cap stopped pagination with more pages remaining. */
+data class PagedResult<T>(val items: List<T>, val truncated: Boolean)
+
 suspend fun <T> allPages(
     first: suspend () -> PageEnvelope<T>,
     next: suspend (after: String) -> PageEnvelope<T>,
@@ -20,16 +23,31 @@ suspend fun <T> allPages(
     limit: Int = 2_000,
     maxPages: Int = MAX_PAGES,
     failAtPageCap: Boolean = false,
-): List<T> {
+): List<T> = allPagesCapped(first, next, partial, limit, maxPages, failAtPageCap).items
+
+suspend fun <T> allPagesCapped(
+    first: suspend () -> PageEnvelope<T>,
+    next: suspend (after: String) -> PageEnvelope<T>,
+    partial: suspend (List<T>) -> Unit = {},
+    limit: Int = 2_000,
+    maxPages: Int = MAX_PAGES,
+    failAtPageCap: Boolean = false,
+): PagedResult<T> {
     var page = first()
     val items = page.data.toMutableList()
     val cursors = mutableSetOf<String>()
     var pages = 1
-    while (items.size < limit) {
+    var truncated = false
+    while (true) {
         val after = page.links?.next?.let(::afterCursor) ?: break
         if (!cursors.add(after)) break
+        if (items.size >= limit) {
+            truncated = true
+            break
+        }
         if (pages >= maxPages) {
             if (failAtPageCap) throw PageCapException(maxPages, items.size)
+            truncated = true
             break
         }
         pages++
@@ -37,7 +55,7 @@ suspend fun <T> allPages(
         page = next(after)
         items += page.data
     }
-    return items
+    return PagedResult(items, truncated)
 }
 
 /** A listing stopped at [pages] pages ([items] items read) with more left on the server. */

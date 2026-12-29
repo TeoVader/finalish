@@ -26,8 +26,11 @@ class ActivityEventsTest {
 
     @Test fun viewLinkNeedsProject() {
         assertEquals("https://next.frame.io/project/p1/view/f1", Notifier.viewLink("p1", "f1"))
+        assertEquals("https://next.frame.io/project/p1/view/f1?comment_id=c42", Notifier.viewLink("p1", "f1", commentId = "c42"))
         // `project//view/f1` would parse as a project called "view" and open the browser.
         assertEquals(null, Notifier.viewLink("", "f1"))
+        assertEquals("https://next.frame.io/project/p1/shares/sh9", Notifier.shareLink("p1", "sh9"))
+        assertEquals("https://next.frame.io/share/sh9", Notifier.shareLink("", "sh9"))
     }
 
     @Test fun headlines() {
@@ -37,5 +40,7 @@ class ActivityEventsTest {
         assertEquals("Ines mentioned you on Cut.mp4", headline(e(ActivityEvent.Kind.Mention, listOf("Ines"), 1)))
         assertEquals("Your upload Cut.mp4 is ready to review", headline(e(ActivityEvent.Kind.UploadReady, emptyList(), 1)))
         assertEquals("Your link Cut.mp4 was opened 3 times", headline(e(ActivityEvent.Kind.ShareViewed, emptyList(), 3)))
+        assertEquals("A new version was added to Cut.mp4", headline(e(ActivityEvent.Kind.NewVersion, emptyList(), 1)))
+        assertEquals("2 new versions were added to Cut.mp4", headline(e(ActivityEvent.Kind.NewVersion, emptyList(), 2)))
     }
 }

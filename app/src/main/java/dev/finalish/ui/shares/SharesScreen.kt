@@ -160,7 +160,14 @@ class SharesViewModel(app: Application, private val repo: FrameioRepository) : A
 }
 
 @Composable
-fun SharesScreen(accountId: String, projectId: String, projectName: String, onBack: () -> Unit, vm: SharesViewModel = viewModel(factory = SharesViewModel.Factory)) {
+fun SharesScreen(
+    accountId: String,
+    projectId: String,
+    projectName: String,
+    onBack: () -> Unit,
+    initialShareId: String? = null,
+    vm: SharesViewModel = viewModel(factory = SharesViewModel.Factory),
+) {
     LaunchedEffect(accountId, projectId) { vm.onEvent(SharesEvent.Bind(accountId, projectId)) }
     val remote by vm.state.collectAsStateWithLifecycle()
     val access by vm.access.collectAsStateWithLifecycle()
@@ -170,11 +177,24 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
     val snackbar = rememberMessageSnackbar(vm.messages)
     var confirm by remember { mutableStateOf<Share?>(null) }
     var editing by remember { mutableStateOf<Share?>(null) }
+    var initialOpened by androidx.compose.runtime.saveable.rememberSaveable(initialShareId) { mutableStateOf(false) }
     var filter by remember { mutableIntStateOf(0) } // 0 active, 1 disabled, 2 all
     var picking by remember { mutableStateOf(false) }
     var newLinkAssets by remember { mutableStateOf<List<dev.finalish.core.model.Asset>?>(null) }
 
     val allShares = remote.data.orEmpty()
+    LaunchedEffect(initialShareId, allShares, remote.loading, canShare) {
+        if (initialOpened || initialShareId == null || !canShare) return@LaunchedEffect
+        val found = allShares.firstOrNull { it.id == initialShareId }
+        if (found != null) {
+            editing = found
+            initialOpened = true
+        } else if (!remote.loading) {
+            dev.finalish.core.util.runCatchingCancellable { dev.finalish.FinalishApp.container(context).repository.share(accountId, initialShareId) }
+                .onSuccess { editing = it; initialOpened = true }
+                .onFailure { initialOpened = true }
+        }
+    }
     val activeCount = remember(allShares) { allShares.count { it.enabled } }
     val offCount = allShares.size - activeCount
     val filteredShares = remember(allShares, filter) {

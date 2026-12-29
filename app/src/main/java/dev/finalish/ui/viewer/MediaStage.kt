@@ -198,7 +198,8 @@ private fun BoxScope.AnchorPin(at: Offset, color: Color) {
 
 /**
  * Pinch-to-zoom (up to 4x) and pan container. Gestures pass through untouched
- * when [enabled] is false (e.g. while drawing).
+ * when [enabled] is false; when [multiTouchOnly] is true (while drawing), only 2-finger
+ * pinch/pan is handled so 1-finger drags reach [DrawingLayer].
  */
 @Composable
 fun ZoomBox(
@@ -209,6 +210,7 @@ fun ZoomBox(
     /** Bump to snap back to fit. */
     resetKey: Int = 0,
     onScaleChange: ((Float) -> Unit)? = null,
+    multiTouchOnly: Boolean = false,
     content: @Composable BoxScope.() -> Unit,
 ) {
     var scale by remember { mutableFloatStateOf(1f) }
@@ -238,38 +240,43 @@ fun ZoomBox(
             .clipToBounds()
             .then(
                 if (enabled) Modifier
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onTap = { onTap() },
-                            onDoubleTap = { p ->
-                                if (scale > 1.01f) {
-                                    animateTo(1f, Offset.Zero)
-                                } else if (onDoubleTapSide != null) {
-                                    onDoubleTapSide(p.x < size.width / 2)
-                                } else {
-                                    // Zoom in on the spot that was tapped.
-                                    val z = 2.5f
-                                    val c = Offset(size.width / 2f, size.height / 2f)
-                                    val maxX = size.width * (z - 1) / 2
-                                    val maxY = size.height * (z - 1) / 2
-                                    val o = (p - c) * (1 - z)
-                                    animateTo(z, Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY)))
-                                }
-                            },
-                        )
-                    }
-                    .pointerInput(Unit) {
+                    .then(
+                        if (!multiTouchOnly) Modifier.pointerInput(Unit) {
+                            detectTapGestures(
+                                onTap = { onTap() },
+                                onDoubleTap = { p ->
+                                    if (scale > 1.01f) {
+                                        animateTo(1f, Offset.Zero)
+                                    } else if (onDoubleTapSide != null) {
+                                        onDoubleTapSide(p.x < size.width / 2)
+                                    } else {
+                                        // Zoom in on the spot that was tapped.
+                                        val z = 2.5f
+                                        val c = Offset(size.width / 2f, size.height / 2f)
+                                        val maxX = size.width * (z - 1) / 2
+                                        val maxY = size.height * (z - 1) / 2
+                                        val o = (p - c) * (1 - z)
+                                        animateTo(z, Offset(o.x.coerceIn(-maxX, maxX), o.y.coerceIn(-maxY, maxY)))
+                                    }
+                                },
+                            )
+                        } else Modifier,
+                    )
+                    .pointerInput(multiTouchOnly) {
+                        val pass = if (multiTouchOnly) androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                        else androidx.compose.ui.input.pointer.PointerEventPass.Main
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            awaitFirstDown(requireUnconsumed = false, pass = pass)
                             do {
-                                val event = awaitPointerEvent()
+                                val event = awaitPointerEvent(pass = pass)
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
-                                val multi = event.changes.size > 1
+                                val multi = event.changes.count { it.pressed } > 1
                                 // The last event of a gesture has no finger down: its centroid is
                                 // undefined (NaN), which would send the image off to nowhere.
                                 val centroid = event.calculateCentroid(useCurrent = true)
-                                if ((multi || scale > 1.01f) && centroid.isSpecified) {
+                                val allowTransform = if (multiTouchOnly) multi else (multi || scale > 1.01f)
+                                if (allowTransform && centroid.isSpecified) {
                                     settle?.cancel()
                                     val newScale = (scale * zoom).coerceIn(1f, 4f)
                                     val z = newScale / scale
@@ -282,7 +289,9 @@ fun ZoomBox(
                                         offset = Offset(anchored.x.coerceIn(-maxX, maxX), anchored.y.coerceIn(-maxY, maxY))
                                         scale = newScale
                                     }
-                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    // In multiTouchOnly (drawing mode), consume all changes on Initial pass
+                                    // so DrawingLayer cancels any incipient stroke even if one finger is on the letterbox.
+                                    event.changes.forEach { if (multiTouchOnly || it.positionChanged()) it.consume() }
                                 }
                             } while (event.changes.any { it.pressed })
                             if (scale < 1.02f && (scale != 1f || offset != Offset.Zero)) animateTo(1f, Offset.Zero)

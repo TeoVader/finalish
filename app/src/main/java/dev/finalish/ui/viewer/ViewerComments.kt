@@ -107,6 +107,10 @@ internal class ViewerComments(
                         Comment(
                             id = p.localId, text = p.draft.text, fileId = fileId,
                             timestamp = p.draft.frame?.let { JsonPrimitive(it) }, duration = p.draft.durationFrames,
+                            page = p.draft.page,
+                            anchor = if (p.draft.anchorX != null && p.draft.anchorY != null) {
+                                dev.finalish.core.model.Anchor(p.draft.anchorX, p.draft.anchorY)
+                            } else null,
                             annotation = p.draft.annotation, owner = s.me, pending = true,
                             createdAt = Instant.ofEpochMilli(p.createdAt).toString(),
                         )
@@ -117,6 +121,7 @@ internal class ViewerComments(
                                 .distinctBy { it.id },
                         ),
                         commentsLoading = r.loading && r.data == null,
+                        commentsRefreshing = r.loading,
                     )
                 }
                 if (!r.loading && r.data != null) {
@@ -125,6 +130,8 @@ internal class ViewerComments(
                         activityWatch.watchFile(
                             account, f.projectId, f.id, f.name,
                             all.mapNotNull { it.createdAt }.maxByOrNull { dev.finalish.core.notify.ActivityWatch.parse(it) },
+                            commentCount = f.commentCount ?: all.size,
+                            updatedAt = f.updatedAt,
                         )
                     }
                 }
@@ -158,7 +165,14 @@ internal class ViewerComments(
     }
     fun toggleAttachTime() = _composer.update { it.copy(attachTime = !it.attachTime, rangeStartMs = null) }
     fun toggleRange() = _composer.update {
-        if (it.rangeStartMs != null) it.copy(rangeStartMs = null)
+        if (it.editing != null) {
+            if (it.rangeStartMs != null) it.copy(rangeStartMs = null, rangeEdited = true)
+            else {
+                player.pause()
+                val start = if (it.retime) player.currentPositionMs else (session.commentMs(it.editing) ?: player.currentPositionMs)
+                it.copy(rangeStartMs = start, rangeEdited = true)
+            }
+        } else if (it.rangeStartMs != null) it.copy(rangeStartMs = null)
         else {
             player.pause()
             it.copy(rangeStartMs = player.currentPositionMs, attachTime = true)
@@ -217,16 +231,24 @@ internal class ViewerComments(
     fun placeAnchor(o: Offset) = _composer.update { it.copy(anchor = o, placingAnchor = false) }
     fun clearAnchor() = _composer.update { it.copy(anchor = null) }
 
-    /** Editing loads the comment's drawing and pin so they can be changed too. */
+    /** Editing loads the comment's drawing, pin and range so they can be changed too. */
     fun startEdit(c: Comment) {
+        val startMs = session.commentMs(c)
+        val hasRange = startMs != null && (c.duration ?: 0) > 0
         _composer.value = ComposerState(
             text = c.text,
             editing = c,
-            attachTime = false,
+            attachTime = startMs != null,
+            rangeStartMs = if (hasRange) startMs else null,
+            rangeEdited = false,
             shapes = AnnotationCodec.decode(c.annotation),
             anchor = c.anchor?.let { Offset(it.x, it.y) },
         )
-        session.commentMs(c)?.let { player.pause(); player.seekTo(it) }
+        if (startMs != null) {
+            player.pause()
+            val durMs = if (hasRange) ((c.duration ?: 0) * 1000.0 / session.fps()).toLong() else 0L
+            player.seekTo(startMs + durMs)
+        }
     }
 
     /** Moves the comment being edited to the current playhead. */
@@ -242,10 +264,12 @@ internal class ViewerComments(
         val c = _composer.value
         val file = state.value.file ?: return
         val text = c.text.trim()
+        // Frame.io V4 requires non-empty comment text on POST and PATCH (returns 422 on empty text).
         if (text.isEmpty() || c.sending) return
 
         c.editing?.let { editing ->
             _composer.update { it.copy(sending = true) }
+            val fps = session.fps()
             val fields = buildMap<String, JsonElement> {
                 if (text != editing.text) put("text", JsonPrimitive(text))
                 val newAnnotation = AnnotationCodec.encode(c.shapes)
@@ -256,7 +280,27 @@ internal class ViewerComments(
                 if (c.anchor != oldAnchor) {
                     put("anchor", c.anchor?.let { a -> buildJsonObject { put("x", a.x); put("y", a.y) } } ?: JsonNull)
                 }
-                if (c.retime) put("timestamp", JsonPrimitive(commentFrame(player.currentPositionMs, session.fps())))
+                if (c.retime) {
+                    put("timestamp", JsonPrimitive(commentFrame(player.currentPositionMs, fps)))
+                }
+                if (c.rangeEdited) {
+                    val rangeStart = c.rangeStartMs
+                    if (rangeStart == null) {
+                        put("duration", JsonNull)
+                    } else {
+                        val pos = player.currentPositionMs
+                        val start = minOf(rangeStart, pos)
+                        val end = maxOf(rangeStart, pos)
+                        val startFrame = commentFrame(start, fps)
+                        val durFrames = (commentFrame(end, fps) - startFrame).coerceAtLeast(0)
+                        if (durFrames > 0) {
+                            put("timestamp", JsonPrimitive(startFrame))
+                            put("duration", JsonPrimitive(durFrames))
+                        } else {
+                            put("duration", JsonNull)
+                        }
+                    }
+                }
             }
             commentOp {
                 if (fields.isEmpty()) { _composer.value = ComposerState(); return@commentOp }
@@ -267,6 +311,7 @@ internal class ViewerComments(
                                 text = updated.text, textEditedAt = updated.textEditedAt,
                                 annotation = updated.annotation, anchor = updated.anchor,
                                 timestamp = updated.timestamp ?: it.timestamp,
+                                duration = if ("duration" in fields) updated.duration else it.duration,
                             )
                         }
                     }

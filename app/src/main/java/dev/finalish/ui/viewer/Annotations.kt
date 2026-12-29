@@ -1,7 +1,8 @@
 package dev.finalish.ui.viewer
 
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -23,8 +24,10 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.core.graphics.toColorInt
 import dev.finalish.core.network.AppJson
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.min
 import kotlin.math.sin
 import kotlinx.serialization.json.JsonArray
@@ -43,6 +46,7 @@ enum class DrawTool(val wire: String, @androidx.annotation.StringRes val labelRe
     Line("line", dev.finalish.R.string.viewer_tool_line),
     Arrow("arrow", dev.finalish.R.string.viewer_tool_arrow),
     Rect("rect", dev.finalish.R.string.viewer_tool_rect),
+    Ellipse("ellipse", dev.finalish.R.string.viewer_tool_ellipse),
 }
 
 /** One annotation shape. Coordinates are normalized to the media frame (0..1). */
@@ -53,6 +57,91 @@ data class Shape(
     val size: Float,
     val points: List<Offset>, // pen: all points; others: [start, end]
 )
+
+/**
+ * Frame-accurate visibility check for a comment's annotation/anchor at [positionMs].
+ * Allows a ±0.5 frame tolerance (minimum 16 ms) so 1 ms seek/rounding drift never hides an annotation.
+ */
+internal fun isCommentVisibleAt(
+    positionMs: Long,
+    commentStartMs: Long,
+    durationFrames: Int?,
+    fps: Double,
+): Boolean {
+    val f = fps.coerceAtLeast(1.0)
+    val halfFrameMs = (500.0 / f).toLong().coerceAtLeast(16L)
+    val durationMs = ((durationFrames ?: 0).coerceAtLeast(0) * 1000.0 / f).toLong()
+    val start = (commentStartMs - halfFrameMs).coerceAtLeast(0L)
+    val end = commentStartMs + durationMs + halfFrameMs
+    return positionMs in start..end
+}
+
+/**
+ * Ramer-Douglas-Peucker simplification for normalized freehand strokes.
+ * Reduces dense touch streams by ~70–85% while keeping smooth curves intact.
+ */
+internal fun simplifyRdp(points: List<Offset>, epsilon: Float = RDP_EPSILON): List<Offset> {
+    if (points.size <= 2) return points
+    val keep = BooleanArray(points.size)
+    keep[0] = true
+    keep[points.lastIndex] = true
+    val stack = ArrayDeque<Pair<Int, Int>>()
+    stack.addLast(0 to points.lastIndex)
+    while (stack.isNotEmpty()) {
+        val (start, end) = stack.removeLast()
+        if (end - start <= 1) continue
+        val a = points[start]
+        val b = points[end]
+        var maxDist = -1f
+        var maxIdx = start
+        for (i in (start + 1) until end) {
+            val d = perpendicularDistance(points[i], a, b)
+            if (d > maxDist) {
+                maxDist = d
+                maxIdx = i
+            }
+        }
+        if (maxDist > epsilon) {
+            keep[maxIdx] = true
+            stack.addLast(start to maxIdx)
+            stack.addLast(maxIdx to end)
+        }
+    }
+    return points.filterIndexed { i, _ -> keep[i] }
+}
+
+private fun perpendicularDistance(p: Offset, a: Offset, b: Offset): Float {
+    val dx = b.x - a.x
+    val dy = b.y - a.y
+    val lenSq = dx * dx + dy * dy
+    if (lenSq <= 1e-12f) return hypot(p.x - a.x, p.y - a.y)
+    val t = (((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq).coerceIn(0f, 1f)
+    val projX = a.x + t * dx
+    val projY = a.y + t * dy
+    return hypot(p.x - projX, p.y - projY)
+}
+
+/** Default RDP tolerance in normalized 0..1 coordinates (~2.5 px on a 1000 px frame). */
+private const val RDP_EPSILON = 0.0025f
+
+/** Number of segments used when serializing an ellipse as a closed V4-compatible pen stroke. */
+private const val ELLIPSE_SEGMENTS = 32
+
+/** Samples a closed loop of normalized points along the ellipse bounded by [a] and [b]. */
+internal fun sampleEllipsePoints(a: Offset, b: Offset, segments: Int = ELLIPSE_SEGMENTS): List<Offset> {
+    val cx = (a.x + b.x) * 0.5f
+    val cy = (a.y + b.y) * 0.5f
+    val rx = abs(b.x - a.x) * 0.5f
+    val ry = abs(b.y - a.y) * 0.5f
+    if (rx < 1e-6f && ry < 1e-6f) return listOf(Offset(cx.coerceIn(0f, 1f), cy.coerceIn(0f, 1f)))
+    return List(segments + 1) { i ->
+        val theta = 2.0 * kotlin.math.PI * i / segments
+        Offset(
+            (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f),
+            (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f),
+        )
+    }
+}
 
 /**
  * Frame.io stores on-screen drawings as a stringified JSON array, e.g.
@@ -71,6 +160,7 @@ object AnnotationCodec {
         val toolName = o["tool"]?.jsonPrimitive?.content?.lowercase() ?: return null
         val tool = when (toolName) {
             "rect", "rectangle", "box" -> DrawTool.Rect
+            "circle", "ellipse", "oval" -> DrawTool.Ellipse
             "arrow" -> DrawTool.Arrow
             "line" -> DrawTool.Line
             "pen", "freehand", "brush", "draw", "path" -> DrawTool.Pen
@@ -90,6 +180,21 @@ object AnnotationCodec {
                 val x = f("x") ?: return null
                 val y = f("y") ?: return null
                 listOf(Offset(x, y), Offset(x + (f("w") ?: 0f), y + (f("h") ?: 0f)))
+            }
+            DrawTool.Ellipse -> {
+                val x = f("x")
+                val y = f("y")
+                if (x != null && y != null) {
+                    val w = f("w") ?: (f("rx")?.let { it * 2f }) ?: (f("r")?.let { it * 2f }) ?: 0f
+                    val h = f("h") ?: (f("ry")?.let { it * 2f }) ?: (f("r")?.let { it * 2f }) ?: 0f
+                    listOf(Offset(x, y), Offset(x + w, y + h))
+                } else {
+                    val cx = f("cx") ?: return null
+                    val cy = f("cy") ?: return null
+                    val rx = f("rx") ?: f("r") ?: return null
+                    val ry = f("ry") ?: f("r") ?: rx
+                    listOf(Offset(cx - rx, cy - ry), Offset(cx + rx, cy + ry))
+                }
             }
             else -> {
                 val x = f("x") ?: return null
@@ -131,35 +236,50 @@ object AnnotationCodec {
         if (shapes.isEmpty()) return null
         val arr = buildJsonArray {
             shapes.forEach { s ->
-                val minX = s.points.minOf { it.x }
-                val minY = s.points.minOf { it.y }
-                val maxX = s.points.maxOf { it.x }
-                val maxY = s.points.maxOf { it.y }
+                val pts = if (s.tool == DrawTool.Pen) simplifyRdp(s.points) else s.points
+                if (pts.isEmpty()) return@forEach
+                val minX = pts.minOf { it.x }
+                val minY = pts.minOf { it.y }
+                val maxX = pts.maxOf { it.x }
+                val maxY = pts.maxOf { it.y }
                 add(buildJsonObject {
-                    put("tool", s.tool.wire)
+                    put("tool", if (s.tool == DrawTool.Ellipse) DrawTool.Pen.wire else s.tool.wire)
                     put("color", hex(s.color))
                     put("size", s.size)
                     when (s.tool) {
                         DrawTool.Pen -> {
                             put("x", minX); put("y", minY); put("w", maxX - minX); put("h", maxY - minY)
-                            put("ix", s.points.first().x); put("iy", s.points.first().y)
+                            put("ix", pts.first().x); put("iy", pts.first().y)
                             // Frame.io stores freehand strokes as parallel coordinate arrays.
-                            put("xs", buildJsonArray { s.points.forEach { add(JsonPrimitive(it.x)) } })
-                            put("ys", buildJsonArray { s.points.forEach { add(JsonPrimitive(it.y)) } })
+                            put("xs", buildJsonArray { pts.forEach { add(JsonPrimitive(it.x)) } })
+                            put("ys", buildJsonArray { pts.forEach { add(JsonPrimitive(it.y)) } })
                         }
                         DrawTool.Rect -> {
                             put("x", minX); put("y", minY); put("w", maxX - minX); put("h", maxY - minY)
-                            put("ix", s.points[0].x); put("iy", s.points[0].y)
+                            put("ix", pts[0].x); put("iy", pts[0].y)
                             put("radius", 8)
+                        }
+                        DrawTool.Ellipse -> {
+                            // Frame.io V4 only accepts pen/line/arrow/rect; serialize ellipses as a closed
+                            // sampled pen loop so Web and iOS render them cleanly without 422 rejections.
+                            val ellipsePts = sampleEllipsePoints(pts.first(), pts.last())
+                            val eMinX = ellipsePts.minOf { it.x }
+                            val eMinY = ellipsePts.minOf { it.y }
+                            val eMaxX = ellipsePts.maxOf { it.x }
+                            val eMaxY = ellipsePts.maxOf { it.y }
+                            put("x", eMinX); put("y", eMinY); put("w", eMaxX - eMinX); put("h", eMaxY - eMinY)
+                            put("ix", ellipsePts.first().x); put("iy", ellipsePts.first().y)
+                            put("xs", buildJsonArray { ellipsePts.forEach { add(JsonPrimitive(it.x)) } })
+                            put("ys", buildJsonArray { ellipsePts.forEach { add(JsonPrimitive(it.y)) } })
                         }
                         DrawTool.Line -> {
                             // Lines use endpoint coordinates (validated by the V4 API).
-                            put("x1", s.points.first().x); put("y1", s.points.first().y)
-                            put("x2", s.points.last().x); put("y2", s.points.last().y)
+                            put("x1", pts.first().x); put("y1", pts.first().y)
+                            put("x2", pts.last().x); put("y2", pts.last().y)
                         }
                         DrawTool.Arrow -> {
-                            val a = s.points.first()
-                            val b = s.points.last()
+                            val a = pts.first()
+                            val b = pts.last()
                             put("x", a.x); put("y", a.y); put("w", b.x - a.x); put("h", b.y - a.y)
                             put("ix", a.x); put("iy", a.y)
                         }
@@ -167,7 +287,7 @@ object AnnotationCodec {
                 })
             }
         }
-        return arr.toString()
+        return if (arr.isEmpty()) null else arr.toString()
     }
 
     private fun hex(c: Color) = String.format("#%06X", c.toArgb() and 0xFFFFFF)
@@ -177,8 +297,9 @@ object AnnotationCodec {
     }.getOrDefault(Color(0xFFF22237))
 }
 
-/** Stroke width scales with the rendered frame so drawings look the same at any size. */
-private fun DrawScope.strokeWidth(sizeSpec: Float) = (sizeSpec / 1000f * size.width).coerceIn(2f, 18f)
+/** Stroke width scales on the shorter side so 16:9 and 9:16 video have matching visual thickness. */
+private fun DrawScope.strokeWidth(sizeSpec: Float) =
+    (sizeSpec / 1000f * min(size.width, size.height)).coerceIn(2f, 18f)
 
 fun DrawScope.drawShape(s: Shape) = drawStrokePoints(s.tool, s.color, s.size, s.points, reusablePath = null)
 
@@ -243,9 +364,21 @@ private fun DrawScope.drawStrokePoints(
             val bx = last.x * w
             val by = last.y * h
             val tl = Offset(min(ax, bx), min(ay, by))
-            val sz = Size(kotlin.math.abs(bx - ax), kotlin.math.abs(by - ay))
+            val sz = Size(abs(bx - ax), abs(by - ay))
             val stroke = strokeCache?.get(sw) ?: Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
             drawRoundRect(color, tl, sz, androidx.compose.ui.geometry.CornerRadius(sw * 1.2f), style = stroke)
+        }
+        DrawTool.Ellipse -> {
+            val first = points.first()
+            val last = points.last()
+            val ax = first.x * w
+            val ay = first.y * h
+            val bx = last.x * w
+            val by = last.y * h
+            val tl = Offset(min(ax, bx), min(ay, by))
+            val sz = Size(abs(bx - ax), abs(by - ay))
+            val stroke = strokeCache?.get(sw) ?: Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawOval(color, topLeft = tl, size = sz, style = stroke)
         }
     }
 }
@@ -278,7 +411,11 @@ fun AnnotationLayer(shapes: List<Shape>, modifier: Modifier = Modifier) {
     }
 }
 
-/** Interactive drawing surface. [shapes] is hoisted so the composer owns the drawing. */
+/**
+ * Interactive drawing surface. [shapes] is hoisted so the composer owns the drawing.
+ * Single-finger drags draw; adding a second finger cancels any incipient stroke and lets
+ * an ancestor [ZoomBox] handle 2-finger pinch-zoom and pan.
+ */
 @Composable
 fun DrawingLayer(
     shapes: List<Shape>,
@@ -298,53 +435,70 @@ fun DrawingLayer(
             .fillMaxSize()
             .pointerInput(tool, color) {
                 fun norm(o: Offset) = Offset(
-                    (o.x / size.width).coerceIn(0f, 1f),
-                    (o.y / size.height).coerceIn(0f, 1f),
+                    (o.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
+                    (o.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f),
                 )
-                detectDragGestures(
-                    onDragStart = { start ->
-                        val p = norm(start)
-                        activePoints.clear()
-                        activePoints.add(p)
-                        activePoints.add(p)
-                        activeTool = tool
-                        activeColor = color
-                        revision++
-                    },
-                    onDragEnd = {
-                        val t = activeTool
-                        if (t != null && activePoints.isNotEmpty()) {
-                            val finalPoints = if (t == DrawTool.Pen && activePoints.size > 1) {
-                                activePoints.subList(1, activePoints.size).toList()
-                            } else {
-                                activePoints.toList()
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downId = down.id
+                    val downPos = down.position
+                    val touchSlop = viewConfiguration.touchSlop
+                    val startNorm = norm(downPos)
+                    var started = false
+                    var multiTouch = down.isConsumed
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        val change = event.changes.firstOrNull { it.id == downId }
+                        if (pressed.size >= 2 || change?.isConsumed == true) {
+                            // 2+ fingers (including one on the letterbox consumed by ZoomBox on Initial pass):
+                            // cancel any in-progress stroke and leave the gesture to ZoomBox.
+                            if (started) {
+                                activePoints.clear()
+                                activeTool = null
+                                revision++
+                                started = false
                             }
-                            onShapeAdded(Shape(t, activeColor, 8f, finalPoints))
+                            multiTouch = true
+                            continue
                         }
-                        activePoints.clear()
-                        activeTool = null
-                        revision++
-                    },
-                    onDragCancel = {
-                        activePoints.clear()
-                        activeTool = null
-                        revision++
-                    },
-                ) { change, _ ->
-                    change.consume()
-                    val t = activeTool ?: return@detectDragGestures
-                    val p = norm(change.position)
-                    if (t == DrawTool.Pen) {
-                        val last = activePoints.lastOrNull()
-                        if (last != null) {
-                            val dx = (p.x - last.x) * size.width
-                            val dy = (p.y - last.y) * size.height
-                            if (dx * dx + dy * dy < MIN_POINT_DIST_SQ) return@detectDragGestures
+                        if (pressed.isEmpty()) break
+                        if (multiTouch || change == null) continue
+                        val p = norm(change.position)
+                        if (!started) {
+                            if ((change.position - downPos).getDistance() < touchSlop) continue
+                            activePoints.clear()
+                            activePoints.add(startNorm)
+                            activePoints.add(p)
+                            activeTool = tool
+                            activeColor = color
+                            started = true
+                            change.consume()
+                            revision++
+                        } else {
+                            change.consume()
+                            if (tool == DrawTool.Pen) {
+                                val last = activePoints.lastOrNull()
+                                if (last != null) {
+                                    val dx = (p.x - last.x) * size.width
+                                    val dy = (p.y - last.y) * size.height
+                                    if (dx * dx + dy * dy < MIN_POINT_DIST_SQ) continue
+                                }
+                                activePoints.add(p)
+                            } else if (activePoints.size >= 2) {
+                                activePoints[1] = p
+                            }
+                            revision++
                         }
-                        activePoints.add(p)
-                    } else if (activePoints.size >= 2) {
-                        activePoints[1] = p
                     }
+                    if (!multiTouch && started && activePoints.isNotEmpty()) {
+                        val t = activeTool
+                        if (t != null) {
+                            onShapeAdded(Shape(t, activeColor, 8f, activePoints.toList()))
+                        }
+                    }
+                    activePoints.clear()
+                    activeTool = null
                     revision++
                 }
             },

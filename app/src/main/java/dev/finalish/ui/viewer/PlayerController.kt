@@ -38,7 +38,7 @@ import kotlin.math.roundToLong
  * survives rotation and fullscreen transitions without re-buffering.
  */
 @Stable
-class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) {
+open class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) {
 
     private val container = FinalishApp.container(context)
 
@@ -199,7 +199,7 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
         player.playWhenReady = play
     }
 
-    fun load(uri: String, startMs: Long = 0, autoplay: Boolean) {
+    open fun load(uri: String, startMs: Long = 0, autoplay: Boolean) {
         if (uri == currentUri) return
         val keepPosition = currentUri != null
         val pos = if (keepPosition) player.currentPosition else startMs
@@ -215,7 +215,7 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     }
 
     /** The URI currently loaded in the player, if any. */
-    val loadedUri: String? get() = currentUri
+    open val loadedUri: String? get() = currentUri
 
     fun attach(view: TextureView) {
         surface?.removeOnLayoutChangeListener(surfaceLayoutListener)
@@ -279,11 +279,11 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     }
 
     fun play() = player.play()
-    fun pause() {
+    open fun pause() {
         if (exo.isInitialized()) player.pause()
     }
 
-    fun seekTo(ms: Long) {
+    open fun seekTo(ms: Long) {
         val clamped = ms.coerceIn(0, durationMs.takeIf { it > 0 } ?: Long.MAX_VALUE)
         player.seekTo(clamped)
         positionMs = clamped

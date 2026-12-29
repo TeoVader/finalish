@@ -24,15 +24,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FilterList
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -47,8 +53,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.finalish.R
+import dev.finalish.core.util.SearchText
 import dev.finalish.ui.components.pressable
 import dev.finalish.ui.theme.Palette
+import java.time.Instant
+import java.time.ZoneOffset
 
 /**
  * Filters, like the official "Filter by": the active filters, "Add filter" → pick a field →
@@ -90,7 +99,7 @@ fun FilterSheet(
                 picking -> {
                     Header(stringResource(R.string.browser_filter_by_field), back = active.isNotEmpty()) { picking = false }
                     SearchBox(query) { query = it }
-                    val matches = fields.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+                    val matches = fields.filter { SearchText.matches(query, it.name) }
                     if (matches.isEmpty()) {
                         Text(
                             stringResource(R.string.viewer_no_fields_match),
@@ -136,7 +145,7 @@ fun FilterSheet(
                             Text(stringResource(R.string.browser_add_filter))
                         }
                         if (active.isNotEmpty()) {
-                            androidx.compose.material3.TextButton(onClick = onClear) { Text(stringResource(R.string.browser_clear_all), color = Palette.TextSecondary) }
+                            TextButton(onClick = onClear) { Text(stringResource(R.string.browser_clear_all), color = Palette.TextSecondary) }
                         }
                     }
                 }
@@ -149,40 +158,116 @@ fun FilterSheet(
 @Composable
 private fun ConditionPage(field: FieldInfo, onBack: () -> Unit, onDone: (FieldFilter) -> Unit) {
     val ops = opsFor(field.type)
-    var op by remember { mutableStateOf(ops.first()) }
-    var value by remember { mutableStateOf("") }
+    var op by remember(field) { mutableStateOf(ops.first()) }
+    var value by remember(field) { mutableStateOf("") }
+    var displayValue by remember(field) { mutableStateOf<String?>(null) }
+    var datePickerOpen by remember(field) { mutableStateOf(false) }
+
     Header(field.name, back = true, onBack = onBack)
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ops.forEach { o -> Pill(stringResource(o.labelRes), o == op) { op = o } }
+        ops.forEach { o -> Pill(stringResource(o.labelResFor(field.type)), o == op) { op = o } }
     }
     if (op.needsValue) {
         Spacer(Modifier.height(14.dp))
-        if (field.options.isNotEmpty()) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                field.options.forEach { o -> Pill(o, o == value) { value = o } }
-            }
-        } else {
-            val numeric = field.type == "number" || field.type == "rating"
-            BasicTextField(
-                value, { value = it },
-                singleLine = true,
-                textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
-                cursorBrush = SolidColor(Palette.Accent),
-                keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text),
-                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.Surface3).padding(14.dp),
-                decorationBox = { inner ->
-                    Box {
-                        if (value.isEmpty()) Text(stringResource(if (numeric) R.string.browser_enter_number else R.string.browser_enter_value), style = MaterialTheme.typography.bodyLarge, color = Palette.TextTertiary)
-                        inner()
+        when {
+            field.valueOptions.isNotEmpty() -> {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    field.valueOptions.forEach { opt ->
+                        Pill(opt.label, opt.value == value) {
+                            value = opt.value
+                            displayValue = opt.label.takeIf { it != opt.value }
+                        }
                     }
-                },
-            )
+                }
+            }
+            field.type == "date" -> {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Palette.Surface3)
+                        .pressable({ datePickerOpen = true }, scaleTo = 0.99f)
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.CalendarMonth, null, tint = Palette.TextSecondary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        value.ifBlank { stringResource(R.string.browser_pick_date) },
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = if (value.isBlank()) Palette.TextTertiary else Palette.Text,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (datePickerOpen) {
+                    val pickerState = rememberDatePickerState(
+                        initialSelectedDateMillis = parseDateInstant(value)?.toEpochMilli(),
+                    )
+                    DatePickerDialog(
+                        onDismissRequest = { datePickerOpen = false },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pickerState.selectedDateMillis?.let { ms ->
+                                    value = Instant.ofEpochMilli(ms).atOffset(ZoneOffset.UTC).toLocalDate().toString()
+                                }
+                                datePickerOpen = false
+                            }) { Text(stringResource(R.string.browser_apply_filter)) }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { datePickerOpen = false }) { Text(stringResource(R.string.browser_cancel)) }
+                        },
+                        colors = DatePickerDefaults.colors(containerColor = Palette.Surface2),
+                    ) {
+                        DatePicker(
+                            state = pickerState,
+                            colors = DatePickerDefaults.colors(
+                                containerColor = Palette.Surface2,
+                                selectedDayContainerColor = Palette.Accent,
+                                todayDateBorderColor = Palette.Accent,
+                                todayContentColor = Palette.AccentBright,
+                            ),
+                        )
+                    }
+                }
+            }
+            else -> {
+                val fn = field.name.lowercase()
+                val hasHumanUnits = "bit rate" in fn || "bitrate" in fn || "duration" in fn || "file size" in fn
+                val numeric = (field.type == "number" || field.type == "rating") && !hasHumanUnits
+                val placeholderRes = when {
+                    "bit rate" in fn || "bitrate" in fn -> R.string.browser_hint_bitrate
+                    "duration" in fn -> R.string.browser_hint_duration
+                    "file size" in fn -> R.string.browser_hint_file_size
+                    numeric -> R.string.browser_enter_number
+                    else -> R.string.browser_enter_value
+                }
+                BasicTextField(
+                    value, { value = it; displayValue = null },
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = Palette.Text),
+                    cursorBrush = SolidColor(Palette.Accent),
+                    keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text),
+                    modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Palette.Surface3).padding(14.dp),
+                    decorationBox = { inner ->
+                        Box {
+                            if (value.isEmpty()) Text(stringResource(placeholderRes), style = MaterialTheme.typography.bodyLarge, color = Palette.TextTertiary)
+                            inner()
+                        }
+                    },
+                )
+            }
         }
     }
     Spacer(Modifier.height(16.dp))
+    val valueValid = when {
+        !op.needsValue -> true
+        field.type == "date" -> parseLocalDate(value) != null
+        field.type == "number" || field.type == "rating" -> parseNumericFilterValue(field.name, value) != null
+        else -> value.isNotBlank()
+    }
     Button(
-        onClick = { onDone(FieldFilter(field.name, op, value.trim())) },
-        enabled = !op.needsValue || value.isNotBlank(),
+        onClick = { onDone(FieldFilter(field.name, op, value.trim(), displayValue = displayValue, fieldType = field.type)) },
+        enabled = valueValid,
         colors = ButtonDefaults.buttonColors(containerColor = Palette.Accent, contentColor = Palette.OnAccent),
         modifier = Modifier.fillMaxWidth(),
     ) { Text(stringResource(R.string.browser_apply_filter)) }

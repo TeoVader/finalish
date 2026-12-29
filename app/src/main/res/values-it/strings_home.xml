@@ -373,4 +373,7 @@
     <string name="settings_account_people">Persone dell\'account</string>
     <string name="home_share_in_upload_started">Caricamento avviato</string>
     <string name="home_share_in_view_transfers">Mostra</string>
+    <string name="home_filter_projects">Filtra progetti</string>
+    <string name="home_filter_projects_hint">Filtra progetti e workspace…</string>
+    <string name="home_no_projects_match">Nessun progetto corrisponde a “%1$s”.</string>
 </resources>

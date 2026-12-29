@@ -1,8 +1,13 @@
 package dev.finalish.ui.viewer
 
 import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewModelScope
 import dev.finalish.FinalishApp
 import dev.finalish.R
+import dev.finalish.core.data.FrameioRepository
 import dev.finalish.core.data.SortOrder
 import dev.finalish.core.model.Asset
 import dev.finalish.testing.FakeFrameio
@@ -10,10 +15,14 @@ import dev.finalish.testing.ViewModelTest
 import dev.finalish.testing.awaitValue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -28,6 +37,38 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = FinalishApp::class)
 class ViewerFileActionsTest : ViewModelTest() {
+    private val vmStore = ViewModelStore()
+    private val vmJobs = mutableListOf<Job>()
+
+    private fun newViewModel(
+        repo: FrameioRepository = frameio.repository,
+        player: () -> PlayerController = { PlayerController(app) },
+    ): ViewerViewModel {
+        val container = FinalishApp.container(app)
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = ViewerViewModel(
+                app, SavedStateHandle(), repo, container.settings,
+                container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+                player,
+            ) as T
+        }
+        val vm = ViewModelProvider(vmStore, factory).get("vm-${vmJobs.size}", ViewerViewModel::class.java)
+        vm.viewModelScope.coroutineContext[Job]?.let { vmJobs += it }
+        return vm
+    }
+
+    private fun newSessionScope(): CoroutineScope {
+        val job = SupervisorJob()
+        vmJobs += job
+        return CoroutineScope(job + Dispatchers.Main)
+    }
+
+    @After fun tearDownViewModels() {
+        vmStore.clear()
+        runBlocking { vmJobs.forEach { it.cancelAndJoin() } }
+        vmJobs.clear()
+    }
 
     @Test fun `rename invalidates parent folder cache and preserves stack name`() = runBlocking {
         frameio.on(
@@ -42,7 +83,7 @@ class ViewerFileActionsTest : ViewModelTest() {
         assertTrue(frameio.repository.cachedChildren("acc", "folder1", SortOrder.NameAsc) != null)
 
         val player = PlayerController(app)
-        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        val session = ViewerSession(app, newSessionScope(), frameio.repository, player)
         session.account = "acc"
         session.boundId = "stack1"
         session.boundType = "version_stack"
@@ -64,16 +105,146 @@ class ViewerFileActionsTest : ViewModelTest() {
     @Test fun `empty version stack sets readable error message in ViewerViewModel`() {
         frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
         frameio.on("GET accounts/acc/version_stacks/empty-stack/children", FakeFrameio.page())
-        val container = FinalishApp.container(app)
-        val vm = ViewerViewModel(
-            app, SavedStateHandle(), frameio.repository, container.settings,
-            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
-        ) { PlayerController(app) }
+        val vm = newViewModel()
 
         vm.bind("acc", "empty-stack", "version_stack")
 
         val state = awaitValue(vm.state) { !it.loading }
         assertEquals(app.getString(R.string.viewer_msg_empty_stack), state.error)
+    }
+
+    @Test fun `deep linked comment arriving from cache before file loads seeks paused at startMs`() {
+        val asyncFrameio = FakeFrameio(
+            app.cacheDir.resolve("test-api-cache-async").apply { deleteRecursively() },
+            async = true,
+        )
+        val commentsSelected = java.util.concurrent.CountDownLatch(1)
+        val latched = java.util.concurrent.atomic.AtomicBoolean(false)
+        val loads = java.util.Collections.synchronizedList(mutableListOf<Triple<String, Long, Boolean>>())
+        var watchJob: kotlinx.coroutines.Job? = null
+        try {
+            // Pre-seed comments cache so comments arrive immediately before repo.file() completes.
+            runBlocking {
+                asyncFrameio.repository.storeComments(
+                    "acc",
+                    "vid1",
+                    listOf(
+                        dev.finalish.core.model.Comment(
+                            id = "c99",
+                            text = "Check this frame",
+                            fileId = "vid1",
+                            timestamp = kotlinx.serialization.json.JsonPrimitive(48),
+                        ),
+                    ),
+                )
+            }
+            asyncFrameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+            asyncFrameio.on("GET accounts/acc/files/vid1/comments", FakeFrameio.page("""{"id":"c99","text":"Check this frame","file_id":"vid1","timestamp":48}"""))
+            asyncFrameio.on(
+                "GET accounts/acc/files/vid1",
+                FakeFrameio.data(
+                    """{"id":"vid1","type":"file","name":"Cut.mp4","media_type":"video/mp4","project_id":"p1","media_links":{"high_quality":{"url":"https://example.com/hq.mp4"}}}""",
+                ),
+            )
+            asyncFrameio.on("GET accounts/acc/files/vid1/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+
+            val fakePlayer = object : PlayerController(app) {
+                @Volatile private var uri: String? = null
+                override val loadedUri: String? get() = uri
+                override fun load(uri: String, startMs: Long, autoplay: Boolean) {
+                    this.uri = uri
+                    loads += Triple(uri, startMs, autoplay)
+                }
+                override fun pause() = Unit
+                override fun seekTo(ms: Long) { positionMs = ms }
+            }
+            val vm = newViewModel(repo = asyncFrameio.repository) { fakePlayer }
+
+            // Hold GET file on an OkHttp worker thread until the cached comment has been matched
+            // while player.loadedUri == null (never blocking the test thread).
+            watchJob = testScope.launch {
+                vm.state.collect { if (it.selectedCommentId == "c99") commentsSelected.countDown() }
+            }
+            asyncFrameio.duringCall = { route ->
+                if (route == "GET accounts/acc/files/vid1") {
+                    latched.set(commentsSelected.await(2, java.util.concurrent.TimeUnit.SECONDS))
+                }
+            }
+
+            vm.bind("acc", "vid1", "file", initialCommentId = "c99")
+
+            awaitValue(vm.state) { it.selectedCommentId == "c99" && it.fileLoaded }
+            assertTrue("Expected cached comment to be selected before GET file released", latched.get())
+            assertEquals(listOf(Triple("https://example.com/hq.mp4", 2_000L, false)), loads.toList())
+        } finally {
+            watchJob?.cancel()
+            asyncFrameio.duringCall = null
+            tearDownViewModels()
+            asyncFrameio.shutdown()
+        }
+    }
+
+    @Test fun `deep linked comment waits for fresh network response when stale cache lacks target comment`() {
+        // Stale cache has only an older comment c1 (not the newly notified c99).
+        runBlocking {
+            frameio.repository.storeComments(
+                "acc",
+                "vid2",
+                listOf(
+                    dev.finalish.core.model.Comment(
+                        id = "c1",
+                        text = "Older comment",
+                        fileId = "vid2",
+                        timestamp = kotlinx.serialization.json.JsonPrimitive(12),
+                    ),
+                ),
+            )
+        }
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on(
+            "GET accounts/acc/files/vid2/comments",
+            FakeFrameio.page(
+                """{"id":"c1","text":"Older comment","file_id":"vid2","timestamp":12}""",
+                """{"id":"c99","text":"Fresh notification comment","file_id":"vid2","timestamp":72}""",
+            ),
+        )
+        frameio.on(
+            "GET accounts/acc/files/vid2",
+            FakeFrameio.data(
+                """{"id":"vid2","type":"file","name":"Cut2.mp4","media_type":"video/mp4","project_id":"p1","media_links":{"high_quality":{"url":"https://example.com/hq2.mp4"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/vid2/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+
+        val loads = java.util.Collections.synchronizedList(mutableListOf<Triple<String, Long, Boolean>>())
+        val seeks = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val jumpedToTarget = java.util.concurrent.CountDownLatch(1)
+        val fakePlayer = object : PlayerController(app) {
+            @Volatile private var uri: String? = null
+            override val loadedUri: String? get() = uri
+            override fun load(uri: String, startMs: Long, autoplay: Boolean) {
+                this.uri = uri
+                loads += Triple(uri, startMs, autoplay)
+                if (startMs == 3_000L && !autoplay) jumpedToTarget.countDown()
+            }
+            override fun pause() = Unit
+            override fun seekTo(ms: Long) {
+                positionMs = ms
+                seeks += ms
+                if (ms == 3_000L) jumpedToTarget.countDown()
+            }
+        }
+        val vm = newViewModel { fakePlayer }
+
+        vm.bind("acc", "vid2", "file", initialCommentId = "c99")
+
+        val settled = awaitValue(vm.state) { it.selectedCommentId == "c99" && !it.commentsRefreshing && it.fileLoaded }
+        assertEquals("c99", settled.selectedCommentId)
+        assertTrue(
+            "Expected jump to 3000ms (frame 72 @ 24fps), loads=${loads.toList()} seeks=${seeks.toList()}",
+            jumpedToTarget.await(2, java.util.concurrent.TimeUnit.SECONDS),
+        )
+        assertTrue(loads.isNotEmpty())
     }
 
     @Test fun `PlayerController persists muted state across toggles`() {
@@ -90,11 +261,7 @@ class ViewerFileActionsTest : ViewModelTest() {
         frameio.on("GET accounts/acc/files/pdf-ok", FakeFrameio.data("""{"id":"pdf-ok","type":"file","name":"Brief.pdf","media_type":"application/pdf"}"""))
         frameio.on("GET accounts/acc/files/pdf-ok/comments", FakeFrameio.page())
         frameio.on("GET accounts/acc/files/pdf-ok/metadata", FakeFrameio.data("""{"metadata":[]}"""))
-        val container = FinalishApp.container(app)
-        val okVm = ViewerViewModel(
-            app, SavedStateHandle(), frameio.repository, container.settings,
-            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
-        ) { PlayerController(app) }
+        val okVm = newViewModel()
 
         okVm.bind("acc", "pdf-ok", "file")
         val loadedState = awaitValue(okVm.state) { it.fileLoaded }
@@ -105,10 +272,7 @@ class ViewerFileActionsTest : ViewModelTest() {
         frameio.on("GET accounts/acc/files/pdf-offline/comments", FakeFrameio.page())
         frameio.on("GET accounts/acc/files/pdf-offline/metadata", FakeFrameio.data("""{"metadata":[]}"""))
         frameio.repository.stash(Asset(id = "pdf-offline", name = "Brief.pdf", mediaType = "application/pdf"))
-        val offlineVm = ViewerViewModel(
-            app, SavedStateHandle(), frameio.repository, container.settings,
-            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
-        ) { PlayerController(app) }
+        val offlineVm = newViewModel()
 
         offlineVm.bind("acc", "pdf-offline", "file")
         val offlineState = awaitValue(offlineVm.state) { !it.loading }
@@ -146,7 +310,7 @@ class ViewerFileActionsTest : ViewModelTest() {
 
     @Test fun `ViewerSession fps prioritizes master metadata over transcoded proxy fps`() {
         val player = PlayerController(app)
-        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        val session = ViewerSession(app, newSessionScope(), frameio.repository, player)
         session.state.value = ViewerState(
             file = Asset(
                 id = "v1", name = "Master.mov", mediaType = "video/quicktime",
@@ -177,7 +341,7 @@ class ViewerFileActionsTest : ViewModelTest() {
         val player = PlayerController(app)
         player.play()
         assertTrue(player.player.playWhenReady)
-        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        val session = ViewerSession(app, newSessionScope(), frameio.repository, player)
         session.account = "acc"
         session.state.value = ViewerState(
             file = Asset(id = "v1", name = "Clip.mp4", mediaType = "video/mp4"),
@@ -200,11 +364,7 @@ class ViewerFileActionsTest : ViewModelTest() {
         frameio.on("GET accounts/acc/files/prores-transcoding/comments", FakeFrameio.page())
         frameio.on("GET accounts/acc/files/prores-transcoding/metadata", FakeFrameio.data("""{"metadata":[]}"""))
 
-        val container = FinalishApp.container(app)
-        val transcodingVm = ViewerViewModel(
-            app, SavedStateHandle(), frameio.repository, container.settings,
-            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
-        ) { PlayerController(app) }
+        val transcodingVm = newViewModel()
 
         transcodingVm.bind("acc", "prores-transcoding", "file")
         val preparingState = awaitValue(transcodingVm.state) { it.preparing }
@@ -221,10 +381,7 @@ class ViewerFileActionsTest : ViewModelTest() {
         )
         frameio.on("GET accounts/acc/files/prores-done/comments", FakeFrameio.page())
         frameio.on("GET accounts/acc/files/prores-done/metadata", FakeFrameio.data("""{"metadata":[]}"""))
-        val doneVm = ViewerViewModel(
-            app, SavedStateHandle(), frameio.repository, container.settings,
-            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
-        ) { PlayerController(app) }
+        val doneVm = newViewModel()
 
         doneVm.bind("acc", "prores-done", "file")
         val unplayableState = awaitValue(doneVm.state) { it.unplayableFormat }
@@ -294,5 +451,20 @@ class ViewerFileActionsTest : ViewModelTest() {
         assertEquals(107_892L, tcDf.startFrame)
         assertEquals(true, tcDf.dropFrame)
         assertEquals("01:00:00;00", formatTime(0L, 29.97, dev.finalish.core.data.TimeFormat.SourceTimecode, tcDf.startFrame, tcDf.dropFrame))
+    }
+
+    @Test fun `reorderVersion reloads full paginated versionsNow when response has more pages`() = runBlocking {
+        frameio.on(
+            "PATCH accounts/acc/version_stacks/st1/versions",
+            """{"data":[{"id":"v3","name":"V3.mov"}],"links":{"next":"/v4/accounts/acc/version_stacks/st1/versions?after=cur2"}}""",
+        )
+        frameio.on(
+            "GET accounts/acc/version_stacks/st1/children",
+            FakeFrameio.page("""{"id":"v3","name":"V3.mov"}""", """{"id":"v2","name":"V2.mov"}""", """{"id":"v1","name":"V1.mov"}"""),
+        )
+
+        val reordered = frameio.repository.reorderVersion("acc", "st1", "v3", above = "v2")
+        assertEquals(listOf("v3", "v2", "v1"), reordered.map { it.id })
+        assertTrue("GET accounts/acc/version_stacks/st1/children" in frameio.calls)
     }
 }

@@ -126,21 +126,42 @@ internal fun SidePanel(
         Box(Modifier.weight(1f).then(if (state.tab != PanelTab.Comments) Modifier.navigationBarsPadding() else Modifier)) {
             AnimatedContent(state.tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { tab ->
                 when (tab) {
-                    PanelTab.Comments -> CommentsList(
-                        state = state,
-                        listState = listState,
-                        timeOf = { c -> vm.commentMs(c)?.let(timeLabel) },
-                        rangeOf = { c -> c.duration?.takeIf { it > 0 }?.let { d -> String.format(java.util.Locale.US, "%.1fs", d / fps) } },
-                        onSelect = vm::selectComment,
-                        onToggleComplete = vm::toggleComplete,
-                        canComment = state.access.comment,
-                        onEdit = vm::startEdit,
-                        onDelete = vm::deleteComment,
-                        onFilter = vm::setFilter,
-                        onRetry = vm::retryComment,
-                        pinNumberOf = { c -> imagePinNumbers[c.id] },
-                        onDeleteAttachment = vm::deleteAttachment,
-                    )
+                    PanelTab.Comments -> {
+                        val exportContext = LocalContext.current
+                        val sourceTc = remember(file, fps) { file.sourceTimecode(fps) }
+                        CommentsList(
+                            state = state,
+                            listState = listState,
+                            timeOf = { c -> vm.commentMs(c)?.let(timeLabel) },
+                            rangeOf = { c -> c.duration?.takeIf { it > 0 }?.let { d -> String.format(java.util.Locale.US, "%.1fs", d / fps) } },
+                            onSelect = vm::selectComment,
+                            onToggleComplete = vm::toggleComplete,
+                            canComment = state.access.comment,
+                            onEdit = vm::startEdit,
+                            onDelete = vm::deleteComment,
+                            onFilter = vm::setFilter,
+                            onRetry = vm::retryComment,
+                            pinNumberOf = { c -> imagePinNumbers[c.id] },
+                            onDeleteAttachment = vm::deleteAttachment,
+                            fps = fps,
+                            onJumpToMs = { ms ->
+                                vm.player.pause()
+                                vm.player.seekTo(ms)
+                            },
+                            onExport = { format ->
+                                val list = state.visibleComments
+                                val content = when (format) {
+                                    CommentExportFormat.Text -> CommentExporter.toStructuredText(state.displayName, list, fps) { c ->
+                                        vm.commentMs(c)?.let(timeLabel)
+                                    }
+                                    CommentExportFormat.ResolveCsv -> CommentExporter.toResolveCsv(
+                                        state.displayName, list, fps, sourceTc.startFrame, sourceTc.dropFrame,
+                                    )
+                                }
+                                shareCommentExport(exportContext, state.displayName, format, content)
+                            },
+                        )
+                    }
                     // Status, rating and fields stay visible but read-only for roles that can't edit them.
                     PanelTab.Info -> InfoPanel(
                         if (state.access.manage) file else remember(file) { file.readOnlyMetadata() },

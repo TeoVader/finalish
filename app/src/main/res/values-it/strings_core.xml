@@ -208,4 +208,10 @@
     <string name="core_folder_upload_failed">Impossibile caricare “%1$s”</string>
     <string name="core_notify_public_activity">Nuova attività in Final(ish)</string>
     <string name="core_notify_public_transfer">Trasferimento in Final(ish)</string>
+    <string name="core_notify_new_version_one">Nuova versione caricata (V%1$d)</string>
+    <plurals name="core_notify_new_versions">
+        <item quantity="one">%1$d nuova versione caricata (V%2$d)</item>
+        <item quantity="many">%1$d nuove versioni caricate (V%2$d)</item>
+        <item quantity="other">%1$d nuove versioni caricate (V%2$d)</item>
+    </plurals>
 </resources>

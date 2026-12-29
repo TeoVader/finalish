@@ -127,10 +127,10 @@ fun AppNav(
         } else inAccount
         when (t) {
             is dev.finalish.core.data.LinkTarget.InAccount, is dev.finalish.core.data.LinkTarget.FromShare -> Unit
-            is dev.finalish.core.data.LinkTarget.File -> nav.navigate(ViewerRoute(t.assetId, type = t.type))
+            is dev.finalish.core.data.LinkTarget.File -> nav.navigate(ViewerRoute(t.assetId, type = t.type, commentId = t.commentId, initialMs = t.timeMs))
             is dev.finalish.core.data.LinkTarget.Folder -> nav.navigate(FolderRoute(t.projectId, t.rootFolderId, t.folderId, t.title, projectName = t.projectName))
             is dev.finalish.core.data.LinkTarget.Project -> nav.navigate(FolderRoute(t.projectId, t.rootFolderId, t.rootFolderId, t.name, isProjectRoot = true, projectName = t.name))
-            is dev.finalish.core.data.LinkTarget.Shares -> nav.navigate(SharesRoute(t.projectId, t.projectName))
+            is dev.finalish.core.data.LinkTarget.Shares -> nav.navigate(SharesRoute(t.projectId, t.projectName, shareId = t.shareId))
             // Someone else's share (or a page the app has no screen for): Frame.io's page in a browser
             // tab over the app, never back to us.
             is dev.finalish.core.data.LinkTarget.Browser -> dev.finalish.core.data.FrameLinks.openInBrowserTab(linkContext, t.url)
@@ -221,8 +221,8 @@ fun AppNav(
                 dev.finalish.ui.notifications.NotificationsScreen(
                     accountId = account,
                     onBack = { nav.popBackStack() },
-                    onOpenFile = { nav.navigate(ViewerRoute(it)) },
-                    onOpenShares = { id, name -> nav.navigate(SharesRoute(id, name)) },
+                    onOpenFile = { fileId, commentId, type -> nav.navigate(ViewerRoute(fileId, type = type, commentId = commentId)) },
+                    onOpenShares = { id, name, shareId -> nav.navigate(SharesRoute(id, name, shareId = shareId)) },
                 )
             }
         }
@@ -247,6 +247,10 @@ fun AppNav(
                 onOpenFolderMembers = { id, name -> nav.navigate(MembersRoute("folders", id, name, projectId = r.projectId)) },
                 onOpenTransfers = {
                     session.showHomeTab(dev.finalish.ui.home.HomeTab.Transfers.ordinal)
+                    nav.popBackStack(HomeRoute, inclusive = false)
+                },
+                onOpenSearch = {
+                    session.showHomeTab(dev.finalish.ui.home.HomeTab.Search.ordinal)
                     nav.popBackStack(HomeRoute, inclusive = false)
                 },
             )
@@ -279,6 +283,8 @@ fun AppNav(
                     onCompare = { a, b -> nav.navigate(CompareRoute(a.id, b.id)) },
                     onOpenFolder = openFolder,
                     siblings = images,
+                    initialCommentId = r.commentId,
+                    initialMs = r.initialMs,
                 )
             } else {
                 ViewerScreen(
@@ -288,6 +294,8 @@ fun AppNav(
                     onBack = { nav.popBackStack() },
                     onCompare = { a, b -> nav.navigate(CompareRoute(a.id, b.id)) },
                     onOpenFolder = openFolder,
+                    initialCommentId = r.commentId,
+                    initialMs = r.initialMs,
                 )
             }
         } }
@@ -329,7 +337,7 @@ fun AppNav(
         }
         composable<SharesRoute> { entry ->
             val r = entry.toRoute<SharesRoute>()
-            ReadableScreen { SharesScreen(account, r.projectId, r.projectName, onBack = { nav.popBackStack() }) }
+            ReadableScreen { SharesScreen(account, r.projectId, r.projectName, onBack = { nav.popBackStack() }, initialShareId = r.shareId) }
         }
         composable<FeedbackRoute> { entry ->
             val r = entry.toRoute<FeedbackRoute>()

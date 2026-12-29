@@ -198,4 +198,9 @@
     <string name="core_folder_upload_failed">Couldn’t upload “%1$s”</string>
     <string name="core_notify_public_activity">New activity in Final(ish)</string>
     <string name="core_notify_public_transfer">Transfer in Final(ish)</string>
+    <string name="core_notify_new_version_one">New version uploaded (V%1$d)</string>
+    <plurals name="core_notify_new_versions">
+        <item quantity="one">%1$d new version uploaded (V%2$d)</item>
+        <item quantity="other">%1$d new versions uploaded (V%2$d)</item>
+    </plurals>
 </resources>

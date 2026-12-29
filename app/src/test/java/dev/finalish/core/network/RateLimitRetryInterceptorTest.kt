@@ -95,4 +95,50 @@ class RateLimitRetryInterceptorTest {
         assertNull(RateLimitRetryInterceptor.retryAfterMs("-5", start))
         assertNull(RateLimitRetryInterceptor.retryAfterMs(null, start))
     }
+
+    @Test fun `preemptivePauseMs slows down gently when X-RateLimit-Remaining is 2 or less and caps wait`() {
+        assertNull(RateLimitRetryInterceptor.preemptivePauseMs("10", "5", start))
+        assertNull(RateLimitRetryInterceptor.preemptivePauseMs(null, "5", start))
+
+        val p2 = RateLimitRetryInterceptor.preemptivePauseMs("2", "1", start)!!
+        assertTrue("Expected 100..500 ms for remaining=2, got $p2", p2 in 100L..500L)
+
+        val p1 = RateLimitRetryInterceptor.preemptivePauseMs("1", "1", start)!!
+        assertTrue("Expected 150..1000 ms for remaining=1, got $p1", p1 in 150L..1_000L)
+
+        // Huge reset value must still be capped at MAX_PREEMPTIVE_WAIT_MS (2s).
+        val capped = RateLimitRetryInterceptor.preemptivePauseMs("0", "600", start)!!
+        assertEquals(RateLimitRetryInterceptor.MAX_PREEMPTIVE_WAIT_MS, capped)
+
+        // Epoch seconds X-RateLimit-Reset supported.
+        val epochResetSec = (start / 1000L + 1L).toString()
+        assertEquals(1_000L, RateLimitRetryInterceptor.preemptivePauseMs("0", epochResetSec, start))
+    }
+
+    @Test fun `interceptor paces next request after low X-RateLimit-Remaining header`() {
+        val headers = ArrayDeque(listOf("0" to "1", "20" to "10"))
+        val http = OkHttpClient.Builder()
+            .addInterceptor(
+                RateLimitRetryInterceptor(
+                    clock = { now },
+                    sleep = { ms -> slept += ms; now += ms },
+                    jitter = { 0 },
+                    blockedUntil = AtomicLong(0),
+                ),
+            )
+            .addInterceptor { chain ->
+                sent += now
+                val (rem, reset) = headers.removeFirst()
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                    .code(200).message("OK")
+                    .header("X-RateLimit-Remaining", rem)
+                    .header("X-RateLimit-Reset", reset)
+                    .body("".toResponseBody()).build()
+            }
+            .build()
+
+        assertEquals(200, http.get())
+        assertEquals(200, http.get())
+        assertEquals(listOf(start, start + 1_000L), sent)
+    }
 }

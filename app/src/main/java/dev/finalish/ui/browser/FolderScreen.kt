@@ -149,6 +149,7 @@ fun FolderScreen(
     onOpenTrash: (projectName: String) -> Unit = {},
     onOpenFolderMembers: (folderId: String, folderName: String) -> Unit = { _, _ -> },
     onOpenTransfers: () -> Unit = {},
+    onOpenSearch: () -> Unit = {},
     focusId: String? = null,
     vm: FolderViewModel = viewModel(factory = FolderViewModel.Factory, key = "folder-$folderId"),
 ) {
@@ -176,6 +177,7 @@ fun FolderScreen(
     val kindCounts by vm.kindCounts.collectAsStateWithLifecycle()
     val fieldFilters by vm.filters.collectAsStateWithLifecycle()
     val flattening by vm.flattening.collectAsStateWithLifecycle()
+    val truncated by vm.truncated.collectAsStateWithLifecycle()
     var filtersOpen by remember { mutableStateOf(false) }
     val downloads = vm.downloads.collectAsStateWithLifecycle()
     val hasUploads by vm.hasActiveUploads.collectAsStateWithLifecycle()
@@ -496,6 +498,36 @@ fun FolderScreen(
                                 modifier = Modifier.padding(top = 10.dp),
                             )
                         }
+                        if (truncated) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 10.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .background(Palette.Surface2)
+                                    .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp))
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    stringResource(if (appSettings.flattenFolders) R.string.browser_truncated_flatten else R.string.browser_truncated_folder),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Palette.TextSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    stringResource(R.string.browser_open_search),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Palette.AccentBright,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Palette.AccentContainer)
+                                        .pressable(onOpenSearch, scaleTo = 0.94f)
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                     }
                 }
@@ -649,6 +681,7 @@ fun FolderScreen(
     }
 
     if (filtersOpen) {
+        LaunchedEffect(projectId) { vm.loadPeople(projectId) }
         val fields by vm.fields.collectAsStateWithLifecycle()
         FilterSheet(fields, fieldFilters, onAdd = vm::addFilter, onRemove = vm::removeFilter, onClear = vm::clearFilters, onDismiss = { filtersOpen = false })
     }

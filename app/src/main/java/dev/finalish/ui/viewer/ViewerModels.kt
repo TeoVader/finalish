@@ -40,6 +40,8 @@ data class ComposerState(
     val attachments: List<PendingAttachment> = emptyList(),
     /** While editing: move the comment to the current playhead on save. */
     val retime: Boolean = false,
+    /** While editing: the user modified or cleared the comment's range duration. */
+    val rangeEdited: Boolean = false,
     /** Playhead captured when you started writing while the video kept playing. */
     val capturedMs: Long? = null,
     /** Bumped to put the cursor in the comment field (e.g. "Comment at 00:23"). */
@@ -58,6 +60,8 @@ data class ViewerState(
     val error: String? = null,
     val comments: List<Comment> = emptyList(),
     val commentsLoading: Boolean = true,
+    /** True while the latest network fetch for comments is still in flight (even when cached data is shown). */
+    val commentsRefreshing: Boolean = true,
     val filter: CommentFilter = CommentFilter.All,
     val selectedCommentId: String? = null,
     val offlinePath: String? = null,

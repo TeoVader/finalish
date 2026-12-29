@@ -5,6 +5,8 @@ import dev.finalish.core.data.JsonCache
 import dev.finalish.core.network.Network
 import java.io.File
 import java.util.concurrent.AbstractExecutorService
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
@@ -19,11 +21,13 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 
 /**
  * A Frame.io API answered from canned JSON, for ViewModel tests: [on] sets the answer to
- * "METHOD path" (path after /v4/, no query), anything else is a 404. Calls run on the calling
- * thread, so a ViewModel on an unconfined dispatcher finishes its work before the call returns.
+ * "METHOD path" (path after /v4/, no query), anything else is a 404. By default calls run on the
+ * calling thread ([DirectExecutor]), so a ViewModel on an unconfined dispatcher finishes its work
+ * before the call returns. Set [async] to `true` when a test blocks inside [duringCall] so OkHttp
+ * runs requests on a daemon worker pool instead of stalling the caller thread.
  */
-class FakeFrameio(cacheDir: File) {
-    private val routes = HashMap<String, Pair<Int, String>>()
+class FakeFrameio(cacheDir: File, async: Boolean = false) {
+    private val routes = ConcurrentHashMap<String, Pair<Int, String>>()
     /** Every request made, as "METHOD path". */
     val calls = mutableListOf<String>()
     /** The body of every request that had one, as "METHOD path" to the JSON sent. */
@@ -33,7 +37,7 @@ class FakeFrameio(cacheDir: File) {
         routes[route] = code to json
     }
 
-    private val unreachable = HashSet<String>()
+    private val unreachable = ConcurrentHashMap.newKeySet<String>()
 
     /** [route] fails with an IOException, as with no connection. */
     fun offline(route: String) {
@@ -41,10 +45,16 @@ class FakeFrameio(cacheDir: File) {
     }
 
     /** Runs inside every request before it's answered, with its "METHOD path": acts while a call is in flight. */
-    var duringCall: ((String) -> Unit)? = null
+    @Volatile var duringCall: ((String) -> Unit)? = null
+
+    private val executor = if (async) {
+        Executors.newCachedThreadPool { r -> Thread(r, "fake-frameio-okhttp").apply { isDaemon = true } }
+    } else {
+        DirectExecutor()
+    }
 
     private val client = OkHttpClient.Builder()
-        .dispatcher(Dispatcher(DirectExecutor()))
+        .dispatcher(Dispatcher(executor))
         .addInterceptor { chain ->
             val req = chain.request()
             val key = "${req.method} ${req.url.encodedPath.removePrefix("/v4/")}"
@@ -65,6 +75,10 @@ class FakeFrameio(cacheDir: File) {
 
     val api = Network.api(client)
     val repository = FrameioRepository(api, JsonCache(cacheDir))
+
+    fun shutdown() {
+        client.dispatcher.executorService.shutdownNow()
+    }
 
     companion object {
         /** A list response: `{"data": [...], "links": {"next": null}}`. */

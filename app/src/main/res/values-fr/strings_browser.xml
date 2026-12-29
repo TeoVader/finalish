@@ -486,4 +486,21 @@
         <item quantity="other">Impossible de supprimer %1$d éléments</item>
     </plurals>
     <string name="search_remove_recent">Retirer des recherches récentes</string>
+    <string name="browser_op_before">avant</string>
+    <string name="browser_op_after">après</string>
+    <string name="browser_pick_date">Choisir une date</string>
+    <string name="browser_hint_bitrate">ex. 15 Mbps</string>
+    <string name="browser_hint_duration">ex. 1:30 ou 90s</string>
+    <string name="browser_hint_file_size">ex. 500 MB</string>
+    <string name="browser_truncated_folder">Affichage des 2 000 premiers éléments. Utilisez la recherche pour tout trouver.</string>
+    <string name="browser_truncated_flatten">Affichage jusqu\'à 500 fichiers dans 40 dossiers. Utilisez la recherche pour tout le projet.</string>
+    <string name="browser_open_search">Rechercher</string>
+    <string name="search_all_projects">Tous les projets</string>
+    <string name="search_load_more">Charger plus</string>
+    <string name="notifications_new_version_one">Une nouvelle version a été ajoutée à %1$s</string>
+    <plurals name="notifications_new_versions_many">
+        <item quantity="one">%1$d nouvelle version ajoutée à %2$s</item>
+        <item quantity="many">%1$d nouvelles versions ajoutées à %2$s</item>
+        <item quantity="other">%1$d nouvelles versions ajoutées à %2$s</item>
+    </plurals>
 </resources>

@@ -15,6 +15,7 @@ import dev.finalish.core.network.AppJson
 import dev.finalish.core.network.FrameioApi
 import dev.finalish.core.network.afterCursor
 import dev.finalish.core.network.allPages
+import dev.finalish.core.network.allPagesCapped
 import dev.finalish.core.network.userMessage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -199,32 +200,49 @@ class FrameioRepository(
 
     // ---- Folders / files ---------------------------------------------------
 
-    fun children(account: String, folderId: String, sort: SortOrder): Flow<Remote<List<Asset>>> =
-        swr("children:$account:$folderId:${sort.api}", ListSerializer(Asset.serializer())) { partial ->
-            allPages(
+    fun children(account: String, folderId: String, sort: SortOrder): Flow<Remote<List<Asset>>> = flow {
+        val key = "children:$account:$folderId:${sort.api}"
+        val serializer = ListSerializer(Asset.serializer())
+        val cached = cache.get(key, serializer)
+        emit(Remote.loading(cached))
+        try {
+            val paged = allPagesCapped(
                 first = { api.children(account, folderId, sort = sort.api) },
                 next = { api.children(account, folderId, sort = sort.api, after = it) },
-                partial = partial,
+                partial = { partial -> emit(Remote.loading(partial)) },
             )
+            cache.put(key, serializer, paged.items)
+            emit(Remote.ready(paged.items, truncated = paged.truncated))
+        } catch (t: Throwable) {
+            if (t is kotlinx.coroutines.CancellationException) throw t
+            emit(Remote(data = cached, loading = false, error = t.userMessage()))
         }
+    }
 
     /**
      * Every file under a folder, subfolders included ("Flatten folders"). Breadth-first,
      * parallelised up to 4 concurrent requests and bounded (40 folders, 500 files) so a huge
      * project can't stall the screen.
      */
-    suspend fun descendantFiles(account: String, folderId: String, sort: SortOrder): List<Asset> = coroutineScope {
+    suspend fun descendantFiles(account: String, folderId: String, sort: SortOrder): List<Asset> =
+        descendantFilesResult(account, folderId, sort).first
+
+    /** Like [descendantFiles], also reporting whether the 40-folder or 500-file cap was reached. */
+    suspend fun descendantFilesResult(account: String, folderId: String, sort: SortOrder): Pair<List<Asset>, Boolean> = coroutineScope {
         val gate = Semaphore(4)
         val out = mutableListOf<Asset>()
         var frontier = listOf(folderId)
         var visited = 0
+        var truncated = false
         while (frontier.isNotEmpty() && visited < 40 && out.size < 500) {
-            val batch = frontier.take(40 - visited)
+            val budget = 40 - visited
+            if (frontier.size > budget) truncated = true
+            val batch = frontier.take(budget)
             visited += batch.size
             val pages = batch.map { id ->
                 async {
                     gate.withPermit {
-                        allPages(
+                        allPagesCapped(
                             first = { api.children(account, id, sort = sort.api) },
                             next = { api.children(account, id, sort = sort.api, after = it) },
                             partial = {},
@@ -234,15 +252,18 @@ class FrameioRepository(
                 }
             }.awaitAll()
             val next = mutableListOf<String>()
-            for (items in pages) {
-                for (item in items) {
+            for (paged in pages) {
+                if (paged.truncated) truncated = true
+                for (item in paged.items) {
                     if (item.isFolder) next.add(item.id)
                     else if (out.size < 500) out.add(item)
+                    else truncated = true
                 }
             }
             frontier = next
         }
-        out
+        if (frontier.isNotEmpty()) truncated = true
+        out to truncated
     }
 
     /** The asset a card was showing when it was opened, until the viewer has loaded its own copy. */
@@ -482,9 +503,14 @@ class FrameioRepository(
     /**
      * Comments left by people outside the account (share-link reviewers) come back with no
      * owner. The account's audit log still records who created each one, so look them up there
-     * (once — authors are remembered per comment id).
+     * (once — authors are remembered per comment id). Comments are grouped into ≤7-day windows so
+     * an old out-of-retention comment returning 422 never blocks lookups for recent comments.
      */
-    private suspend fun nameGuestAuthors(account: String, comments: List<Comment>): List<Comment> {
+    internal suspend fun nameGuestAuthors(
+        account: String,
+        comments: List<Comment>,
+        today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC),
+    ): List<Comment> {
         val all = comments + comments.flatMap { it.replies }
         val ownerless = all.filter { it.owner == null && !it.pending }
         if (ownerless.isEmpty()) return comments
@@ -498,39 +524,93 @@ class FrameioRepository(
         val wanted = ownerless.map { it.id }
             .filterNot { id -> known[id]?.let { !avatarExpired(it) } == true || id in authorsNotLogged }.toMutableSet()
         val asked = wanted.toSet()
-        val days = ownerless.filter { it.id in wanted }.mapNotNull { it.createdAt?.take(10) }.sorted()
-        if (wanted.isNotEmpty() && days.isNotEmpty() && account !in auditUnavailable) {
-            runCatchingCancellable {
-                val to = auditToDate(days.last())
-                var after: String? = null
-                var pages = 0
-                do {
-                    val page = api.auditLogs(
-                        account, eventType = "comment_created", resourceType = "comment",
-                        fromDate = days.first(), toDate = to, after = after,
-                    )
-                    page.data.forEach { e ->
-                        val who = e.user ?: e.actor
-                        if (who != null && wanted.remove(e.resourceId)) known[e.resourceId] = who
+        val dateByCommentId = ownerless
+            .filter { it.id in wanted }
+            .mapNotNull { c -> parseAuditDay(c.createdAt, today)?.let { c.id to it } }
+            .toMap()
+        val windows = auditDateWindows(dateByCommentId.values.toList())
+        if (wanted.isNotEmpty() && windows.isNotEmpty() && account !in auditUnavailable) {
+            var cacheDirty = false
+            // Query newest windows first so recent comments resolve even if older windows fail retention.
+            for ((fromDay, toDay) in windows.asReversed()) {
+                if (account in auditUnavailable) break
+                val windowWanted = dateByCommentId.entries
+                    .filter { (id, day) -> id in wanted && !day.isBefore(fromDay) && !day.isAfter(toDay) }
+                    .map { it.key }
+                    .toMutableSet()
+                if (windowWanted.isEmpty()) continue
+                val fromDate = clampFromDate(fromDay, today).toString()
+                val toDate = auditToDate(toDay.toString(), today)
+                runCatchingCancellable {
+                    var after: String? = null
+                    var pages = 0
+                    do {
+                        val page = api.auditLogs(
+                            account, eventType = "comment_created", resourceType = "comment",
+                            fromDate = fromDate, toDate = toDate, after = after,
+                        )
+                        page.data.forEach { e ->
+                            val who = e.user ?: e.actor
+                            if (who != null && wanted.remove(e.resourceId)) {
+                                windowWanted.remove(e.resourceId)
+                                known[e.resourceId] = who
+                                cacheDirty = true
+                            }
+                        }
+                        after = page.links?.next?.let(::afterCursor)
+                    } while (windowWanted.isNotEmpty() && after != null && ++pages < AUDIT_MAX_PAGES)
+                    // Only blacklist comments when the window was scanned all the way to the end;
+                    // stopping at the 30-page cap (after != null) must NOT blacklist unreached entries.
+                    if (after == null) {
+                        authorsNotLogged += windowWanted
                     }
-                    after = page.links?.next?.let(::afterCursor)
-                } while (wanted.isNotEmpty() && after != null && ++pages < 30)
-                authorsNotLogged += wanted
-                // A log that hands back an already expired picture would otherwise be asked again on every refresh.
-                authorsNotLogged += asked.filter { id -> known[id]?.let(::avatarExpired) == true }
-                cache.put(key, ser, known)
-            }.onFailure {
-                if (it is kotlinx.coroutines.CancellationException) throw it
-                // Only the account lacking the audit log stops asking; being offline once doesn't.
-                if (it is retrofit2.HttpException && it.code() in setOf(400, 403, 404)) auditUnavailable += account
-                // The log refuses this lookup (e.g. dates outside what the plan keeps): don't ask again for
-                // these comments on every refresh; newer comments still get their own lookup.
-                if (it is retrofit2.HttpException && it.code() == 422) authorsNotLogged += wanted
-                dev.finalish.core.util.AppLog.w("Audit log lookup for comment authors failed: ${it.message}")
+                }.onFailure {
+                    if (it is kotlinx.coroutines.CancellationException) throw it
+                    // Only the account lacking the audit log stops asking; being offline once doesn't.
+                    if (it is retrofit2.HttpException && it.code() in setOf(400, 403, 404)) auditUnavailable += account
+                    // A 422 on this window (e.g. dates outside plan retention) only blacklists this window's comments.
+                    if (it is retrofit2.HttpException && it.code() == 422) authorsNotLogged += windowWanted
+                    dev.finalish.core.util.AppLog.w("Audit log lookup for comment authors failed: ${it.message}")
+                }
             }
+            // A log that hands back an already expired picture would otherwise be asked again on every refresh.
+            authorsNotLogged += asked.filter { id -> id !in wanted && known[id]?.let(::avatarExpired) == true }
+            if (cacheDirty) cache.put(key, ser, known)
         }
         fun named(c: Comment) = if (c.owner == null) known[c.id]?.let { c.copy(owner = it) } ?: c else c
         return comments.map { c -> named(c).let { it.copy(replies = it.replies.map(::named)) } }
+    }
+
+    /** Parses an ISO timestamp/date prefix safely, clamping future dates (clock skew at UTC midnight) to [today]. */
+    internal fun parseAuditDay(raw: String?, today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC)): java.time.LocalDate? {
+        val prefix = raw?.trim()?.take(10)?.takeIf { it.length == 10 } ?: return null
+        val parsed = runCatching { java.time.LocalDate.parse(prefix) }.getOrNull() ?: return null
+        return clampFromDate(parsed, today)
+    }
+
+    /** Clamps `from_date` to `<= today` UTC so clock skew at midnight never triggers a 422. */
+    internal fun clampFromDate(day: java.time.LocalDate, today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC)): java.time.LocalDate =
+        if (day.isAfter(today)) today else day
+
+    /** Groups dates into ascending clusters spanning at most [maxSpanDays] days each (default 6, so `from_date..to_date` with +1 day is ≤7 days). */
+    internal fun auditDateWindows(dates: List<java.time.LocalDate>, maxSpanDays: Long = AUDIT_WINDOW_DAYS): List<Pair<java.time.LocalDate, java.time.LocalDate>> {
+        val sorted = dates.distinct().sorted()
+        if (sorted.isEmpty()) return emptyList()
+        val windows = mutableListOf<Pair<java.time.LocalDate, java.time.LocalDate>>()
+        var start = sorted.first()
+        var end = start
+        for (i in 1 until sorted.size) {
+            val d = sorted[i]
+            if (java.time.temporal.ChronoUnit.DAYS.between(start, d) <= maxSpanDays) {
+                end = d
+            } else {
+                windows += start to end
+                start = d
+                end = d
+            }
+        }
+        windows += start to end
+        return windows
     }
 
     /**
@@ -539,7 +619,10 @@ class FrameioRepository(
      * comments left today stayed "Guest reviewer"). Then no upper bound, which reaches up to now.
      */
     internal fun auditToDate(lastDay: String, today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC)): String? =
-        java.time.LocalDate.parse(lastDay).plusDays(1).takeIf { !it.isAfter(today) }?.toString()
+        runCatching { java.time.LocalDate.parse(lastDay) }.getOrNull()
+            ?.plusDays(1)
+            ?.takeIf { !it.isAfter(today) }
+            ?.toString()
 
     suspend fun cachedComments(account: String, fileId: String): List<Comment>? =
         cache.get("comments:$account:$fileId", ListSerializer(Comment.serializer()))
@@ -1020,7 +1103,8 @@ class FrameioRepository(
             }
         })
         cache.invalidate("versions:$account:$stackId")
-        return r.data
+        // If the stack spans more than a single response page, fetch the full paginated order.
+        return if (r.links?.next != null) versionsNow(account, stackId) else r.data
     }
 
     /**
@@ -1145,6 +1229,8 @@ class FrameioRepository(
 
     private companion object {
         val SORT_API_KEYS = SortOrder.entries.map { it.api }.distinct()
+        const val AUDIT_WINDOW_DAYS = 6L
+        const val AUDIT_MAX_PAGES = 30
     }
 }
 

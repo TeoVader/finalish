@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.BatteryAlert
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CloudDone
 import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Reply
 import androidx.compose.material.icons.rounded.Settings
@@ -86,8 +87,8 @@ import kotlinx.coroutines.launch
 fun NotificationsScreen(
     accountId: String,
     onBack: () -> Unit,
-    onOpenFile: (String) -> Unit,
-    onOpenShares: (projectId: String, projectName: String) -> Unit,
+    onOpenFile: (fileId: String, commentId: String?, type: String) -> Unit,
+    onOpenShares: (projectId: String, projectName: String, shareId: String?) -> Unit,
 ) {
     val context = LocalContext.current
     val container = remember { FinalishApp.container(context) }
@@ -144,8 +145,8 @@ fun NotificationsScreen(
                 NotificationList(events, projects) { e ->
                     container.activityWatch.markRead(e.id)
                     when {
-                        e.fileId != null -> onOpenFile(e.fileId)
-                        e.shareId != null && e.projectId.isNotBlank() -> onOpenShares(e.projectId, projects[e.projectId].orEmpty())
+                        e.fileId != null -> onOpenFile(e.fileId, e.commentId, if (e.kind == Kind.NewVersion) "version_stack" else "file")
+                        e.shareId != null && e.projectId.isNotBlank() -> onOpenShares(e.projectId, projects[e.projectId].orEmpty(), e.shareId)
                         // Project unknown (links watched before it was recorded): the app resolves the link itself.
                         e.shareId != null -> runCatching {
                             context.startActivity(
@@ -235,6 +236,7 @@ private fun kindIcon(k: Kind): ImageVector = when (k) {
     Kind.Mention -> Icons.Rounded.AlternateEmail
     Kind.UploadReady -> Icons.Rounded.CloudDone
     Kind.ShareViewed -> Icons.Rounded.Visibility
+    Kind.NewVersion -> Icons.Rounded.Layers
 }
 
 /** "Jordan and 1 other left 8 comments on Cut_v2.mp4", in the official inbox's words, from the string resources. */
@@ -255,6 +257,8 @@ internal fun headline(e: ActivityEvent, res: Resources): String {
             if (e.count == 1) res.getString(R.string.notifications_link_opened_once, e.title)
             else res.getQuantityString(R.plurals.notifications_link_opened_times, e.count, e.title, e.count)
         } else res.getString(R.string.notifications_link_opened_by, who, e.title)
+        Kind.NewVersion -> if (e.count == 1) res.getString(R.string.notifications_new_version_one, e.title)
+            else res.getQuantityString(R.plurals.notifications_new_versions_many, e.count, e.count, e.title)
     }
 }
 
@@ -273,6 +277,8 @@ internal fun headline(e: ActivityEvent): String {
         Kind.ShareViewed -> if (e.actors.isEmpty()) {
             if (e.count == 1) "Someone opened your link ${e.title}" else "Your link ${e.title} was opened ${e.count} times"
         } else "$who opened your link ${e.title}"
+        Kind.NewVersion -> if (e.count == 1) "A new version was added to ${e.title}"
+            else "${e.count} new versions were added to ${e.title}"
     }
 }
 

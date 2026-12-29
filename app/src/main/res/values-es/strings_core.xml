@@ -212,4 +212,10 @@
     <string name="core_folder_upload_failed">No se pudo subir «%1$s»</string>
     <string name="core_notify_public_activity">Nueva actividad en Final(ish)</string>
     <string name="core_notify_public_transfer">Transferencia en Final(ish)</string>
+    <string name="core_notify_new_version_one">Nueva versión subida (V%1$d)</string>
+    <plurals name="core_notify_new_versions">
+        <item quantity="one">%1$d nueva versión subida (V%2$d)</item>
+        <item quantity="many">%1$d nuevas versiones subidas (V%2$d)</item>
+        <item quantity="other">%1$d nuevas versiones subidas (V%2$d)</item>
+    </plurals>
 </resources>

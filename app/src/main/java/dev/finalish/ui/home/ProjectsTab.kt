@@ -1,6 +1,7 @@
 package dev.finalish.ui.home
 
 import dev.finalish.ui.container
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,13 +25,16 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Group
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.FolderSpecial
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.UnfoldMore
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -106,6 +111,8 @@ fun ProjectsTab(
     val userRefreshing = state.userRefreshing
     AutoRefresh(accountId, intervalMs = { 30_000 }) { vm.onEvent(ProjectsEvent.Refresh(user = false)) }
     var workspaceFilter by rememberSaveable(accountId) { mutableStateOf<String?>(null) }
+    var searching by rememberSaveable(accountId) { mutableStateOf(false) }
+    var projectQuery by rememberSaveable(accountId) { mutableStateOf("") }
     var showAccounts by remember { mutableStateOf(false) }
     var showArchived by rememberSaveable(accountId) { mutableStateOf(false) }
     var creating by remember { mutableStateOf(false) }
@@ -126,12 +133,24 @@ fun ProjectsTab(
             .map { g -> g.copy(projects = g.projects.filter { (it.status == "inactive") == showArchived }) }
             .filter { it.projects.isNotEmpty() }
     }
-    val visible = remember(groups, workspaceFilter) {
-        if (workspaceFilter == null) groups else groups.filter { it.workspace.id == workspaceFilter }
+    val totalProjects = remember(groups) { groups.sumOf { it.projects.size } }
+    val activeQuery = if (searching) projectQuery.trim() else ""
+    val filteredGroups = remember(groups, activeQuery) {
+        if (activeQuery.isEmpty()) groups
+        else groups.mapNotNull { g ->
+            val wsMatch = dev.finalish.core.util.SearchText.matches(activeQuery, g.workspace.name)
+            val kept = if (wsMatch) g.projects else g.projects.filter { p ->
+                dev.finalish.core.util.SearchText.matches(activeQuery, p.name, p.description, g.workspace.name)
+            }
+            kept.takeIf { it.isNotEmpty() }?.let { g.copy(projects = it) }
+        }
+    }
+    val visible = remember(filteredGroups, workspaceFilter) {
+        if (workspaceFilter == null) filteredGroups else filteredGroups.filter { it.workspace.id == workspaceFilter }
     }
     // "Recent": the most recently updated projects across workspaces, no grouping.
-    val recentProjects = remember(groups) {
-        groups.flatMap { it.projects }.distinctBy { it.id }
+    val recentProjects = remember(filteredGroups) {
+        filteredGroups.flatMap { it.projects }.distinctBy { it.id }
             .sortedByDescending { Format.parseInstant(it.updatedAt) ?: java.time.Instant.EPOCH }.take(12)
     }
 
@@ -167,6 +186,22 @@ fun ProjectsTab(
                             style = MaterialTheme.typography.headlineMedium,
                             modifier = Modifier.weight(1f),
                         )
+                        if (totalProjects > 1) {
+                            Icon(
+                                Icons.Rounded.Search,
+                                stringResource(R.string.home_filter_projects),
+                                tint = if (searching) Palette.AccentBright else Palette.TextSecondary,
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(CircleShape)
+                                    .pressable({
+                                        searching = !searching
+                                        if (!searching) projectQuery = ""
+                                    }, scaleTo = 0.88f)
+                                    .padding(9.dp),
+                            )
+                            Spacer(Modifier.width(4.dp))
+                        }
                         // Grid (two columns) or one column of large cards.
                         Icon(
                             if (large) Icons.Rounded.GridView else Icons.Rounded.ViewAgenda,
@@ -193,6 +228,42 @@ fun ProjectsTab(
                         }
                     }
                     dev.finalish.ui.components.OfflineBanner(Modifier.padding(top = 12.dp))
+                    AnimatedVisibility(searching && totalProjects > 1) {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .padding(top = 12.dp)
+                                .height(44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(Palette.Surface2)
+                                .padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Search, null, tint = Palette.TextTertiary, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Box(Modifier.weight(1f)) {
+                                if (projectQuery.isEmpty()) {
+                                    Text(stringResource(R.string.home_filter_projects_hint), style = MaterialTheme.typography.bodyMedium, color = Palette.TextTertiary)
+                                }
+                                BasicTextField(
+                                    value = projectQuery,
+                                    onValueChange = { projectQuery = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = Palette.Text),
+                                    cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
+                            if (projectQuery.isNotEmpty()) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    stringResource(R.string.search_clear),
+                                    tint = Palette.TextTertiary,
+                                    modifier = Modifier.size(18.dp).pressable({ projectQuery = "" }),
+                                )
+                            }
+                        }
+                    }
                     if (groups.isNotEmpty() || archivedCount > 0 || showArchived) {
                         Spacer(Modifier.height(14.dp))
                         WorkspaceChips(
@@ -230,6 +301,15 @@ fun ProjectsTab(
                         Icons.Rounded.FolderSpecial, stringResource(R.string.home_no_projects_title),
                         stringResource(R.string.home_no_projects_body),
                         actionLabel = stringResource(R.string.home_new_project), onAction = { creating = true },
+                    )
+                }
+                activeQuery.isNotEmpty() && visible.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }, key = "no-match", contentType = "empty") {
+                    EmptyState(
+                        Icons.Rounded.Search,
+                        stringResource(R.string.browser_no_matches),
+                        stringResource(R.string.home_no_projects_match, activeQuery),
+                        actionLabel = stringResource(R.string.search_clear),
+                        onAction = { projectQuery = ""; searching = false },
                     )
                 }
                 recent && !showArchived -> items(recentProjects, key = { "r-" + it.id }, contentType = { "project" }) { project ->
