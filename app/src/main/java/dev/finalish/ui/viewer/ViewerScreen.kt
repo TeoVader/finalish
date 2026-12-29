@@ -216,20 +216,27 @@ fun ViewerScreen(
     val textFieldFocused = focusedInputs.isNotEmpty()
     val overlayOpen = renaming || deleting || stillDialog || actions || shareTarget != null || moveRoot != null || takeFolder != null
     val shuttle = remember { Shuttle() }
-    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+    LaunchedEffect(textFieldFocused, overlayOpen) {
+        if (!textFieldFocused && !overlayOpen) runCatching { keyFocus.requestFocus() }
+    }
     val media = state.kind == MediaKind.Video || state.kind == MediaKind.Audio
     val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = onKey@{ e ->
         if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onKey false
+        if (overlayOpen) return@onKey false
         val action = playerKeyFor(e.key, e.isShiftPressed) ?: return@onKey false
         if (action == PlayerKey.ExitFullscreen) {
             return@onKey when {
-                textFieldFocused -> { focusManager.clearFocus(); true }
+                textFieldFocused -> {
+                    focusManager.clearFocus()
+                    runCatching { keyFocus.requestFocus() }
+                    true
+                }
                 fsComments -> { fsComments = false; true }
                 fullscreen -> { fullscreen = false; true }
                 else -> false
             }
         }
-        if (textFieldFocused || overlayOpen) return@onKey false
+        if (textFieldFocused) return@onKey false
         val jumpMs = if (state.kind == MediaKind.Audio) 5_000L else 1_000L
         when (action) {
             PlayerKey.Fullscreen -> fullscreen = !fullscreen

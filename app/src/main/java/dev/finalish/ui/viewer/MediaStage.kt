@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.Spacer
 import dev.finalish.ui.components.pressable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ViewDay
 import androidx.compose.material.icons.rounded.Close
@@ -1023,6 +1024,9 @@ private fun PdfTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label
 @Composable
 private fun PdfSearchBar(query: String, onQuery: (String) -> Unit, status: String?, onStep: (Int) -> Unit, onClose: () -> Unit) {
     val focus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val reportTextFocus = LocalViewerTextFocus.current
+    val focusToken = remember { Any() }
+    DisposableEffect(focusToken) { onDispose { reportTextFocus(focusToken, false) } }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Palette.Surface3).padding(start = 14.dp, end = 4.dp),
@@ -1039,7 +1043,10 @@ private fun PdfSearchBar(query: String, onQuery: (String) -> Unit, status: Strin
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(Palette.Accent),
                 keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(imeAction = androidx.compose.ui.text.input.ImeAction.Search),
                 keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSearch = { onStep(1) }),
-                modifier = Modifier.fillMaxWidth().focusRequester(focus),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focus)
+                    .onFocusChanged { reportTextFocus(focusToken, it.isFocused) },
             )
         }
         status?.let { Text(it, style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary, modifier = Modifier.padding(horizontal = 6.dp)) }

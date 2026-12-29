@@ -153,7 +153,7 @@ fun FolderScreen(
     isProjectRoot: Boolean = false,
     projectName: String = "",
     breadcrumbs: List<dev.finalish.ui.navigation.FolderCrumb> = emptyList(),
-    onNavigateToCrumb: (dev.finalish.ui.navigation.FolderCrumb) -> Unit = {},
+    onNavigateToCrumb: (dev.finalish.ui.navigation.FolderCrumb, Boolean) -> Unit = { _, _ -> },
     onOpenShares: (projectName: String) -> Unit = {},
     onOpenMembers: (projectName: String) -> Unit = {},
     onOpenTrash: (projectName: String) -> Unit = {},
@@ -167,12 +167,20 @@ fun FolderScreen(
     remember(accountId, folderId) { vm.bind(accountId, folderId); true }
     remember(isProjectRoot, accountId) { if (isProjectRoot) vm.loadShares(projectId); true }
     remember(projectId, accountId) { vm.loadAccess(projectId); true }
-    // Subfolders show their project above the title (mockup); look it up when the route didn't carry it.
+    // Subfolders show their project above the title (mockup); look it up when the route didn't carry it
+    // or didn't know the true project rootFolderId (e.g. subfolder opened from search).
     val context = androidx.compose.ui.platform.LocalContext.current
     var project by rememberSaveable(projectId) { mutableStateOf(projectName) }
-    LaunchedEffect(projectId, accountId) {
-        if (project.isBlank()) runCatching { dev.finalish.FinalishApp.container(context).repository.project(accountId, projectId).name }
-            .onSuccess { project = it }
+    var resolvedRootId by rememberSaveable(projectId, rootFolderId) { mutableStateOf(rootFolderId) }
+    LaunchedEffect(projectId, accountId, rootFolderId) {
+        if (project.isBlank() || (!isProjectRoot && (resolvedRootId.isBlank() || resolvedRootId == folderId))) {
+            dev.finalish.core.util.runCatchingCancellable {
+                dev.finalish.FinalishApp.container(context).repository.project(accountId, projectId)
+            }.onSuccess { p ->
+                if (project.isBlank()) project = p.name
+                if (p.rootFolderId.isNotBlank()) resolvedRootId = p.rootFolderId
+            }
+        }
     }
 
     val remote by vm.remote.collectAsStateWithLifecycle()
@@ -426,21 +434,22 @@ fun FolderScreen(
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "title", contentType = "header") {
                     Column {
-                        val effectiveTrail = remember(breadcrumbs, isProjectRoot, project, rootFolderId, folderId, title) {
-                            when {
-                                breadcrumbs.size > 1 -> breadcrumbs
-                                !isProjectRoot && project.isNotBlank() -> listOf(
-                                    dev.finalish.ui.navigation.FolderCrumb(rootFolderId, project),
-                                    dev.finalish.ui.navigation.FolderCrumb(folderId, title),
-                                )
-                                else -> emptyList()
-                            }
+                        val effectiveTrail = remember(breadcrumbs, isProjectRoot, project, resolvedRootId, folderId, title) {
+                            effectiveFolderTrail(breadcrumbs, isProjectRoot, project, resolvedRootId, folderId, title)
                         }
                         if (!isProjectRoot && effectiveTrail.size > 1) {
                             FolderBreadcrumbRow(
                                 trail = effectiveTrail,
-                                onSelect = onNavigateToCrumb,
+                                onSelect = { crumb -> onNavigateToCrumb(crumb, crumb.id == resolvedRootId) },
                                 modifier = Modifier.padding(bottom = 4.dp),
+                            )
+                        } else if (!isProjectRoot && project.isNotBlank()) {
+                            Text(
+                                project,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Palette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                         Row(verticalAlignment = Alignment.Bottom) {
@@ -1289,6 +1298,32 @@ private fun AddSheet(
                 )
             }
         }
+    }
+}
+
+/**
+ * Builds the breadcrumb trail for a subfolder, dropping any dead ancestor whose id matches the
+ * current [folderId] (e.g. when a route didn't know the project's true [rootFolderId]).
+ */
+internal fun effectiveFolderTrail(
+    breadcrumbs: List<dev.finalish.ui.navigation.FolderCrumb>,
+    isProjectRoot: Boolean,
+    projectName: String,
+    rootFolderId: String,
+    folderId: String,
+    title: String,
+): List<dev.finalish.ui.navigation.FolderCrumb> {
+    if (isProjectRoot) return emptyList()
+    val valid = breadcrumbs.filterIndexed { index, crumb ->
+        index == breadcrumbs.lastIndex || (crumb.id.isNotBlank() && crumb.id != folderId)
+    }
+    return when {
+        valid.size > 1 -> valid
+        projectName.isNotBlank() && rootFolderId.isNotBlank() && rootFolderId != folderId -> listOf(
+            dev.finalish.ui.navigation.FolderCrumb(rootFolderId, projectName),
+            dev.finalish.ui.navigation.FolderCrumb(folderId, title),
+        )
+        else -> emptyList()
     }
 }
 

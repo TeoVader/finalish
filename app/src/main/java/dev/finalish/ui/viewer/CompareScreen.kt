@@ -839,9 +839,9 @@ fun CompareScreen(
                                                 horizAccum += first.position.x - first.previousPosition.x
                                                 if (abs(horizAccum) > touchSlop) wipeActive = true
                                             }
-                                            if (wipeActive) {
+                                            if (wipeActive && size.width > 0) {
                                                 first.consume()
-                                                split = (first.position.x / size.width).coerceIn(0f, 1f)
+                                                split = sanitizeFraction(first.position.x / size.width, fallback = 0.5f)
                                             }
                                         }
                                     }
@@ -1244,18 +1244,20 @@ private fun WipeHandle(fraction: () -> Float, onSplit: (Float) -> Unit) {
         Modifier
             .fillMaxSize()
             .semantics {
-                val f = fraction().coerceIn(0f, 1f)
+                val f = sanitizeFraction(fraction(), fallback = 0.5f)
                 contentDescription = handleDesc
                 progressBarRangeInfo = ProgressBarRangeInfo(f, 0f..1f)
                 stateDescription = "${(f * 100).roundToInt()}%"
                 setProgress { target ->
+                    if (!target.isFinite()) return@setProgress false
                     onSplit(target.coerceIn(0f, 1f))
                     true
                 }
             },
     ) {
         Canvas(Modifier.fillMaxSize()) {
-            val x = size.width * fraction()
+            val f = sanitizeFraction(fraction(), fallback = 0.5f)
+            val x = size.width * f
             drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
             drawCircle(Color.White, 16.dp.toPx(), Offset(x, size.height / 2))
         }

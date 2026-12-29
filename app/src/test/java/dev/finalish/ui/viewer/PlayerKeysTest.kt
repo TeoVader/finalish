@@ -82,4 +82,52 @@ class PlayerKeysTest {
         assertEquals(trail, decodeFolderTrail(encodeFolderTrail(trail)))
         assertEquals(emptyList<FolderCrumb>(), decodeFolderTrail(""))
     }
+
+    @Test
+    fun sanitizeFractionHandlesNaNAndInfinities() {
+        assertEquals(0f, sanitizeFraction(Float.NaN), 0f)
+        assertEquals(0.5f, sanitizeFraction(Float.NaN, fallback = 0.5f), 0f)
+        assertEquals(0f, sanitizeFraction(Float.POSITIVE_INFINITY), 0f)
+        assertEquals(0.5f, sanitizeFraction(Float.NEGATIVE_INFINITY, fallback = 0.5f), 0f)
+        assertEquals(0f, sanitizeFraction(-0.25f), 0f)
+        assertEquals(1f, sanitizeFraction(1.5f), 0f)
+        assertEquals(0.42f, sanitizeFraction(0.42f), 0.0001f)
+    }
+
+    @Test
+    fun effectiveFolderTrailNeverCreatesDeadSelfAncestor() {
+        assertEquals(
+            emptyList<FolderCrumb>(),
+            dev.finalish.ui.browser.effectiveFolderTrail(
+                breadcrumbs = emptyList(),
+                isProjectRoot = false,
+                projectName = "Saltmarsh",
+                rootFolderId = "f1",
+                folderId = "f1",
+                title = "Dailies",
+            ),
+        )
+        assertEquals(
+            listOf(FolderCrumb("root", "Saltmarsh"), FolderCrumb("f1", "Dailies")),
+            dev.finalish.ui.browser.effectiveFolderTrail(
+                breadcrumbs = emptyList(),
+                isProjectRoot = false,
+                projectName = "Saltmarsh",
+                rootFolderId = "root",
+                folderId = "f1",
+                title = "Dailies",
+            ),
+        )
+        assertEquals(
+            emptyList<FolderCrumb>(),
+            dev.finalish.ui.browser.effectiveFolderTrail(
+                breadcrumbs = listOf(FolderCrumb("f1", "Saltmarsh"), FolderCrumb("f1", "Dailies")),
+                isProjectRoot = false,
+                projectName = "Saltmarsh",
+                rootFolderId = "f1",
+                folderId = "f1",
+                title = "Dailies",
+            ),
+        )
+    }
 }

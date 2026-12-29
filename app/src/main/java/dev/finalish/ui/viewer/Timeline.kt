@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -64,6 +65,10 @@ import dev.finalish.ui.theme.TimecodeStyle
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Clamps a finite fraction to `0f..1f`, falling back to [fallback] on `NaN` or infinities. */
+internal fun sanitizeFraction(value: Float, fallback: Float = 0f): Float =
+    (value.takeIf { it.isFinite() } ?: fallback).coerceIn(0f, 1f)
+
 @Immutable
 data class TimelineMarker(
     val id: String,
@@ -100,14 +105,26 @@ fun Timeline(
     val trackHeight by animateDpAsState(if (dragging) 8.dp else 4.dp, Motion.snappy(), label = "track")
     val knobRadius by animateDpAsState(if (dragging) 9.dp else 7.dp, Motion.snappy(), label = "knob")
     val duration = durationMs.coerceAtLeast(1)
-    fun fraction() = if (dragging) dragFraction else (positionMs().toFloat() / duration).coerceIn(0f, 1f)
+    fun fraction(): Float = sanitizeFraction(if (dragging) dragFraction else (positionMs().toFloat() / duration))
     val density = LocalDensity.current
     // The gesture blocks below outlive recompositions (keyed on duration only): read the latest
     // markers and callbacks through these, or a drag would use the comments of when it started.
     val currentMarkers by rememberUpdatedState(markers)
+    val currentPositionMs by rememberUpdatedState(positionMs)
     val currentOnScrubStart by rememberUpdatedState(onScrubStart)
     val currentOnScrub by rememberUpdatedState(onScrub)
     val currentOnMarkerTap by rememberUpdatedState(onMarkerTap)
+    // Quantize the playback position to whole seconds for TalkBack semantics so 60fps playback
+    // updates the accessibility tree at most once per second instead of every frame.
+    val semanticPositionSec = remember(duration) {
+        derivedStateOf {
+            if (dragging) {
+                (sanitizeFraction(dragFraction) * duration).toLong() / 1000L
+            } else {
+                (currentPositionMs() / 1000L).coerceAtLeast(0L)
+            }
+        }
+    }
 
     // The selected pin last, so it's drawn on top; sorted once per change, not on every frame.
     val pinOrder = remember(markers, selectedMarker) { markers.sortedBy { it.id == selectedMarker } }
@@ -180,13 +197,15 @@ fun Timeline(
                 .fillMaxWidth()
                 .height(48.dp)
                 .semantics(mergeDescendants = true) {
-                    val frac = fraction().coerceIn(0f, 1f)
+                    val secMs = (semanticPositionSec.value * 1000L).coerceIn(0L, durationMs.coerceAtLeast(0L))
+                    val frac = if (durationMs <= 0L) 0f else sanitizeFraction(secMs.toFloat() / duration)
                     contentDescription = timelineLabel
                     progressBarRangeInfo = ProgressBarRangeInfo(frac, 0f..1f)
                     if (durationMs > 0L) {
-                        stateDescription = "${timeLabel((frac * duration).toLong())} / ${timeLabel(durationMs)}"
+                        stateDescription = "${timeLabel(secMs)} / ${timeLabel(durationMs)}"
                     }
                     setProgress { target ->
+                        if (durationMs <= 0L || !target.isFinite()) return@setProgress false
                         val clamped = target.coerceIn(0f, 1f)
                         currentOnScrub((clamped * duration).toLong(), true)
                         true
@@ -194,12 +213,14 @@ fun Timeline(
                 }
                 .pointerInput(duration) {
                     detectTapGestures { pos ->
+                        if (size.width <= 0) return@detectTapGestures
                         // Tap near a marker selects its comment, otherwise seeks.
                         val hit = currentMarkers.minByOrNull { abs(it.startMs.toFloat() / duration * size.width - pos.x) }
                         if (hit != null && abs(hit.startMs.toFloat() / duration * size.width - pos.x) < 14.dp.toPx() && pos.y < size.height / 2) {
                             currentOnMarkerTap(hit)
                         } else {
-                            currentOnScrub((pos.x / size.width * duration).toLong(), true)
+                            val f = sanitizeFraction(pos.x / size.width)
+                            currentOnScrub((f * duration).toLong(), true)
                         }
                     }
                 }
@@ -207,19 +228,21 @@ fun Timeline(
                     var lastMarkerHit: String? = null
                     detectHorizontalDragGestures(
                         onDragStart = { o ->
+                            if (size.width <= 0) return@detectHorizontalDragGestures
                             dragging = true
-                            dragFraction = (o.x / size.width).coerceIn(0f, 1f)
+                            dragFraction = sanitizeFraction(o.x / size.width)
                             currentOnScrubStart()
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         },
                         onDragEnd = {
-                            currentOnScrub((dragFraction * duration).toLong(), true)
+                            currentOnScrub((sanitizeFraction(dragFraction) * duration).toLong(), true)
                             dragging = false
                         },
                         onDragCancel = { dragging = false },
                     ) { change, _ ->
                         change.consume()
-                        dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                        if (size.width <= 0) return@detectHorizontalDragGestures
+                        dragFraction = sanitizeFraction(change.position.x / size.width)
                         val ms = (dragFraction * duration).toLong()
                         currentOnScrub(ms, false)
                         // Haptic detent when passing a comment.

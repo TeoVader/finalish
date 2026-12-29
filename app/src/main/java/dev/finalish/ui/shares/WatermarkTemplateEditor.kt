@@ -322,11 +322,17 @@ fun WatermarkTemplatesManagerSheet(
     val res = androidx.compose.ui.platform.LocalResources.current
     val repo = remember { dev.finalish.FinalishApp.container(context).repository }
     var templates by remember { mutableStateOf<List<WatermarkTemplate>?>(null) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var retryNonce by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     var editing by remember { mutableStateOf<WatermarkTemplate?>(null) }
     var creating by remember { mutableStateOf(false) }
 
-    LaunchedEffect(accountId) {
-        templates = runCatching { repo.watermarkTemplates(accountId) }.getOrDefault(emptyList())
+    LaunchedEffect(accountId, retryNonce) {
+        templates = null
+        loadError = null
+        dev.finalish.core.util.runCatchingCancellable { repo.watermarkTemplates(accountId) }
+            .onSuccess { templates = it }
+            .onFailure { loadError = it.userMessage(context) }
     }
 
     ModalBottomSheet(
@@ -353,11 +359,18 @@ fun WatermarkTemplatesManagerSheet(
                 modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
             )
             val untitled = stringResource(R.string.shares_untitled_template)
-            when (val list = templates) {
-                null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+            val err = loadError
+            when {
+                err != null -> dev.finalish.ui.components.ErrorState(
+                    message = err,
+                    onRetry = { retryNonce++ },
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                )
+                templates == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                 }
                 else -> {
+                    val list = templates.orEmpty()
                     if (list.isEmpty()) {
                         Text(
                             stringResource(R.string.shares_no_templates),
@@ -381,12 +394,8 @@ fun WatermarkTemplatesManagerSheet(
                                         Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
                                     }
                                 }
-                                Box(
-                                    Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ editing = t }, scaleTo = 0.9f),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(Icons.Rounded.Edit, stringResource(R.string.shares_edit_template), tint = Palette.TextTertiary, modifier = Modifier.size(20.dp))
-                                }
+                                Spacer(Modifier.width(12.dp))
+                                Icon(Icons.Rounded.Edit, null, tint = Palette.TextTertiary, modifier = Modifier.size(20.dp))
                             }
                         }
                     }
