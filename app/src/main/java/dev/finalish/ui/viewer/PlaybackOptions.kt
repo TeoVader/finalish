@@ -169,6 +169,7 @@ fun PlaybackOptionsSheet(
     onDownloadStill: () -> Unit,
     onDismiss: () -> Unit,
     extraToggles: ExtraToggles? = null,
+    canDownload: Boolean = file.mediaLinks?.original?.hasDownload == true,
 ) {
     var page by remember { mutableStateOf(Page.Main) }
     // One row per distinct resolution, highest first, then Auto.
@@ -203,6 +204,7 @@ fun PlaybackOptionsSheet(
                     Page.Main -> ToolsMain(
                         file = file,
                         video = file.kind == dev.finalish.core.model.MediaKind.Video,
+                        canDownload = canDownload,
                         quality = if (offline) null else qualityValue(quality, playing),
                         options = options,
                         controls = extraToggles,
@@ -225,7 +227,7 @@ fun PlaybackOptionsSheet(
                         MenuRow(Icons.Rounded.ZoomIn, stringResource(R.string.viewer_opt_zoom), value = stringResource(options.zoom.labelRes), chevron = true) { page = Page.Zoom }
                         MenuRow(Icons.Rounded.Visibility, stringResource(R.string.viewer_opt_view_on_asset), chevron = true) { page = Page.View }
                         HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 4.dp))
-                        if (file.mediaLinks?.original?.hasDownload == true) MenuRow(Icons.Rounded.Image, stringResource(R.string.viewer_opt_download_still)) { onDownloadStill(); onDismiss() }
+                        if (canDownload) MenuRow(Icons.Rounded.Image, stringResource(R.string.viewer_opt_download_still)) { onDownloadStill(); onDismiss() }
                         extraToggles?.let { t ->
                             HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 4.dp))
                             ToggleRow(stringResource(R.string.viewer_opt_loop), t.loop, Icons.Rounded.Repeat, t.onLoop)
@@ -282,6 +284,7 @@ fun PlaybackOptionsSheet(
 private fun ToolsMain(
     file: Asset,
     video: Boolean,
+    canDownload: Boolean,
     quality: String?,
     options: ViewOptions,
     controls: ExtraToggles?,
@@ -319,7 +322,7 @@ private fun ToolsMain(
                 }
             }
         }
-        if (video && file.mediaLinks?.original?.hasDownload != true) {
+        if (video && !canDownload) {
             Text(stringResource(R.string.viewer_msg_downloads_disabled))
         }
         val tiles = buildList {
@@ -331,7 +334,7 @@ private fun ToolsMain(
                 add(Tile(stringResource(R.string.viewer_opt_loop), Icons.Rounded.Repeat, c.loop) { c.onLoop(!c.loop) })
                 c.onCompare?.let { add(Tile(stringResource(R.string.viewer_compare), Icons.AutoMirrored.Rounded.CompareArrows, false, it)) }
             }
-            if (video && file.mediaLinks?.original?.hasDownload == true) add(Tile(stringResource(R.string.viewer_action_save_frame), Icons.Rounded.Image, false, onStill))
+            if (video && canDownload) add(Tile(stringResource(R.string.viewer_action_save_frame), Icons.Rounded.Image, false, onStill))
             controls?.onPip?.let { if (video) add(Tile(stringResource(R.string.viewer_opt_pip), Icons.Rounded.PictureInPictureAlt, false, it)) }
         }
         tiles.chunked(3).forEach { rowTiles ->

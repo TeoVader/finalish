@@ -80,6 +80,7 @@ fun InfoPanel(
     /** Null when the user's role can't share: no share-link button. */
     onShare: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    canDownload: Boolean = file.mediaLinks?.original?.hasDownload == true,
 ) {
     val context = LocalContext.current
     var editing by remember { mutableStateOf<MetadataField?>(null) }
@@ -104,7 +105,7 @@ fun InfoPanel(
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (offline || file.mediaLinks?.original?.hasDownload == true) QuickAction(
+                if (offline || canDownload) QuickAction(
                     if (offline) Icons.Rounded.DownloadDone else Icons.Rounded.DownloadForOffline,
                     if (offline) stringResource(R.string.viewer_action_offline) else stringResource(R.string.viewer_save_offline),
                     Modifier.weight(1f),
@@ -119,7 +120,7 @@ fun InfoPanel(
             }
         }
 
-        if (file.mediaLinks?.original?.hasDownload != true) item {
+        if (!canDownload) item {
             Text(stringResource(R.string.viewer_msg_downloads_disabled))
         }
 

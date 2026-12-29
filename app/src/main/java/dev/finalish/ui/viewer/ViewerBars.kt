@@ -381,6 +381,7 @@ fun TransportBar(
                         onOptions = vm::setView,
                         onDownloadStill = vm::downloadStill,
                         onDismiss = { optionsSheet = false },
+                        canDownload = state.access.download && f.mediaLinks?.original?.hasDownload == true,
                         extraToggles = ExtraToggles(
                             loop = controller.looping,
                             muted = muted,

@@ -981,6 +981,13 @@ class FrameioRepository(
     fun clearCache() {
         cache.clear()
         accessByProject.clear()
+        stashed.evictAll()
+        thumbed.evictAll()
+        shareCovers.evictAll()
+        originalForbidden.clear()
+        auditUnavailable.clear()
+        authorsNotLogged.clear()
+        stalePreviews.clear()
     }
 
     /** The user's [FileAccess] per project, read once per session (roles rarely change meanwhile). */

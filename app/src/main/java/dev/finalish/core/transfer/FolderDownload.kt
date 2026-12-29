@@ -142,11 +142,24 @@ internal data class FolderDownloadJob(
     val failed: Int = 0,
     /** Its [DeviceDownload] in Transfers. */
     val entryId: String = "",
+    /** DownloadManager ids currently in flight for this job (survives retries/restarts). */
+    val systemIds: List<Long> = emptyList(),
 )
 
 internal val folderJobJson = Json { ignoreUnknownKeys = true }
 
 internal fun folderJobDir(context: Context) = File(context.noBackupFilesDir, "folder-downloads")
+
+/** Writes [job] to [file] atomically via a sibling temp file + rename. */
+internal fun writeFolderJobAtomically(file: File, job: FolderDownloadJob) {
+    file.parentFile?.mkdirs()
+    val tmp = File(file.parentFile, "${file.name}.tmp")
+    tmp.writeText(folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
+    if (!tmp.renameTo(file)) {
+        tmp.copyTo(file, overwrite = true)
+        tmp.delete()
+    }
+}
 
 /**
  * Hands the files of a folder download to the system DownloadManager a few at a time, each with a
@@ -162,67 +175,132 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         TransferNotifications.foreground(applicationContext, id.hashCode(), inputData.getString(KEY_TITLE).orEmpty(), null, upload = false)
 
     override suspend fun doWork(): Result {
+        // Sign-out deletes saved jobs and bumps the session epoch: run as session work so sign-out
+        // cancels and awaits this worker before clearing transfers, and never enqueue or save after.
+        val session = c.transferManager.session()
         val file = File(folderJobDir(applicationContext), inputData.getString(KEY_JOB) ?: return Result.failure())
+        return c.transferManager.sessionWork { run(file, session) }
+    }
+
+    private suspend fun run(file: File, session: Int): Result {
         var job = runCatching { folderJobJson.decodeFromString(FolderDownloadJob.serializer(), file.readText()) }.getOrNull()
             ?: return Result.failure()
+        fun current() = c.transferManager.isSession(session) && file.exists()
+        fun save() {
+            if (current()) runCatching { writeFolderJobAtomically(file, job) }
+        }
         entryId = job.entryId.takeIf { it.isNotEmpty() && c.transfers.deviceDownload(it) != null }
         c.transfers.deviceDownload(entryId.orEmpty())?.let { e ->
             saved = e.saved; failedItems = e.failedItems.toMutableList(); savedBytes = e.savedBytes
         }
-        val inFlight = mutableMapOf<Long, PlannedDownload>()
-        track { it.copy(state = TransferState.Running, error = null) }
-        suspend fun progress() = runCatchingCancellable {
-            setForeground(
-                TransferNotifications.foreground(
-                    applicationContext, id.hashCode(), job.folderName, job.next.toFloat() / job.items.size.coerceAtLeast(1), upload = false,
-                    detail = applicationContext.resources.getQuantityString(R.plurals.core_folder_download_progress, job.items.size, job.next, job.items.size),
-                    workId = id,
-                ),
-            )
+        // Carry over any DownloadManager IDs still in flight from an earlier retried attempt so
+        // sign-out can cancel them and we don't duplicate or lose track of them.
+        val inFlight = LinkedHashMap<Long, PlannedDownload?>()
+        job.systemIds.forEach { inFlight[it] = null }
+        track(session, inFlight, persist = true) { it.copy(state = TransferState.Running, error = null) }
+        var lastNotify = 0L
+        suspend fun progress(force: Boolean = false) {
+            val now = System.currentTimeMillis()
+            if (!force && now - lastNotify < NOTIFY_INTERVAL_MS) return
+            lastNotify = now
+            runCatchingCancellable {
+                setForeground(
+                    TransferNotifications.foreground(
+                        applicationContext, id.hashCode(), job.folderName, job.next.toFloat() / job.items.size.coerceAtLeast(1), upload = false,
+                        detail = applicationContext.resources.getQuantityString(R.plurals.core_folder_download_progress, job.items.size, job.next, job.items.size),
+                        workId = id,
+                    ),
+                )
+            }
         }
         try {
-            progress()
+            progress(force = true)
             while (job.next < job.items.size) {
-                waitForRoom(inFlight)
+                if (!current()) {
+                    if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                    return Result.failure()
+                }
+                if (waitForRoom(inFlight, session, current = ::current, onInFlightChanged = {
+                        job = job.copy(systemIds = inFlight.keys.toList())
+                        save()
+                    })
+                ) {
+                    if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                    return Result.failure()
+                }
                 val item = job.items[job.next]
                 val url = runCatchingCancellable { c.repository.fileNow(job.account, item.fileId).mediaLinks?.original?.downloadUrl }
                     .getOrElse { err ->
-                        // Offline: save where we are and let WorkManager try again later.
+                        if (!current()) {
+                            if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                            return Result.failure()
+                        }
+                        // Offline: persist current progress & in-flight IDs and let WorkManager retry later.
                         if (err is IOException) {
-                            file.writeText(folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
-                            track { it.copy(state = TransferState.Queued) }
+                            job = job.copy(systemIds = inFlight.keys.toList())
+                            save()
+                            track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
                             return Result.retry()
                         }
                         null
                     }
+                if (!current()) {
+                    if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                    return Result.failure()
+                }
                 job = if (url == null) {
                     skippedNow++
-                    job.copy(next = job.next + 1, skipped = job.skipped + 1)
+                    job.copy(next = job.next + 1, skipped = job.skipped + 1, systemIds = inFlight.keys.toList())
                 } else {
-                    val dmId = dm.enqueue(
-                        DownloadManager.Request(url.toUri())
-                            .setTitle(applicationContext.getString(R.string.core_notify_public_transfer))
-                            .setAllowedOverMetered(job.allowMetered)
-                            .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-                            .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Finalish/${item.path}"),
-                    )
+                    val dmId = try {
+                        dm.enqueue(
+                            DownloadManager.Request(url.toUri())
+                                .setTitle(applicationContext.getString(R.string.core_notify_public_transfer))
+                                .setAllowedOverMetered(job.allowMetered)
+                                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
+                                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Finalish/${item.path}"),
+                        )
+                    } catch (err: IOException) {
+                        job = job.copy(systemIds = inFlight.keys.toList())
+                        save()
+                        track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
+                        return Result.retry()
+                    }
+                    if (!current()) {
+                        cancelSystemDownloads(applicationContext, inFlight.keys.toList() + dmId)
+                        return Result.failure()
+                    }
                     inFlight[dmId] = item
-                    job.copy(next = job.next + 1)
+                    job.copy(next = job.next + 1, systemIds = inFlight.keys.toList())
                 }
-                if (job.next % 10 == 0) file.writeText(folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
+                save()
+                track(session, inFlight, persist = true) { it }
                 progress()
             }
             // Wait for the last ones too, to count failures in the summary.
-            while (inFlight.isNotEmpty()) waitForRoom(inFlight, room = 1)
+            while (inFlight.isNotEmpty()) {
+                if (waitForRoom(inFlight, session, room = 1, current = ::current, onInFlightChanged = {
+                        job = job.copy(systemIds = inFlight.keys.toList())
+                        save()
+                    })
+                ) {
+                    if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                    return Result.failure()
+                }
+            }
         } catch (e: CancellationException) {
-            // Cancelled from the notification or Transfers: stop the files already handed over as well.
-            if (inFlight.isNotEmpty()) runCatching { dm.remove(*inFlight.keys.toLongArray()) }
-            file.delete()
-            track { it.copy(state = TransferState.Cancelled, doneBytes = savedBytes) }
+            // Cancelled from the notification, Transfers, or sign-out: stop unfinished downloads.
+            if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+            if (c.transferManager.isSession(session)) {
+                file.delete()
+                inFlight.clear()
+                track(session, inFlight, persist = true) { it.copy(state = TransferState.Cancelled, doneBytes = savedBytes, systemIds = emptyList()) }
+            }
             throw e
         }
+        if (!current()) return Result.failure()
         file.delete()
-        track { it.copy(state = TransferState.Done, doneBytes = savedBytes) }
+        track(session, inFlight, persist = true) { it.copy(state = TransferState.Done, doneBytes = savedBytes, systemIds = emptyList()) }
         notifyDone(job.copy(failed = job.failed + failedCount))
         return Result.success()
     }
@@ -234,41 +312,87 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
     private var savedBytes = 0L
     private var failedItems = mutableListOf<PlannedDownload>()
 
-    /** Mirrors this run's counts into the folder's entry in Transfers. */
-    private fun track(block: (DeviceDownload) -> DeviceDownload) {
+    /** Mirrors this run's counts and active [inFlight] system IDs into Transfers. */
+    private fun track(
+        session: Int,
+        inFlight: Map<Long, PlannedDownload?>,
+        persist: Boolean = true,
+        block: (DeviceDownload) -> DeviceDownload,
+    ) {
+        if (!c.transferManager.isSession(session)) return
         val id = entryId ?: return
-        c.transfers.updateDeviceDownload(id) {
-            block(it.copy(saved = saved, skipped = it.skipped + skippedNow, failed = failedItems.size, failedItems = failedItems.toList(), savedBytes = savedBytes))
+        val ids = inFlight.keys.toList()
+        c.transfers.updateDeviceDownload(id, persist = persist) {
+            block(
+                it.copy(
+                    saved = saved,
+                    skipped = it.skipped + skippedNow,
+                    failed = failedItems.size,
+                    failedItems = failedItems.toList(),
+                    savedBytes = savedBytes,
+                    systemIds = ids,
+                ),
+            )
         }
         skippedNow = 0
     }
 
-    /** Waits until fewer than [room] of this run's downloads are still pending or running. */
-    private suspend fun waitForRoom(inFlight: MutableMap<Long, PlannedDownload>, room: Int = MAX_IN_FLIGHT) {
+    /**
+     * Waits until fewer than [room] of this run's downloads are still pending or running.
+     * Returns true if the session ended or the job file was removed while waiting.
+     */
+    private suspend fun waitForRoom(
+        inFlight: MutableMap<Long, PlannedDownload?>,
+        session: Int,
+        room: Int = MAX_IN_FLIGHT,
+        current: () -> Boolean,
+        onInFlightChanged: () -> Unit,
+    ): Boolean {
         while (true) {
+            if (!current()) return true
             var moving = 0L
+            var changed = false
             if (inFlight.isNotEmpty()) {
                 dm.query(DownloadManager.Query().setFilterById(*inFlight.keys.toLongArray()))?.use { cur ->
                     val idCol = cur.getColumnIndexOrThrow(DownloadManager.COLUMN_ID)
                     val statusCol = cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)
                     val soFarCol = cur.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)
+                    val totalCol = cur.getColumnIndex(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)
                     val listed = HashSet<Long>()
                     while (cur.moveToNext()) {
                         val dmId = cur.getLong(idCol)
                         listed += dmId
-                        val item = inFlight[dmId] ?: continue
+                        if (dmId !in inFlight) continue
+                        val item = inFlight[dmId]
                         when (cur.getInt(statusCol)) {
-                            DownloadManager.STATUS_SUCCESSFUL -> { saved++; savedBytes += item.size; inFlight -= dmId }
-                            DownloadManager.STATUS_FAILED -> { failedCount++; failedItems += item; inFlight -= dmId }
+                            DownloadManager.STATUS_SUCCESSFUL -> {
+                                saved++
+                                savedBytes += item?.size ?: if (totalCol >= 0) cur.getLong(totalCol).coerceAtLeast(0) else 0L
+                                inFlight -= dmId
+                                changed = true
+                            }
+                            DownloadManager.STATUS_FAILED -> {
+                                failedCount++
+                                item?.let { failedItems += it }
+                                inFlight -= dmId
+                                changed = true
+                            }
                             else -> moving += cur.getLong(soFarCol).coerceAtLeast(0)
                         }
                     }
                     // Removed by the user from the system's download list: counted as failed, so it can be retried.
-                    (inFlight.keys - listed).forEach { gone -> failedCount++; failedItems += inFlight.getValue(gone); inFlight -= gone }
+                    (inFlight.keys - listed).forEach { gone ->
+                        failedCount++
+                        inFlight[gone]?.let { failedItems += it }
+                        inFlight -= gone
+                        changed = true
+                    }
                 }
             }
-            track { it.copy(doneBytes = savedBytes + moving) }
-            if (inFlight.size < room) return
+            if (changed) onInFlightChanged()
+            // Only persist to disk when an item completed/failed or systemIds changed, not on pure byte ticks.
+            track(session, inFlight, persist = changed) { it.copy(doneBytes = savedBytes + moving) }
+            if (inFlight.size < room) return false
             delay(1_500)
         }
     }
@@ -298,5 +422,6 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         const val KEY_JOB = "job"
         const val KEY_TITLE = "title"
         private const val MAX_IN_FLIGHT = 3
+        private const val NOTIFY_INTERVAL_MS = 700L
     }
 }

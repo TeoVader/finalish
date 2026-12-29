@@ -72,11 +72,11 @@ internal suspend fun fetchResumable(
             header("If-Range", validator)
         }
     }.build()
-    http.newCall(request).execute().use { resp ->
+    http.newCall(request).executeCancellable().use { resp ->
         if (!resp.isSuccessful) throw IOException("HTTP ${resp.code}")
         val received = resumeValidator(resp.header("ETag"), resp.header("Last-Modified"))
         val start = resumeOffset(have, resp.code, resp.header("Content-Range"), expectedTotal, validator, received)
-        if (resp.code == 206 && start == 0L) {
+        if (have > 0 && resp.code == 206 && start == 0L) {
             // Part of a different file (the rendition changed): start over with the whole file.
             tmp.delete()
             identity.delete()

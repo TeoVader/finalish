@@ -112,4 +112,19 @@ class ResumableDownloadTest {
         assertNull(resumeValidator("W/\"a\"", null))
         assertNull(resumeValidator(null, " "))
     }
+
+    @Test fun unexpected206OnFreshDownloadDoesNotRecurseInfinitely() = runTest {
+        var calls = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            calls++
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(206).message("Partial Content")
+                .header("Content-Range", "bytes 0-${v1.size - 1}/${v1.size}")
+                .body(v1.toResponseBody()).build()
+        }.build()
+        val tmp = part()
+        assertEquals(0L, fetchResumable(client, "https://media.test/buggy-206", tmp, v1.size.toLong()) { _, _ -> })
+        assertEquals(1, calls)
+        assertArrayEquals(v1, tmp.readBytes())
+    }
 }

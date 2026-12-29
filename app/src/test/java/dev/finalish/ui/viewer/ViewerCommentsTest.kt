@@ -98,4 +98,26 @@ class ViewerCommentsTest : ViewModelTest() {
         assertEquals(listOf(create), frameio.calls)
         assertEquals(listOf("c1"), session.state.value.comments.map { it.id })
     }
+
+    @Test fun `switching file while a comment is in flight does not overwrite selection or new file cache`() {
+        frameio.on(create, FakeFrameio.data("""{"id":"c1","text":"Looks good","file_id":"f1"}"""))
+        frameio.duringCall = { route ->
+            if (route == create) {
+                frameio.duringCall = null
+                session.state.value = ViewerState(
+                    file = Asset(id = "f2", name = "other.jpg", mediaType = "image/jpeg"),
+                    comments = emptyList(),
+                    selectedCommentId = null,
+                    loading = false,
+                )
+            }
+        }
+
+        comments.setText("Looks good")
+        comments.send()
+
+        assertEquals("f2", session.state.value.file?.id)
+        org.junit.Assert.assertNull(session.state.value.selectedCommentId)
+        assertTrue(session.state.value.comments.isEmpty())
+    }
 }

@@ -34,4 +34,22 @@ class SanitizerTest {
         val line = "10-10 01:00:00.000 W Playback error ERROR_CODE_DECODING_FAILED"
         assertEquals(line, Sanitizer.clean(line))
     }
+
+    @Test fun base64TokensCustomSchemesAndPkceOrPassphraseRedacted() {
+        val bearer = Sanitizer.clean("Authorization: Bearer abc+def/123~456%2B==")
+        assertEquals("Authorization: Bearer [token]", bearer)
+
+        val custom = Sanitizer.clean("Redirect adobe+1234://callback?code=SECRET+1/2=&state=xyz")
+        assertTrue("adobe+1234://callback?[…]" in custom)
+        assertFalse("SECRET" in custom)
+        assertFalse("state=xyz" in custom)
+
+        val pkce = Sanitizer.clean("grant_type=authorization_code&code_verifier=VERIFIER_abc~123+456/789=&client_id=1")
+        assertFalse("VERIFIER_abc" in pkce)
+        assertTrue("code_verifier=[redacted]" in pkce)
+
+        val pass = Sanitizer.clean("""{"passphrase": "my secret phrase"}""")
+        assertFalse("my secret phrase" in pass)
+        assertTrue("[redacted]" in pass)
+    }
 }

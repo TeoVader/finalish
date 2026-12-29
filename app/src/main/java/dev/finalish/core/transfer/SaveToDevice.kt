@@ -18,9 +18,9 @@ import java.util.UUID
  * notification, kept after the app closes), listed in Transfers › Downloads. Throws with a
  * readable message when downloads are off. [retryOf]: the entry in Transfers it replaces.
  */
-suspend fun saveToDevice(context: Context, repo: FrameioRepository, account: String, file: Asset, retryOf: String? = null) {
+suspend fun saveToDevice(context: Context, repo: FrameioRepository, account: String, file: Asset, retryOf: String? = null, prefetched: Asset? = null) {
     // A fresh copy: the link in a listing may have expired or never been included.
-    val fresh = repo.fileNow(account, file.id)
+    val fresh = prefetched ?: repo.fileNow(account, file.id)
     val url = fresh.mediaLinks?.original?.downloadUrl ?: error(context.getString(R.string.viewer_msg_downloads_disabled))
     // The name comes from the server: keep it one plain file name inside Finalish/.
     val path = "Finalish/${Format.safeFileName(file.name)}"

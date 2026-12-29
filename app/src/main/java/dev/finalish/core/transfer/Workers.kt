@@ -222,7 +222,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val item = store.download(fileId) ?: return Result.failure()
         // Superseded by a newer run of the same download: leave it to that one.
         if (!owns(item)) return Result.success()
-        runCatching { setForeground(TransferNotifications.foreground(applicationContext, id.hashCode(), item.name, null, upload = false, workId = id)) }
+        dev.finalish.core.util.runCatchingCancellable {
+            setForeground(TransferNotifications.foreground(applicationContext, id.hashCode(), item.name, null, upload = false, workId = id))
+        }
 
         return try {
             store.updateOwn(fileId) { it.copy(state = TransferState.Running, error = null) }
@@ -259,11 +261,13 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 }
             }
             val thumb = asset.thumbnailUrl?.let { t ->
-                runCatching { File(store.offlineDir, "$fileId.thumb.jpg").also { download(t, it) { _, _ -> } }.absolutePath }.getOrNull()
+                dev.finalish.core.util.runCatchingCancellable {
+                    File(store.offlineDir, "$fileId.thumb.jpg").also { download(t, it) { _, _ -> } }.absolutePath
+                }.getOrNull()
             }
             // Cache file JSON and comments so the viewer works fully offline.
-            runCatching { c.repository.file(account, fileId).collect {} }
-            runCatching { c.repository.comments(account, fileId).collect {} }
+            dev.finalish.core.util.runCatchingCancellable { c.repository.file(account, fileId).collect {} }
+            dev.finalish.core.util.runCatchingCancellable { c.repository.comments(account, fileId).collect {} }
             store.updateOwn(fileId) {
                 it.copy(state = TransferState.Done, localPath = target.absolutePath, thumbnailPath = thumb, doneBytes = target.length(), totalBytes = target.length())
             }
@@ -379,7 +383,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val item = store.adoptRun(uploadId, id.toString(), runAttemptCount) { isStopped } ?: return Result.success()
         // After a restart the in-memory batch is empty: rejoin it, so the notification keeps progress and Cancel.
         UploadBatch.join(uploadId, store)
-        runCatching { setForeground(UploadBatch.notification(applicationContext, store)) }
+        dev.finalish.core.util.runCatchingCancellable { setForeground(UploadBatch.notification(applicationContext, store)) }
 
         var source: PartSource? = null
         return try {
@@ -556,7 +560,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                         // the store too, as WorkManager stops the run only a moment after the cancel.
                         if (!keepGoing()) throw UploadStopped()
                         val n = stream.read(buf, 0, minOf(buf.size.toLong(), remaining).toInt())
-                        if (n < 0) break
+                        if (n < 0) throw java.io.FileNotFoundException("Upload source ended early ($remaining bytes remaining)")
                         sink.write(buf, 0, n)
                         remaining -= n
                         counted += n
@@ -714,22 +718,33 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
     private val c = FinalishApp.container(context)
 
     override suspend fun doWork(): Result {
+        val session = c.transferManager.session()
         var failed = false
         for (p in c.transfers.pendingComments.value) {
+            if (!c.transferManager.isSession(session)) return Result.success()
             // Deleted from the viewer since this run started: don't send it.
             if (c.transfers.pendingComments.value.none { it.localId == p.localId }) continue
-            runCatching {
+            dev.finalish.core.util.runCatchingCancellable {
                 // Idempotence: a send whose answer was lost (connection dropped, process killed) may
                 // still have created the comment. Each send is recorded first (attemptedAt, saved to
                 // disk); when a pending comment was already sent once, look for it on the file (same
                 // text, created since that attempt) before sending it again.
-                if (p.attemptedAt != null && alreadyPosted(p, p.attemptedAt)) return@runCatching
+                if (p.attemptedAt != null && alreadyPosted(p, p.attemptedAt)) return@runCatchingCancellable null
                 withContext(Dispatchers.IO) { c.transfers.markPendingAttempted(p.localId, System.currentTimeMillis()) }
                 c.repository.createComment(p.accountId, p.fileId, p.draft)
             }
-                .onSuccess { c.transfers.removePending(p.localId) }
+                .onSuccess { created ->
+                    if (created != null &&
+                        c.transferManager.isSession(session) &&
+                        c.transfers.pendingComments.value.none { it.localId == p.localId }
+                    ) {
+                        // Deleted by the user while the POST was in flight: undo best-effort.
+                        dev.finalish.core.util.runCatchingCancellable { c.repository.deleteComment(p.accountId, created.id) }
+                    }
+                    if (c.transferManager.isSession(session)) c.transfers.removePending(p.localId)
+                }
                 .onFailure { err ->
-                    if (err is kotlinx.coroutines.CancellationException) throw err
+                    if (!c.transferManager.isSession(session)) return Result.success()
                     // Only a refusal of the comment itself drops it; 401 (sign-in), 408 and 429 are worth retrying.
                     if (err is retrofit2.HttpException && err.code() in PERMANENT_REJECTIONS) {
                         c.transfers.removePending(p.localId)
@@ -795,20 +810,29 @@ class ImportWatchWorker(context: Context, params: WorkerParameters) : CoroutineW
     private val c = FinalishApp.container(context)
 
     override suspend fun doWork(): Result {
+        val session = c.transferManager.session()
         val uploadId = inputData.getString(UploadWorker.KEY_UPLOAD) ?: return Result.failure()
+        return c.transferManager.sessionWork { run(uploadId, session) }
+    }
+
+    private suspend fun run(uploadId: String, session: Int): Result {
         val item = c.transfers.upload(uploadId) ?: return Result.success()
         val fileId = item.remoteFileId ?: return Result.failure()
         if (item.state != TransferState.Running) return Result.success()
         val until = System.currentTimeMillis() + WATCH_MS
         while (System.currentTimeMillis() < until) {
-            val status = runCatching { c.api.fileStatus(item.accountId, fileId).data }.getOrNull()
+            if (!c.transferManager.isSession(session)) return Result.success()
+            val status = dev.finalish.core.util.runCatchingCancellable { c.api.fileStatus(item.accountId, fileId).data }.getOrNull()
+            if (!c.transferManager.isSession(session)) return Result.success()
             when {
                 status?.uploadComplete == true -> {
                     c.repository.invalidateFolder(item.accountId, item.folderId)
                     c.transfers.updateUpload(uploadId) { it.copy(state = TransferState.Done, error = null) }
                     val projectId = dev.finalish.core.util.runCatchingCancellable { c.repository.folder(item.accountId, item.folderId).projectId }.getOrDefault("")
-                    c.activityWatch.watchUpload(item.accountId, projectId, fileId, item.name)
-                    dev.finalish.core.notify.ActivityWatch.checkAfterUpload(applicationContext)
+                    if (c.transferManager.isSession(session)) {
+                        c.activityWatch.watchUpload(item.accountId, projectId, fileId, item.name)
+                        dev.finalish.core.notify.ActivityWatch.checkAfterUpload(applicationContext)
+                    }
                     return Result.success()
                 }
                 status?.uploadFailed == true -> {
@@ -821,6 +845,7 @@ class ImportWatchWorker(context: Context, params: WorkerParameters) : CoroutineW
             if (c.transfers.upload(uploadId)?.state != TransferState.Running) return Result.success() // cancelled
             kotlinx.coroutines.delay(POLL_MS)
         }
+        if (!c.transferManager.isSession(session)) return Result.success()
         // Still importing: give up after a day, else look again shortly.
         if (System.currentTimeMillis() - item.createdAt > GIVE_UP_MS) {
             c.transfers.updateUpload(uploadId) { it.copy(state = TransferState.Failed, error = applicationContext.getString(R.string.core_transfer_import_timeout)) }

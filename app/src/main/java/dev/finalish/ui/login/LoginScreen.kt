@@ -158,30 +158,53 @@ class LoginViewModel(app: Application, private val auth: AuthManager) : AndroidV
         // Built first: the loopback listener only accepts the redirect carrying this attempt's state.
         val authorizeUri = auth.buildAuthorizeUri()
         val expectedState = authorizeUri.getQueryParameter("state").orEmpty()
+        fun launchTab() {
+            val tab = CustomTabsIntent.Builder()
+                .setDefaultColorSchemeParams(
+                    CustomTabColorSchemeParams.Builder()
+                        .setToolbarColor(0xFF0A0A0E.toInt())
+                        .setNavigationBarColor(0xFF0A0A0E.toInt())
+                        .build(),
+                )
+                .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
+                .setShowTitle(true)
+                .build()
+            tab.launchUrl(context, authorizeUri)
+        }
         if (cfg.isLoopback) {
             val previous = loopbackJob
             loopbackJob = viewModelScope.launch {
                 // A second "Sign in": the old listener must let go of the port before this one binds it.
                 previous?.cancelAndJoin()
-                runCatching { LoopbackReceiver.awaitRedirect(cfg.redirectUri, expectedState) }
+                // Bind before launching the browser so a busy port fails immediately and the
+                // socket is already listening when Adobe redirects back.
+                val server = try {
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        LoopbackReceiver.open(cfg.redirectUri)
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    _state.value = _state.value.copy(busy = false, error = e.message)
+                    return@launch
+                }
+                try {
+                    launchTab()
+                } catch (e: Throwable) {
+                    runCatching { server.close() }
+                    _state.value = _state.value.copy(busy = false, error = e.message)
+                    return@launch
+                }
+                runCatching { LoopbackReceiver.awaitRedirect(server, cfg.redirectUri, expectedState) }
                     .onSuccess { complete(it) }
                     .onFailure {
                         if (it is kotlinx.coroutines.CancellationException) throw it
                         _state.value = _state.value.copy(busy = false, error = it.message)
                     }
             }
+        } else {
+            launchTab()
         }
-        val tab = CustomTabsIntent.Builder()
-            .setDefaultColorSchemeParams(
-                CustomTabColorSchemeParams.Builder()
-                    .setToolbarColor(0xFF0A0A0E.toInt())
-                    .setNavigationBarColor(0xFF0A0A0E.toInt())
-                    .build(),
-            )
-            .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
-            .setShowTitle(true)
-            .build()
-        tab.launchUrl(context, authorizeUri)
     }
 
     private fun complete(uri: Uri) {

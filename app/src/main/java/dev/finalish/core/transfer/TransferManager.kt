@@ -166,7 +166,7 @@ class TransferManager(
         }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val job = FolderDownloadJob(accountId, folderName, items, allowMetered = settings.current().cellularTransfers, entryId = entryId)
-            File(folderJobDir(context).apply { mkdirs() }, name).writeText(folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
+            writeFolderJobAtomically(File(folderJobDir(context), name), job)
             val req = OneTimeWorkRequestBuilder<FolderDownloadWorker>()
                 .setInputData(workDataOf(FolderDownloadWorker.KEY_JOB to name, FolderDownloadWorker.KEY_TITLE to folderName))
                 .setConstraints(constraints())
@@ -183,10 +183,11 @@ class TransferManager(
         val d = store.deviceDownload(id) ?: return
         if (d.folder) {
             wm.cancelUniqueWork("fdl:$id")
+            cancelSystemDownloads(context, d.systemIds)
         } else {
             runCatching { context.getSystemService(android.app.DownloadManager::class.java).remove(*d.systemIds.toLongArray()) }
         }
-        store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled) }
+        store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled, systemIds = emptyList()) }
     }
 
     fun cancelDownload(fileId: String) {
@@ -420,12 +421,26 @@ class TransferManager(
     /** No sign-out happened since [session] was taken. */
     internal fun isSession(session: Int): Boolean = sessionEpoch.get() == session
 
+    /** Drops expired presigned part URLs from stored uploads so signed S3 links don't linger on disk. */
+    internal fun pruneExpiredPartUrls(now: Long = System.currentTimeMillis()) {
+        store.uploads.value.forEach { item ->
+            val created = item.partsCreatedAt
+            if (item.partUrls != null && created != null && now - created >= UploadWorker.RESUME_WINDOW_MS) {
+                store.updateUploadIf(
+                    item.id,
+                    mine = { it.partUrls != null && it.partsCreatedAt == created },
+                ) { it.copy(partUrls = null) }
+            }
+        }
+    }
+
     /**
      * After process death, re-starts uploads that show as queued but have no work behind them:
      * ones killed while their shared file was being copied, before any work was enqueued.
      */
     fun reconcileUploads() {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            pruneExpiredPartUrls()
             store.uploads.value
                 .filter { it.state == TransferState.Queued && it.remoteSource == null }
                 .forEach { item ->

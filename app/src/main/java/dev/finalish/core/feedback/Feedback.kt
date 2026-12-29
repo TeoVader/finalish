@@ -114,13 +114,15 @@ object Breadcrumbs {
 /** Removes secrets and personal data from logs before they leave the device. */
 object Sanitizer {
     private val rules = listOf(
-        Regex("""(?i)(bearer\s+)[A-Za-z0-9._\-]+""") to "$1[token]",
-        Regex("""(?i)((?:access|refresh|id)_token["'=:\s]+)[A-Za-z0-9._\-]+""") to "$1[token]",
-        Regex("""(?i)(code=)[A-Za-z0-9._\-]+""") to "$1[code]",
+        Regex("""(?i)(bearer\s+)[A-Za-z0-9._~+/=%-]+""") to "$1[token]",
+        Regex("""(?i)((?:access|refresh|id)_token["'=:\s]+)[A-Za-z0-9._~+/=%-]+""") to "$1[token]",
+        Regex("""(?i)("(?:code_verifier|passphrase)"\s*:\s*")[^"]*(")""") to "$1[redacted]$2",
+        Regex("""(?i)((?:code_verifier|passphrase)["'=:\s]+)[A-Za-z0-9._~+/=%-]+""") to "$1[redacted]",
+        Regex("""(?i)(code=)[A-Za-z0-9._~+/=%-]+""") to "$1[code]",
         // Bare JWTs (id tokens, signed claims) wherever they show up.
         Regex("""eyJ[\w-]+\.[\w-]+\.[\w-]+""") to "[jwt]",
-        // Presigned/signed URLs: keep the path, drop the query (signatures, keys).
-        Regex("""(https?://[^\s?"']+)\?[^\s"']+""") to "$1?[…]",
+        // Presigned/signed URLs and custom-scheme redirects: keep the path, drop the query.
+        Regex("""([a-zA-Z][a-zA-Z0-9+.-]*://[^\s?"']+)\?[^\s"']+""") to "$1?[…]",
         Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""") to "[email]",
     )
 
@@ -180,6 +182,7 @@ object ScreenCapture {
 
 /** Reports on disk: feedback/<id>/{report.json, screenshot.png, logs.txt}. */
 class FeedbackStore(context: Context) {
+    private val appContext = context.applicationContext
     private val root = File(context.filesDir, "feedback").apply { mkdirs() }
     private val _reports = MutableStateFlow(load())
     val reports: StateFlow<List<FeedbackReport>> = _reports.asStateFlow()
@@ -213,9 +216,10 @@ class FeedbackStore(context: Context) {
         _reports.value = _reports.value.filterNot { it.id == id }
     }
 
-    /** Sign-out: every saved report (screenshots included) goes, so the next user can't see them. */
+    /** Sign-out: every saved report (screenshots included) and queued FeedbackWorker goes, so the next user can't see them. */
     @Synchronized
     fun clearAll() {
+        runCatching { WorkManager.getInstance(appContext).cancelAllWorkByTag(FeedbackWorker.TAG_FEEDBACK) }
         root.listFiles()?.forEach { it.deleteRecursively() }
         _reports.value = emptyList()
     }
@@ -442,6 +446,7 @@ class FeedbackWorker(context: Context, params: WorkerParameters) : CoroutineWork
 
     companion object {
         private const val KEY = "feedback"
+        const val TAG_FEEDBACK = "feedback"
         /** The relay's limits, per file and per report. */
         const val MAX_ATTACHMENT = 10L * 1024 * 1024
         const val MAX_TOTAL = 20L * 1024 * 1024
@@ -458,6 +463,7 @@ class FeedbackWorker(context: Context, params: WorkerParameters) : CoroutineWork
                 .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.SECONDS)
                 .setInitialDelay(delayMs, TimeUnit.MILLISECONDS)
+                .addTag(TAG_FEEDBACK)
                 .build()
             WorkManager.getInstance(context).enqueueUniqueWork("feedback:$id", policy, req)
         }
@@ -484,6 +490,10 @@ enum class FramePlan(val label: String) {
 
         fun remember(context: Context, plan: FramePlan) {
             context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString(KEY, plan.name) }
+        }
+
+        fun clear(context: Context) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit(commit = true) { clear() }
         }
     }
 }

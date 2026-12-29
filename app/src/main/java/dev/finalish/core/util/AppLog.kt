@@ -3,8 +3,8 @@ package dev.finalish.core.util
 import android.content.Context
 import android.util.Log
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 /**
@@ -18,10 +18,12 @@ object AppLog {
     private const val TAG = "Finalish"
     private const val MAX = 800
     private val ring = ArrayDeque<String>()
-    private val time = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
+    private val time: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm:ss.SSS", Locale.US)
     private var crashFile: File? = null
 
     private val logcat = dev.finalish.BuildConfig.DEBUG
+
+    private fun now(): String = LocalDateTime.now().format(time)
 
     fun i(msg: String) = add('I', msg, null).also { if (logcat) Log.i(TAG, msg) }
     fun w(msg: String, t: Throwable? = null) = add('W', msg, t).also { if (logcat) Log.w(TAG, msg, t) }
@@ -36,7 +38,7 @@ object AppLog {
 
     @Synchronized
     private fun add(level: Char, msg: String, t: Throwable?) {
-        val line = "${time.format(Date())} $level $msg" + (t?.let { "\n  ${it.javaClass.simpleName}: ${it.message}" } ?: "")
+        val line = "${now()} $level $msg" + (t?.let { "\n  ${it.javaClass.simpleName}: ${it.message}" } ?: "")
         ring.addLast(line)
         while (ring.size > MAX) ring.removeFirst()
     }
@@ -51,7 +53,7 @@ object AppLog {
         Thread.setDefaultUncaughtExceptionHandler { thread, e ->
             runCatching {
                 crashFile?.writeText(
-                    "Crash at ${time.format(Date())} on thread ${thread.name}\n" +
+                    "Crash at ${now()} on thread ${thread.name}\n" +
                         Log.getStackTraceString(e) + "\n--- recent log ---\n" + snapshot(),
                 )
             }

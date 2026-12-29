@@ -30,6 +30,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
@@ -96,11 +97,13 @@ class AppContainer(val context: Context) {
         val transfers = runCatching { transferManager.signOut() }
         runCatching { activityWatch.clearAll() }
         runCatching { clearCaches() }
-        // Reports, the log ring and the last crash belong to this user too.
+        // Reports, plan hints, the log ring and the last crash belong to this user too.
         runCatching { feedback.clearAll() }
+        dev.finalish.core.network.PlanLimits.clear()
+        runCatching { dev.finalish.core.feedback.FramePlan.clear(context) }
         dev.finalish.core.feedback.Breadcrumbs.clear()
         dev.finalish.core.util.AppLog.clear()
-        settings.update { it.copy(accountId = null) }
+        settings.updateNow { it.copy(accountId = null, lastUpload = null) }
         transfers.getOrThrow()
     }
 
@@ -123,11 +126,16 @@ class FinalishApp : Application(), SingletonImageLoader.Factory {
         dev.finalish.core.util.AppLocale.appContext = this
         dev.finalish.core.util.AppLog.installCrashRecorder(this)
         container = AppContainer(this)
-        container.transferManager.scheduleCommentSync()
-        container.transferManager.reconcileUploads()
-        // Keep the background activity check in line with the setting.
+        if (container.auth.state.value is dev.finalish.core.auth.AuthState.SignedIn) {
+            container.transferManager.scheduleCommentSync()
+            container.transferManager.reconcileUploads()
+        }
+        // Keep the background activity check in line with the setting and signed-in state.
         container.appScope.launch {
-            container.settings.settings.map { it.notifications }.distinctUntilChanged().collect { on ->
+            combine(
+                container.settings.settings.map { it.notifications },
+                container.auth.state.map { it is dev.finalish.core.auth.AuthState.SignedIn },
+            ) { on, signedIn -> on && signedIn }.distinctUntilChanged().collect { on ->
                 dev.finalish.core.notify.ActivityWatch.schedule(this@FinalishApp, on)
             }
         }

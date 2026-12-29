@@ -89,6 +89,25 @@ class LoopbackReceiverTest {
         }
     }
 
+    @Test fun `open fails immediately with readable error when port is busy and sets reuseAddress`() {
+        ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { occupied ->
+            val err = runCatching { LoopbackReceiver.open("http://127.0.0.1:${occupied.localPort}/callback") }.exceptionOrNull()
+            assertTrue(err is java.io.IOException)
+            assertTrue(err?.message?.contains("${occupied.localPort}") == true)
+        }
+        val port = ServerSocket(0).use { it.localPort }
+        LoopbackReceiver.open("http://127.0.0.1:$port/callback").use { server ->
+            assertTrue(server.reuseAddress)
+            assertEquals(port, server.localPort)
+        }
+    }
+
+    @Test fun `success page uses applicationId scheme instead of hardcoded finalish`() {
+        val html = LoopbackReceiver.successHtml("dev.finalish.debug")
+        assertTrue("dev.finalish.debug://auth-done" in html)
+        assertFalse("finalish://auth-done" in html)
+    }
+
     /** Sends a GET for [path] to the listener (retrying until it is bound) and returns the status line. */
     private fun get(port: Int, path: String): String {
         val deadline = System.currentTimeMillis() + 10_000
