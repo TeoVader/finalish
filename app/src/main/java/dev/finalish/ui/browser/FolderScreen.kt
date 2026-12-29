@@ -1131,7 +1131,7 @@ private fun cardFieldsLine(asset: Asset, fields: List<String>): String? {
     if (asset.isFolder || fields.isEmpty()) return null
     val res = LocalResources.current
     val people: (Int) -> String = { res.getQuantityString(R.plurals.browser_people_count, it, it) }
-    return fields.mapNotNull { f -> asset.fieldText(f, people)?.let { "$f: $it" } }.joinToString(" · ").ifBlank { null }
+    return fields.mapNotNull { f -> asset.fieldText(f, people, res)?.let { "$f: $it" } }.joinToString(" · ").ifBlank { null }
 }
 
 @Composable

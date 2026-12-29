@@ -46,7 +46,7 @@
     <string name="settings_section_permissions">Permisos</string>
     <string name="settings_revoke_permission_hint">Para revocar un permiso, usa los ajustes de aplicaciones de Android.</string>
     <string name="settings_section_about">Información</string>
-    <string name="settings_about_disclaimer">Cliente no oficial y de código abierto. No está afiliado a Adobe ni a Frame.io.</string>
+    <string name="settings_about_disclaimer">App no oficial y de código abierto para Frame.io. No está afiliada a Adobe ni a Frame.io.</string>
     <string name="settings_source_code">Código fuente</string>
     <string name="settings_privacy_policy">Política de privacidad</string>
     <string name="settings_terms_of_use">Condiciones de uso</string>
@@ -265,7 +265,6 @@
     <string name="feedback_share_report">Compartir informe…</string>
     <string name="feedback_share_report_hint">Envíalo por chat o por correo electrónico</string>
     <string name="feedback_your_reports">Tus informes</string>
-    <string name="feedback_report_row_title">%1$s · %2$s</string>
     <string name="feedback_status_sent">Enviado</string>
     <string name="feedback_status_shared">Compartido</string>
     <string name="feedback_status_failed">Error</string>
@@ -309,7 +308,7 @@
         <item quantity="many">Revisión final · %1$d vistas</item>
         <item quantity="other">Revisión final · %1$d vistas</item>
     </plurals>
-    <string name="onboarding_art_share_link">Enlace para compartir</string>
+    <string name="onboarding_art_share_link">Compartir enlace</string>
     <string name="onboarding_permission_notifications">Notificaciones</string>
     <string name="onboarding_permission_notifications_why">Comentarios nuevos, subidas completadas, enlaces abiertos por tu cliente.</string>
     <string name="onboarding_permission_background">Subidas en segundo plano</string>
@@ -355,7 +354,7 @@
     <string name="login_client_id">ID de cliente</string>
     <string name="login_redirect_uri">URI de redirección</string>
     <string name="login_save_credential">Guardar credencial</string>
-    <string name="login_unofficial_disclaimer">Cliente no oficial. No está afiliado a Adobe ni a Frame.io, ni cuenta con su respaldo o patrocinio.</string>
+    <string name="login_unofficial_disclaimer">App no oficial para Frame.io. No está afiliada a Adobe ni a Frame.io, ni cuenta con su respaldo o patrocinio.</string>
     <string name="login_session_expired">Sesión caducada</string>
     <string name="login_session_expired_body">Vuelve a iniciar sesión con Adobe. Tus archivos sin conexión siguen aquí.</string>
     <plurals name="home_notifications_unread">
@@ -376,4 +375,19 @@
     <string name="home_filter_projects">Filtrar proyectos</string>
     <string name="home_filter_projects_hint">Filtrar proyectos y espacios de trabajo…</string>
     <string name="home_no_projects_match">Ningún proyecto coincide con «%1$s».</string>
+
+    <!-- Feedback device & app info labels -->
+    <string name="feedback_device_key_app">App</string>
+    <string name="feedback_device_key_device">Dispositivo</string>
+    <string name="feedback_device_key_screen">Pantalla</string>
+    <string name="feedback_device_key_locale">Idioma</string>
+    <string name="feedback_device_key_network">Red</string>
+    <string name="feedback_device_key_screen_at_report">Pantalla actual</string>
+    <string name="feedback_device_key_account">Cuenta</string>
+    <string name="feedback_device_key_plan">Plan de Frame.io</string>
+    <string name="feedback_device_net_offline">Sin conexión</string>
+    <string name="feedback_device_net_wifi">Wi-Fi</string>
+    <string name="feedback_device_net_cellular">Datos móviles</string>
+    <string name="feedback_device_net_other">Otra</string>
+    <string name="feedback_device_value_unknown">Desconocida</string>
 </resources>

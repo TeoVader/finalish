@@ -380,7 +380,8 @@ private fun ShareCard(
             if (s.commentingEnabled) Pill(stringResource(R.string.shares_pill_comments), Palette.TextSecondary, Palette.Surface3)
             if (s.downloadingEnabled) Pill(stringResource(R.string.shares_pill_download), Palette.TextSecondary, Palette.Surface3)
             if (s.enabled && !s.commentingEnabled && !s.downloadingEnabled) Pill(stringResource(R.string.shares_pill_view_only), Palette.TextSecondary, Palette.Surface3)
-            s.expiration?.let { Pill(Format.remaining(it)?.let { left -> stringResource(R.string.shares_expires_in, left) } ?: stringResource(R.string.shares_status_expired), Palette.Amber, Palette.Amber.copy(alpha = 0.16f)) }
+            val res = androidx.compose.ui.platform.LocalResources.current
+            s.expiration?.let { Pill(Format.remaining(res, it)?.let { left -> stringResource(R.string.shares_expires_in, left) } ?: stringResource(R.string.shares_status_expired), Palette.Amber, Palette.Amber.copy(alpha = 0.16f)) }
         }
         androidx.compose.material3.HorizontalDivider(Modifier.padding(vertical = 12.dp), color = Palette.Surface3)
         Row(verticalAlignment = Alignment.CenterVertically) {

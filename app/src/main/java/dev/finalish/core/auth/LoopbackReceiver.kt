@@ -59,10 +59,11 @@ object LoopbackReceiver {
         expectedState: String,
         timeoutMs: Long = 5 * 60_000L,
         returnScheme: String = BuildConfig.APPLICATION_ID,
+        pageStrings: SuccessPageStrings = SuccessPageStrings(),
     ): Uri = try {
         withContext(Dispatchers.IO) {
             val port = server.localPort
-            val successPage = successHtml(returnScheme)
+            val successPage = successHtml(returnScheme, pageStrings)
             server.soTimeout = 1_000
             withTimeout(timeoutMs) {
                 while (true) {
@@ -167,16 +168,49 @@ object LoopbackReceiver {
         else -> Verdict.ACCEPT
     }
 
-    internal fun successHtml(returnScheme: String = BuildConfig.APPLICATION_ID): String {
+    data class SuccessPageStrings(
+        val title: String = "Signed in",
+        val body: String = "You can return to Final(ish).",
+        val button: String = "Back to Final(ish)",
+    ) {
+        companion object {
+            fun from(context: android.content.Context): SuccessPageStrings = SuccessPageStrings(
+                title = context.getString(dev.finalish.R.string.core_oauth_loopback_title),
+                body = context.getString(dev.finalish.R.string.core_oauth_loopback_body),
+                button = context.getString(dev.finalish.R.string.core_oauth_loopback_button),
+            )
+        }
+    }
+
+    internal fun escapeHtml(text: String): String = buildString(text.length) {
+        for (c in text) {
+            when (c) {
+                '&' -> append("&amp;")
+                '<' -> append("&lt;")
+                '>' -> append("&gt;")
+                '"' -> append("&quot;")
+                '\'' -> append("&#39;")
+                else -> append(c)
+            }
+        }
+    }
+
+    internal fun successHtml(
+        returnScheme: String = BuildConfig.APPLICATION_ID,
+        strings: SuccessPageStrings = SuccessPageStrings(),
+    ): String {
         val returnUrl = "$returnScheme://auth-done"
+        val title = escapeHtml(strings.title)
+        val body = escapeHtml(strings.body)
+        val button = escapeHtml(strings.button)
         return """
             <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
             <style>body{background:#0A0A0E;color:#F4F4F8;font-family:sans-serif;display:flex;min-height:100vh;
             align-items:center;justify-content:center;margin:0;text-align:center}
             a{display:inline-block;margin-top:24px;padding:14px 28px;border-radius:14px;background:#7C6CFF;
             color:#fff;text-decoration:none;font-weight:600}</style></head>
-            <body><div><h2>Signed in</h2><p>You can return to Final(ish).</p>
-            <a href="$returnUrl">Back to Final(ish)</a></div>
+            <body><div><h2>$title</h2><p>$body</p>
+            <a href="$returnUrl">$button</a></div>
             <script>setTimeout(function(){location.href='$returnUrl'},300)</script></body></html>
         """.trimIndent()
     }

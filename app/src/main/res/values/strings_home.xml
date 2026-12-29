@@ -46,7 +46,7 @@
     <string name="settings_section_permissions">Permissions</string>
     <string name="settings_revoke_permission_hint">To revoke a permission, use Android\'s app settings.</string>
     <string name="settings_section_about">About</string>
-    <string name="settings_about_disclaimer">Unofficial, open-source client. Not affiliated with Adobe or Frame.io.</string>
+    <string name="settings_about_disclaimer">Unofficial, open-source app for Frame.io. Not affiliated with Adobe or Frame.io.</string>
     <string name="settings_source_code">Source code</string>
     <string name="settings_privacy_policy">Privacy policy</string>
     <string name="settings_terms_of_use">Terms of use</string>
@@ -258,7 +258,7 @@
     <string name="feedback_share_report">Share report…</string>
     <string name="feedback_share_report_hint">Send it in a chat or by email instead</string>
     <string name="feedback_your_reports">Your reports</string>
-    <string name="feedback_report_row_title">%1$s · %2$s</string>
+    <string name="feedback_report_row_title" translatable="false">%1$s · %2$s</string>
     <string name="feedback_status_sent">Sent</string>
     <string name="feedback_status_shared">Shared</string>
     <string name="feedback_status_failed">Failed</string>
@@ -346,7 +346,7 @@
     <string name="login_client_id">Client ID</string>
     <string name="login_redirect_uri">Redirect URI</string>
     <string name="login_save_credential">Save credential</string>
-    <string name="login_unofficial_disclaimer">Unofficial client. Not affiliated with, endorsed or sponsored by Adobe or Frame.io.</string>
+    <string name="login_unofficial_disclaimer">Unofficial app for Frame.io. Not affiliated with, endorsed or sponsored by Adobe or Frame.io.</string>
     <string name="login_session_expired">Session expired</string>
     <string name="login_session_expired_body">Sign in again with Adobe. Your offline files are still here.</string>
     <plurals name="home_notifications_unread">
@@ -365,4 +365,20 @@
     <string name="home_filter_projects">Filter projects</string>
     <string name="home_filter_projects_hint">Filter projects and workspaces…</string>
     <string name="home_no_projects_match">No projects match “%1$s”.</string>
+
+    <!-- Feedback device & app info labels -->
+    <string name="feedback_device_key_app">App</string>
+    <string name="feedback_device_key_android" translatable="false">Android</string>
+    <string name="feedback_device_key_device">Device</string>
+    <string name="feedback_device_key_screen">Screen</string>
+    <string name="feedback_device_key_locale">Language</string>
+    <string name="feedback_device_key_network">Network</string>
+    <string name="feedback_device_key_screen_at_report">Screen at report</string>
+    <string name="feedback_device_key_account">Account</string>
+    <string name="feedback_device_key_plan">Frame.io plan</string>
+    <string name="feedback_device_net_offline">Offline</string>
+    <string name="feedback_device_net_wifi">Wi-Fi</string>
+    <string name="feedback_device_net_cellular">Mobile data</string>
+    <string name="feedback_device_net_other">Other</string>
+    <string name="feedback_device_value_unknown">Unknown</string>
 </resources>

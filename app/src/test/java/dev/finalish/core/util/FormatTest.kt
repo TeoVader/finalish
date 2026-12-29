@@ -7,12 +7,19 @@ import java.time.Instant
 class FormatTest {
 
     @Test fun bytes() {
-        assertEquals("512 B", Format.bytes(512))
-        assertEquals("1.0 KB", Format.bytes(1000))
-        assertEquals("82.8 MB", Format.bytes(82_837_504))
-        assertEquals("2.3 GB", Format.bytes(2_254_857_830))
-        assertEquals("2.0 GB", Format.bytes(2_000_000_000))
-        assertEquals("535 MB", Format.bytes(534_773_760))
+        assertEquals("512 B", Format.bytes(512, java.util.Locale.US))
+        assertEquals("1.0 KB", Format.bytes(1000, java.util.Locale.US))
+        assertEquals("82.8 MB", Format.bytes(82_837_504, java.util.Locale.US))
+        assertEquals("2.3 GB", Format.bytes(2_254_857_830, java.util.Locale.US))
+        assertEquals("2.0 GB", Format.bytes(2_000_000_000, java.util.Locale.US))
+        assertEquals("535 MB", Format.bytes(534_773_760, java.util.Locale.US))
+    }
+
+    @Test fun bytesRespectsLocale() {
+        assertEquals("2.0 GB", Format.bytes(2_000_000_000, java.util.Locale.US))
+        assertEquals("2,0 GB", Format.bytes(2_000_000_000, java.util.Locale.ITALY))
+        assertEquals("82,8 MB", Format.bytes(82_837_504, java.util.Locale.GERMANY))
+        assertEquals("535 MB", Format.bytes(534_773_760, java.util.Locale.ITALY))
     }
 
     @Test fun bytesClampsUnknownSize() {

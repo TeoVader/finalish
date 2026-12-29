@@ -56,8 +56,6 @@
     <string name="browser_dir_oldest">Más antiguos</string>
     <string name="browser_dir_largest">Más grandes</string>
     <string name="browser_dir_smallest">Más pequeños</string>
-    <string name="browser_dir_a_z">A → Z</string>
-    <string name="browser_dir_z_a">Z → A</string>
 
     <!-- ui/browser: cards -->
     <plurals name="browser_comment_count">
@@ -79,7 +77,6 @@
     <string name="browser_action_copy_to">Copiar a…</string>
     <string name="browser_action_delete">Eliminar</string>
     <string name="browser_processing">Procesando</string>
-    <string name="browser_version_badge">V%1$d</string>
     <string name="browser_versions">Versiones</string>
 
     <!-- ui/browser: pickers -->
@@ -250,8 +247,6 @@
         <item quantity="many">En curso · %1$d archivos</item>
         <item quantity="other">En curso · %1$d archivos</item>
     </plurals>
-    <string name="transfers_eta_min">%1$d min</string>
-    <string name="transfers_eta_sec">%1$d s</string>
     <string name="transfers_on_this_phone">%1$s en este dispositivo</string>
     <string name="transfers_offline_empty_title">Aún no hay nada sin conexión</string>
     <string name="transfers_offline_empty_message">Guarda archivos para revisarlos sin conexión desde el visor o seleccionándolos en una carpeta. Los comentarios que escribas sin conexión se sincronizan automáticamente.</string>
@@ -351,7 +346,7 @@
     <string name="notifications_share_views">Vistas de enlaces para compartir</string>
     <string name="notifications_settings_footer">Desactiva las notificaciones de un proyecto en el dispositivo desde su menú ⋯. Las notificaciones por correo electrónico se configuran en frame.io.</string>
     <string name="notifications_background_title">Puede que no lleguen las notificaciones</string>
-    <string name="notifications_background_body">Este teléfono limita Final(ish) en segundo plano, así que los comentarios nuevos solo aparecen al abrir la app. Permite la actividad en segundo plano (en Xiaomi y otros teléfonos, activa también el Inicio automático).</string>
+    <string name="notifications_background_body">Este dispositivo limita Final(ish) en segundo plano, así que los comentarios nuevos solo aparecen al abrir la app. Permite la actividad en segundo plano (en Xiaomi y otros dispositivos, activa también el Inicio automático).</string>
     <string name="notifications_background_action">Abrir ajustes</string>
     <plurals name="notifications_unread">
         <item quantity="one">%1$d sin leer</item>
@@ -412,7 +407,7 @@
     <string name="browser_folder_upload_nothing_new">Todos los archivos de «%1$s» ya están</string>
     <string name="transfers_tab_downloads">Descargas · %1$d</string>
     <string name="transfers_downloads_empty_title">Aún no hay descargas</string>
-    <string name="transfers_downloads_empty_message">Los archivos y carpetas que guardas con «Descargar» van a la carpeta Download del teléfono y aparecen aquí.</string>
+    <string name="transfers_downloads_empty_message">Los archivos y carpetas que guardas con «Descargar» van a la carpeta Download del dispositivo y aparecen aquí.</string>
     <plurals name="transfers_saved_count">
         <item quantity="one">%1$d guardado</item>
         <item quantity="many">%1$d guardados</item>
@@ -503,4 +498,20 @@
         <item quantity="many">Se añadieron %1$d nuevas versiones a %2$s</item>
         <item quantity="other">Se añadieron %1$d nuevas versiones a %2$s</item>
     </plurals>
+
+    <!-- Plural-subject notification headlines (2+ actors) -->
+    <string name="notifications_comment_one_multi">%1$s dejaron un comentario en %2$s</string>
+    <plurals name="notifications_comments_many_multi">
+        <item quantity="one">%1$s dejaron %2$d comentario en %3$s</item>
+        <item quantity="many">%1$s dejaron %2$d comentarios en %3$s</item>
+        <item quantity="other">%1$s dejaron %2$d comentarios en %3$s</item>
+    </plurals>
+    <string name="notifications_reply_one_multi">%1$s te respondieron en %2$s</string>
+    <plurals name="notifications_replies_many_multi">
+        <item quantity="one">%1$s te dejaron %2$d respuesta en %3$s</item>
+        <item quantity="many">%1$s te dejaron %2$d respuestas en %3$s</item>
+        <item quantity="other">%1$s te dejaron %2$d respuestas en %3$s</item>
+    </plurals>
+    <string name="notifications_mention_multi">%1$s te mencionaron en %2$s</string>
+    <string name="notifications_link_opened_by_multi">%1$s abrieron tu enlace %2$s</string>
 </resources>

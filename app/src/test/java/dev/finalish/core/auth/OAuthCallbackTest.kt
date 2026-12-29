@@ -105,6 +105,13 @@ class OAuthCallbackTest {
         assertEquals(null, OAuthCallback.stateOf("$loopback?code=c"))
     }
 
+    @Test fun mapsKnownErrorsToStringResources() {
+        assertEquals(dev.finalish.R.string.core_oauth_expired, OAuthCallback.errorRes(OAuthCallback.EXPIRED))
+        assertEquals(dev.finalish.R.string.core_oauth_mismatch, OAuthCallback.errorRes(OAuthCallback.MISMATCH))
+        assertEquals(dev.finalish.R.string.core_oauth_missing_code, OAuthCallback.errorRes(OAuthCallback.MISSING_CODE))
+        assertEquals(null, OAuthCallback.errorRes("User cancelled"))
+    }
+
     @Test fun revokesEachTokenWithTheClientIdAndNoSecret() {
         val bodies = mutableListOf<String>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->

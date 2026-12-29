@@ -345,7 +345,7 @@ private fun SummaryCard(files: Int, done: Long, totalBytes: Long) {
     ) {
         Row {
             Text(pluralStringResource(R.plurals.transfers_in_progress_files, files, files), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, modifier = Modifier.weight(1f))
-            rate?.takeIf { it >= 1 }?.let { Text("${Format.bytes(it.toLong())}/s", style = dev.finalish.ui.theme.TimecodeStyle, color = Palette.TextSecondary) }
+            rate?.takeIf { it >= 1 }?.let { Text(stringResource(R.string.core_transfer_speed, Format.bytes(it.toLong())), style = dev.finalish.ui.theme.TimecodeStyle, color = Palette.TextSecondary) }
         }
         val pct = (done * 100 / total).toInt()
         val eta = rate?.takeIf { it >= 1 }?.let { ((total - done) / it).toLong() }

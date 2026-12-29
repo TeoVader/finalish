@@ -46,7 +46,7 @@ class MembersViewModelTest : ViewModelTest() {
         frameio.on("DELETE accounts/acc/projects/p1/users/u1", """{"errors":[{"detail":"Not allowed"}]}""", code = 403)
         val messages = record(vm.messages)
         vm.onEvent(MembersEvent.Remove(vm.state.value.members!![0]))
-        assertEquals(listOf("Not allowed"), awaitValue(messages) { it.isNotEmpty() })
+        assertEquals(listOf(app.getString(R.string.core_error_forbidden)), awaitValue(messages) { it.isNotEmpty() })
         assertEquals(listOf("u1", "u2"), awaitValue(vm.state) { it.members!!.size == 2 }.members!!.map { it.user.id })
     }
 

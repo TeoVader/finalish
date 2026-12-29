@@ -262,11 +262,11 @@ private fun ArtNotify() {
         Column(Modifier.fillMaxWidth().rise(card.value).clip(RoundedCornerShape(18.dp)).background(Palette.Surface3).padding(14.dp)) {
             Text("Full Spot - Graded.mp4 · V3", style = MaterialTheme.typography.titleSmall)
             Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Green.copy(alpha = 0.16f)), contentAlignment = Alignment.Center) {
-                    Text("✓ " + stringResource(R.string.onboarding_art_approved), style = MaterialTheme.typography.labelLarge, color = Palette.Green)
+                Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Green.copy(alpha = 0.16f)).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text("✓ " + stringResource(R.string.onboarding_art_approved), style = MaterialTheme.typography.labelLarge, color = Palette.Green, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
-                Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Surface4), contentAlignment = Alignment.Center) {
-                    Text(stringResource(R.string.onboarding_art_share_link), style = MaterialTheme.typography.labelLarge)
+                Box(Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(12.dp)).background(Palette.Surface4).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+                    Text(stringResource(R.string.onboarding_art_share_link), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 }
             }
         }

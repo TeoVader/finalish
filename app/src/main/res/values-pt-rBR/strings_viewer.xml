@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <!-- Asset actions sheet -->
     <string name="viewer_action_share">Compartilhar</string>
     <string name="viewer_action_download">Baixar</string>
@@ -18,7 +18,6 @@
     <string name="viewer_action_rename">Renomear</string>
     <string name="viewer_action_delete">Excluir</string>
     <string name="viewer_action_report_problem">Informar um problema</string>
-    <string name="viewer_version_short">V%1$d</string>
     <string name="viewer_uploaded_by">Enviado por %1$s</string>
     <string name="viewer_back">Voltar</string>
     <string name="viewer_add_to_share_link">Adicionar ao link de compartilhamento</string>
@@ -26,7 +25,6 @@
     <string name="viewer_untitled_share">Compartilhamento sem título</string>
 
     <!-- Office documents -->
-    <string name="viewer_page_counter">%1$d / %2$d</string>
     <plurals name="viewer_more_sheets">
         <item quantity="one">+%1$d planilha a mais no arquivo</item>
         <item quantity="many">+%1$d planilhas a mais no arquivo</item>
@@ -146,7 +144,7 @@
     <string name="viewer_summary_codec">Codec</string>
     <string name="viewer_summary_resolution">Resolução</string>
     <string name="viewer_summary_bitrate">Taxa de bits</string>
-    <string name="viewer_summary_sample_rate">Taxa de amostragem</string>
+    <string name="viewer_summary_sample_rate">Amostragem</string>
     <string name="viewer_summary_format">Formato</string>
 
     <!-- Versions panel -->
@@ -218,7 +216,7 @@
     <string name="viewer_opt_quality">Qualidade</string>
     <string name="viewer_opt_guides">Guias</string>
     <string name="viewer_opt_zoom">Zoom</string>
-    <string name="viewer_opt_view_on_asset">Ver no arquivo</string>
+    <string name="viewer_opt_view_on_asset">Guias e sobreposições</string>
     <string name="viewer_opt_download_still">Baixar still</string>
     <string name="viewer_opt_loop">Repetir</string>
     <string name="viewer_opt_mute">Silenciar</string>
@@ -267,13 +265,13 @@
     <string name="viewer_preparing_video">O Frame.io está preparando o vídeo</string>
     <string name="viewer_preparing_body">A reprodução começa sozinha assim que estiver pronto</string>
     <string name="viewer_media_unavailable_title">Prévia indisponível no Final(ish)</string>
-    <string name="viewer_media_unavailable_body">O Frame.io não compartilha a mídia deste arquivo com apps na sua conta, por exemplo com a função Viewer ou quando ela precisa de marca d\'água. Você pode vê-lo no Frame.io.</string>
+    <string name="viewer_media_unavailable_body">O Frame.io não compartilha a mídia deste arquivo com apps de terceiros na sua conta, por exemplo com a função Leitor ou quando uma marca d\'água é obrigatória. Você pode abri-lo no Frame.io.</string>
     <string name="viewer_open_on_frameio">Abrir no Frame.io</string>
 
     <!-- Viewer messages (snackbars) -->
     <string name="viewer_msg_offline_comment_queued">Você está off-line — o comentário será enviado quando você se reconectar</string>
     <string name="viewer_msg_offline_comment_retry">Você está off-line — toque em Tentar novamente para enviar o comentário com os anexos</string>
-    <string name="viewer_msg_upload_failed">Falha no upload (%1$d)</string>
+    <string name="viewer_msg_upload_failed">falha no upload (erro %1$d)</string>
     <string name="viewer_msg_attach_failed">Não foi possível anexar %1$s: %2$s</string>
     <string name="viewer_msg_attach_no_size">não foi possível ler o tamanho</string>
     <plurals name="viewer_msg_attachments_uploaded">
@@ -316,8 +314,9 @@
     </plurals>
     <string name="viewer_unstack">Desfazer pilha</string>
     <string name="viewer_unstack_title">Desfazer a pilha?</string>
-    <plurals name="viewer_unstack_body">
-        <item quantity="one">Sua versão (%1$d) vira um arquivo separado na pasta, com seus comentários. Mas o Frame.io mantém a pilha vazia: exclua-a na web.</item>
+    <!-- Always formatted with count >= 1 (non-empty stack), never 0. -->
+    <plurals name="viewer_unstack_body" tools:ignore="ImpliedQuantity">
+        <item quantity="one">Sua versão vira um arquivo separado na pasta, com seus comentários. Mas o Frame.io mantém a pilha vazia: exclua-a na web.</item>
         <item quantity="many">Suas %1$d versões viram arquivos separados na pasta, cada um com seus comentários. Mas o Frame.io mantém a pilha vazia: exclua-a na web.</item>
         <item quantity="other">Suas %1$d versões viram arquivos separados na pasta, cada um com seus comentários. Mas o Frame.io mantém a pilha vazia: exclua-a na web.</item>
     </plurals>
@@ -350,4 +349,7 @@
     <string name="viewer_action_copy_stack_to">Copiar pilha para…</string>
     <string name="viewer_action_duplicate_stack">Duplicar pilha</string>
     <string name="viewer_action_rename_stack">Renomear pilha</string>
+
+    <string name="viewer_audio_channels">%1$d can.</string>
+    <string name="viewer_audio_bit_depth">%1$d bits</string>
 </resources>

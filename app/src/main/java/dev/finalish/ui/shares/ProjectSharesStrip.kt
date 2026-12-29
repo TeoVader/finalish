@@ -125,10 +125,11 @@ private fun ShareChipCard(s: Share, accountId: String?, onClick: () -> Unit) {
             )
         }
         Spacer(Modifier.size(10.dp))
+        val res = androidx.compose.ui.platform.LocalResources.current
         Text(
             when {
                 !s.enabled -> stringResource(R.string.shares_status_off)
-                s.expiration != null -> Format.remaining(s.expiration)?.let { left -> stringResource(R.string.shares_expires_in, left) }
+                s.expiration != null -> Format.remaining(res, s.expiration)?.let { left -> stringResource(R.string.shares_expires_in, left) }
                     ?: stringResource(R.string.shares_status_expired)
                 s.lastViewedAt != null -> stringResource(R.string.shares_viewed, Format.relative(s.lastViewedAt))
                 else -> stringResource(R.string.shares_not_viewed_yet)

@@ -81,7 +81,7 @@ fun MetadataField.isEmpty(): Boolean = when {
 }
 
 /** Human formatting for technical numeric fields (by field name). */
-fun MetadataField.prettyValue(): String? {
+fun MetadataField.prettyValue(res: android.content.res.Resources? = null): String? {
     val n = name.lowercase()
     val d = doubleValue
     if (fieldType == "number" && d != null) return when {
@@ -92,14 +92,18 @@ fun MetadataField.prettyValue(): String? {
         "sample rate" in n -> String.format(Locale.US, "%.1f kHz", d / 1000)
         "frame rate" in n -> String.format(Locale.US, "%.3f fps", d).replace(Regex("\\.?0+ fps$"), " fps")
         // Lossy formats (MP3, AAC) have no bit depth: Frame.io sends 0.
-        "bit depth" in n -> if (d > 0) "${d.toLong()}-bit" else "—"
+        "bit depth" in n -> if (d > 0) res?.getString(R.string.viewer_audio_bit_depth, d.toLong().toInt()) ?: "${d.toLong()}-bit" else "—"
         "start time" in n || "end time" in n -> Format.clock((d * 1000).toLong())
         "count" in n || "channels" in n || "width" in n || "height" in n -> d.toLong().toString()
         d % 1.0 == 0.0 -> d.toLong().toString()
         else -> d.toString()
     }
     if (fieldType == "date") return textValue?.let { formatDate(it) }
-    if (fieldType == "toggle") return when (boolValue) { true -> "Yes"; false -> "No"; null -> null }
+    if (fieldType == "toggle") return when (boolValue) {
+        true -> res?.getString(R.string.viewer_yes) ?: "Yes"
+        false -> res?.getString(R.string.viewer_no) ?: "No"
+        null -> null
+    }
     return textValue
 }
 
@@ -173,7 +177,7 @@ fun MetadataFieldRow(
                     }
                 }
                 else -> {
-                    val v = f.prettyValue()
+                    val v = f.prettyValue(androidx.compose.ui.platform.LocalResources.current)
                     if (v.isNullOrBlank()) Placeholder(
                         editable,
                         when (f.fieldType) { "date" -> stringResource(R.string.viewer_field_set_date); "select" -> stringResource(R.string.viewer_field_choose); else -> stringResource(R.string.viewer_field_add) },

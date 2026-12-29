@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Errors shown on screen (core/network userMessage) -->
-    <string name="core_error_no_api_route">O Frame.io ainda não oferece isso pela API para a sua conta.</string>
+    <string name="core_error_no_api_route">Esta ação ainda não está disponível para a sua conta do Frame.io em apps de terceiros.</string>
     <string name="core_error_session_expired">Sua sessão expirou. Faça login novamente.</string>
     <string name="core_error_forbidden">Você não tem permissão para fazer isso.</string>
     <string name="core_error_not_found">Este item não existe mais.</string>
@@ -10,7 +10,7 @@
     <string name="core_error_offline">Parece que você está off-line.</string>
     <string name="core_error_storage_full">Não há espaço livre suficiente neste dispositivo.</string>
     <string name="core_error_file">Não foi possível ler ou gravar o arquivo neste dispositivo.</string>
-    <string name="core_error_listing_too_long">Uma pasta tem itens demais para listar todos: a operação foi interrompida para não deixar arquivos de fora.</string>
+    <string name="core_error_listing_too_long">Esta pasta tem itens demais para carregar tudo de uma vez: a ação foi interrompida para não deixar nenhum arquivo de fora.</string>
     <string name="core_error_network">A conexão com o Frame.io falhou. Tente novamente.</string>
     <string name="core_error_generic">Algo deu errado.</string>
 
@@ -47,7 +47,6 @@
     <string name="core_transfer_read_failed">Não foi possível ler o arquivo compartilhado</string>
     <!-- "25.1 MB of 79.0 MB" -->
     <string name="core_transfer_progress">%1$s de %2$s</string>
-    <string name="core_transfer_speed">%1$s/s</string>
     <string name="core_transfer_eta_seconds">Faltam %1$ds</string>
     <string name="core_transfer_eta_minutes">Faltam %1$dmin %2$ds</string>
     <string name="core_transfer_eta_hours">Faltam %1$dh %2$dmin</string>
@@ -82,14 +81,7 @@
     <!-- Playback quality (core/data Settings) -->
     <string name="core_quality_auto">Automática</string>
     <string name="core_quality_original">Original</string>
-    <string name="core_quality_2160">2160p (4K)</string>
-    <string name="core_quality_1080">1080p (HD)</string>
-    <string name="core_quality_720">720p (HD)</string>
-    <string name="core_quality_540">540p</string>
-    <string name="core_quality_360">360p</string>
-    <string name="core_quality_180">180p</string>
     <!-- A rendition height without a named quality: "1440p" -->
-    <string name="core_quality_height">%1$dp</string>
 
     <!-- Time format -->
     <string name="core_time_format_timecode">Timecode</string>
@@ -218,4 +210,27 @@
         <item quantity="many">%1$d novas versões enviadas (V%2$d)</item>
         <item quantity="other">%1$d novas versões enviadas (V%2$d)</item>
     </plurals>
+
+    <!-- Short remaining durations (Format.remaining) -->
+    <string name="core_time_minutes_short">%1$d min</string>
+    <string name="core_time_hours_short">%1$d h</string>
+    <string name="core_time_days_short">%1$d d</string>
+
+    <!-- OAuth & loopback sign-in -->
+    <string name="core_oauth_expired">O login expirou, tente novamente.</string>
+    <string name="core_oauth_mismatch">Estado OAuth incompatível — tente novamente.</string>
+    <string name="core_oauth_missing_code">Código de autorização ausente.</string>
+    <string name="core_oauth_adobe_failed">Não foi possível concluir o login na Adobe (erro %1$d). Tente novamente.</string>
+    <string name="core_oauth_loopback_title">Login concluído</string>
+    <string name="core_oauth_loopback_body">Você já pode voltar ao Final(ish).</string>
+    <string name="core_oauth_loopback_button">Voltar ao Final(ish)</string>
+
+    <!-- Additional plan limit features -->
+    <string name="core_plan_feature_share_disable_downloads">desativar downloads em links de compartilhamento</string>
+    <string name="core_plan_feature_share_disable_comments">desativar comentários em links de compartilhamento</string>
+    <string name="core_plan_feature_share_hide_versions">ocultar versões em links de compartilhamento</string>
+    <string name="core_plan_feature_custom_branding">personalização de marca</string>
+    <string name="core_plan_feature_restricted_projects">projetos restritos</string>
+    <string name="core_plan_feature_internal_comments">comentários internos</string>
+    <string name="core_plan_feature_multiple_workspaces">múltiplos espaços de trabalho</string>
 </resources>

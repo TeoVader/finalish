@@ -280,7 +280,7 @@
     <string name="shares_remove_reviewer_body">Ya no podrá abrir este enlace. El cambio es inmediato.</string>
     <string name="shares_remove_file_body">Los revisores dejarán de verlo a través de este enlace. El archivo sigue en el proyecto.</string>
     <string name="shares_opened_with_access_title">Abierto con tu acceso</string>
-    <string name="shares_opened_with_access_body">Este enlace compartido es de tu cuenta, así que se abrió como el archivo o la carpeta con tus propios permisos. Su caducidad, frase de contraseña, ajuste de descargas y marca de agua no se aplican aquí.</string>
+    <string name="shares_opened_with_access_body">Este enlace compartido pertenece a tu cuenta, así que se abrió directamente con tus propios permisos. La caducidad, la contraseña, el ajuste de descargas y la marca de agua del enlace no se aplican aquí.</string>
     <string name="shares_open_link_in_browser">Abrir el enlace compartido en el navegador</string>
     <string name="shares_new_template">Nueva plantilla</string>
     <string name="shares_edit_template">Editar plantilla</string>

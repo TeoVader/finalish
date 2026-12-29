@@ -271,7 +271,7 @@
     <string name="shares_remove_reviewer_body">They will no longer be able to open this link. This happens right away.</string>
     <string name="shares_remove_file_body">Reviewers will no longer see it through this link. The file stays in the project.</string>
     <string name="shares_opened_with_access_title">Opened with your access</string>
-    <string name="shares_opened_with_access_body">This share link is from your account, so it opened as the file or folder with your own permissions. Its expiry, passphrase, download setting and watermark don\'t apply here.</string>
+    <string name="shares_opened_with_access_body">This share link belongs to your account, so it opened directly with your own permissions. The link\'s expiry, passphrase, download setting, and watermark don\'t apply here.</string>
     <string name="shares_open_link_in_browser">Open the share link in the browser</string>
     <string name="shares_new_template">New template</string>
     <string name="shares_edit_template">Edit template</string>

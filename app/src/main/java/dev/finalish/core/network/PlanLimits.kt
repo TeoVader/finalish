@@ -38,6 +38,13 @@ object PlanLimits {
         "forensic_watermark" to "forensic watermarks",
         "user_groups" to "user groups",
         "custom_metadata" to "custom metadata fields",
+        "share_disable_downloads" to "disabling downloads on share links",
+        "share_disable_comments" to "disabling comments on share links",
+        "share_hide_versions" to "hiding versions on share links",
+        "custom_branding" to "custom branding",
+        "restricted_projects" to "restricted projects",
+        "internal_comments" to "internal comments",
+        "multiple_workspaces" to "multiple workspaces",
     )
 
     /** Free allows two projects; going over gets the account locked (Frame.io's "3 of 2" email). */
@@ -96,6 +103,13 @@ object PlanLimits {
         "forensic_watermark" to R.string.core_plan_feature_forensic_watermark,
         "user_groups" to R.string.core_plan_feature_user_groups,
         "custom_metadata" to R.string.core_plan_feature_custom_metadata,
+        "share_disable_downloads" to R.string.core_plan_feature_share_disable_downloads,
+        "share_disable_comments" to R.string.core_plan_feature_share_disable_comments,
+        "share_hide_versions" to R.string.core_plan_feature_share_hide_versions,
+        "custom_branding" to R.string.core_plan_feature_custom_branding,
+        "restricted_projects" to R.string.core_plan_feature_restricted_projects,
+        "internal_comments" to R.string.core_plan_feature_internal_comments,
+        "multiple_workspaces" to R.string.core_plan_feature_multiple_workspaces,
     )
 
     /** [label] in the app's language (unknown keys stay as the API names them). */

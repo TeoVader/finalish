@@ -337,9 +337,11 @@ fun FeedbackScreen(initialKind: FeedbackKind, accountId: String?, onBack: () -> 
                 AnimatedVisibility(showDetails) {
                     Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                         device.forEach { (k, v) ->
+                            val label = DeviceInfo.keyLabelRes(k)?.let { stringResource(it) } ?: k
+                            val shown = DeviceInfo.valueLabelRes(k, v)?.let { stringResource(it) } ?: v
                             Row {
-                                Text(k, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, modifier = Modifier.width(120.dp))
-                                Text(v, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
+                                Text(label, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, modifier = Modifier.width(120.dp))
+                                Text(shown, style = MaterialTheme.typography.bodySmall, color = Palette.TextSecondary)
                             }
                         }
                     }

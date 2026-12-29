@@ -109,6 +109,20 @@ class LoopbackReceiverTest {
         assertFalse("finalish://auth-done" in html)
     }
 
+    @Test fun `success page renders localized copy and escapes HTML`() {
+        val html = LoopbackReceiver.successHtml(
+            returnScheme = "dev.finalish.debug",
+            strings = LoopbackReceiver.SuccessPageStrings(
+                title = "Accesso <ok>",
+                body = "Torna & apri \"Final(ish)\"",
+                button = "Torna all'app",
+            ),
+        )
+        assertTrue("<h2>Accesso &lt;ok&gt;</h2>" in html)
+        assertTrue("<p>Torna &amp; apri &quot;Final(ish)&quot;</p>" in html)
+        assertTrue(">Torna all&#39;app</a>" in html)
+    }
+
     @Test fun `awaitRedirect closes server socket even when coroutine is already cancelled`() = runBlocking {
         val port = ServerSocket(0).use { it.localPort }
         val uri = "http://127.0.0.1:$port/callback"

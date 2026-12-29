@@ -51,7 +51,7 @@ data class ImsConfig(val clientId: String, val redirectUri: String) {
 }
 
 /** Adobe answered the token request with a 4xx: the grant (code or refresh token) is no longer valid. */
-class ImsRejected(code: Int, body: String) : Exception("Adobe sign-in failed ($code): $body")
+class ImsRejected(val code: Int, message: String) : Exception(message)
 
 @Serializable
 private data class TokenResponse(
@@ -71,6 +71,7 @@ class AuthManager(
     private val scope: CoroutineScope,
     private val store: SecureStore = SecureStore(context),
 ) {
+    private val appContext = context.applicationContext
     private val refreshMutex = Mutex()
     /** Guards the pending sign-in (verifier, state, redirect, start), so one redirect can consume it. */
     private val pendingLock = Any()
@@ -169,7 +170,10 @@ class AuthManager(
     suspend fun completeRedirect(uri: Uri): Result<Unit> = runCatching {
         val callback = uri.toString()
         when (val outcome = OAuthCallback.check(callback, takePendingSignIn(callback), System.currentTimeMillis())) {
-            is OAuthCallback.Outcome.Failed -> error(outcome.message)
+            is OAuthCallback.Outcome.Failed -> {
+                val localized = OAuthCallback.errorRes(outcome.message)?.let(appContext::getString) ?: outcome.message
+                error(localized)
+            }
             is OAuthCallback.Outcome.Code -> exchangeCode(outcome.code, outcome.pending)
         }
     }
@@ -321,9 +325,14 @@ class AuthManager(
         val req = Request.Builder().url("$IMS_HOST/ims/token/v3").post(body).build()
         http.newCall(req).execute().use { resp ->
             val text = resp.body.string().orEmpty()
-            // A refused grant; rate limits (429) and timeouts (408) are temporary and keep the session.
-            if (resp.code in 400..499 && resp.code != 408 && resp.code != 429) throw ImsRejected(resp.code, text.take(200))
-            if (!resp.isSuccessful) error("Adobe sign-in failed (${resp.code}): ${text.take(200)}")
+            if (!resp.isSuccessful) {
+                val safeBody = dev.finalish.core.feedback.Sanitizer.clean(text.take(200))
+                dev.finalish.core.util.AppLog.w("Adobe IMS token error (${resp.code}): $safeBody")
+                val userMsg = appContext.getString(dev.finalish.R.string.core_oauth_adobe_failed, resp.code)
+                // A refused grant; rate limits (429) and timeouts (408) are temporary and keep the session.
+                if (resp.code in 400..499 && resp.code != 408 && resp.code != 429) throw ImsRejected(resp.code, userMsg)
+                error(userMsg)
+            }
             json.decodeFromString(TokenResponse.serializer(), text)
         }
     }
