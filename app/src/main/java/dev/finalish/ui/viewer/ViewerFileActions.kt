@@ -52,41 +52,42 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         val currentUri = player.loadedUri
         val par = player.videoPixelAspectRatio
         val fps = session.fps()
-        val startFrame = session.startTimecodeFrame()
+        val sourceTc = session.sourceTimecode()
         scope.launch {
-            runCatching {
-                val (fresh, _) = requireDownload(f.id)
-                if (state.value.file?.id != f.id) return@launch
-                val highResUrl = pickHigherResStillUrl(fresh, currentUri)
-                val baseBitmap = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    val retrieved = highResUrl?.let { extractFrameAtMs(it, capturedPosMs, par) }
-                    val best = when {
-                        retrieved != null && fallbackBitmap != null ->
-                            if (retrieved.width.toLong() * retrieved.height >= fallbackBitmap.width.toLong() * fallbackBitmap.height) retrieved else fallbackBitmap
-                        retrieved != null -> retrieved
-                        else -> fallbackBitmap
-                    } ?: error(session.str(R.string.viewer_msg_no_frame))
-                    val finalBitmap = if (includeAnnotations && (shapes.isNotEmpty() || anchors.isNotEmpty())) {
-                        burnAnnotationsOntoBitmap(best, shapes, anchors)
-                    } else best
-                    val tc = Format.timecode(capturedPosMs, fps, startFrame).replace(':', '-').replace(';', '-')
-                    val name = stillFileName(f.name, tc)
-                    runCatching { saveImage(finalBitmap, name) }.getOrElse { error(session.str(R.string.viewer_msg_still_failed)) }
-                    finalBitmap.width to finalBitmap.height
-                }
-                baseBitmap
-            }.onSuccess { (w, h) -> messages.emit(session.str(R.string.viewer_msg_still_saved, w, h)) }
-                .onFailure { messages.emit(it.message ?: it.userMessage()) }
-        }
-    }
-
-    private fun pickHigherResStillUrl(file: Asset, currentUri: String?): String? {
-        val orig = file.urlOf(RenditionSource.Original).takeIf { isOriginalVideoHardwarePlayable(file) }
-        val hq = file.urlOf(RenditionSource.HighQuality)
-        return when {
-            orig != null && orig != currentUri -> orig
-            hq != null && hq != currentUri && currentUri != orig -> hq
-            else -> null
+            var retrieved: android.graphics.Bitmap? = null
+            var finalBitmap: android.graphics.Bitmap? = null
+            try {
+                runCatching {
+                    val (fresh, _) = requireDownload(f.id)
+                    if (state.value.file?.id != f.id) return@launch
+                    val highResUrl = pickHigherResStillUrl(fresh, currentUri)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        retrieved = highResUrl?.let { extractFrameAtMs(it, capturedPosMs, par) }
+                        val best = when {
+                            retrieved != null && fallbackBitmap != null ->
+                                if (retrieved!!.width.toLong() * retrieved!!.height >= fallbackBitmap.width.toLong() * fallbackBitmap.height) retrieved!! else fallbackBitmap
+                            retrieved != null -> retrieved!!
+                            else -> fallbackBitmap
+                        } ?: error(session.str(R.string.viewer_msg_no_frame))
+                        finalBitmap = if (includeAnnotations && (shapes.isNotEmpty() || anchors.isNotEmpty())) {
+                            burnAnnotationsOntoBitmap(best, shapes, anchors)
+                        } else best
+                        val tc = Format.timecode(capturedPosMs, fps, sourceTc.startFrame, sourceTc.dropFrame)
+                            .replace(':', '-')
+                            .replace(';', '-')
+                        val name = stillFileName(f.name, tc)
+                        runCatching { saveImage(finalBitmap!!, name) }.getOrElse { error(session.str(R.string.viewer_msg_still_failed)) }
+                        finalBitmap!!.width to finalBitmap!!.height
+                    }
+                }.onSuccess { (w, h) -> messages.emit(session.str(R.string.viewer_msg_still_saved, w, h)) }
+                    .onFailure { messages.emit(it.message ?: it.userMessage()) }
+            } finally {
+                val distinct = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<android.graphics.Bitmap, Boolean>())
+                fallbackBitmap?.let { distinct += it }
+                retrieved?.let { distinct += it }
+                finalBitmap?.let { distinct += it }
+                distinct.forEach { bmp -> if (!bmp.isRecycled) bmp.recycle() }
+            }
         }
     }
 
@@ -97,7 +98,9 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
             val raw = retriever.getFrameAtTime(positionMs * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
             val target = displayFrameSize(raw.width, raw.height, par, rotationDegrees = 0)
             if (target != null && (target.first != raw.width || target.second != raw.height)) {
-                raw.scale(target.first, target.second)
+                val scaled = raw.scale(target.first, target.second)
+                if (scaled !== raw && !raw.isRecycled) raw.recycle()
+                scaled
             } else raw
         } catch (_: Throwable) {
             null
@@ -324,6 +327,28 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
     }
 }
 
+/**
+ * Picks a higher-resolution rendition URL to extract a still frame from when the currently playing
+ * stream is lower than `highQuality` (or a hardware-decodable `original`). Compares by stable
+ * [PlayerController.cacheKey] so rotated Frame.io signatures don't trigger redundant fetches.
+ */
+internal fun pickHigherResStillUrl(
+    file: Asset,
+    currentUri: String?,
+    originalPlayable: Boolean = isOriginalVideoHardwarePlayable(file),
+): String? {
+    val currentKey = currentUri?.takeIf { it.isNotBlank() }?.let { PlayerController.cacheKey(it.toUri()) }
+    fun sameAsCurrent(url: String): Boolean =
+        currentKey != null && PlayerController.cacheKey(url.toUri()) == currentKey
+    val orig = file.urlOf(RenditionSource.Original)?.takeIf { originalPlayable }
+    val hq = file.urlOf(RenditionSource.HighQuality)
+    return when {
+        orig != null && !sameAsCurrent(orig) -> orig
+        hq != null && !sameAsCurrent(hq) && (orig == null || !sameAsCurrent(orig)) -> hq
+        else -> null
+    }
+}
+
 /** Draws normalized frame [shapes] and [anchors] onto a mutable copy of [source] for annotated still export. */
 internal fun burnAnnotationsOntoBitmap(
     source: android.graphics.Bitmap,
@@ -331,6 +356,7 @@ internal fun burnAnnotationsOntoBitmap(
     anchors: List<androidx.compose.ui.geometry.Offset>,
 ): android.graphics.Bitmap {
     val out = source.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        ?: error("Could not allocate mutable bitmap for annotations")
     val canvas = android.graphics.Canvas(out)
     val w = out.width.toFloat()
     val h = out.height.toFloat()

@@ -38,8 +38,11 @@ internal class ViewerSession(
         return 24.0
     }
 
+    /** Source start timecode (frame offset + explicit NDF/DF flag) when present in metadata. */
+    fun sourceTimecode(): SourceTimecode = state.value.file?.sourceTimecode(fps()) ?: SourceTimecode()
+
     /** Source start timecode offset in frames, or 0 when absent. */
-    fun startTimecodeFrame(): Long = state.value.file?.startTimecodeFrame(fps()) ?: 0L
+    fun startTimecodeFrame(): Long = sourceTimecode().startFrame
 
     fun commentMs(c: Comment): Long? {
         val fps = fps()

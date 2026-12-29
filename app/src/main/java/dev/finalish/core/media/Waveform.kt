@@ -63,7 +63,7 @@ object Waveform {
                 FloatArray(bins) { buf.float }
             }.getOrNull()
         }
-        val result = runCatching { decode(source, bins) }.getOrNull() ?: return@withContext null
+        val result = dev.finalish.core.util.runCatchingCancellable { decode(source, bins) }.getOrNull() ?: return@withContext null
         runCatching {
             val dir = cache.parentFile?.apply { mkdirs() }
             val buf = ByteBuffer.allocate(bins * 4).order(ByteOrder.LITTLE_ENDIAN)

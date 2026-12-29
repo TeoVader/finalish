@@ -177,11 +177,15 @@ object Format {
         )
     }
 
-    /** SMPTE HH:MM:SS:FF (or HH:MM:SS;FF for drop-frame rates), optionally offset by [startFrame]. */
-    fun timecode(ms: Long, fps: Double, startFrame: Long = 0L): String {
+    /**
+     * SMPTE HH:MM:SS:FF (or HH:MM:SS;FF for drop-frame rates), optionally offset by [startFrame].
+     * When [dropFrame] is non-null (e.g. preserved from a source start timecode), it overrides
+     * the default FPS-based drop-frame detection.
+     */
+    fun timecode(ms: Long, fps: Double, startFrame: Long = 0L, dropFrame: Boolean? = null): String {
         val f = fps.coerceAtLeast(1.0)
         val frames = (ms.coerceAtLeast(0L) / 1000.0 * f).roundToLong() + startFrame
-        return frameToTimecode(frames.coerceAtLeast(0L), f)
+        return frameToTimecode(frames.coerceAtLeast(0L), f, dropFrame = dropFrame ?: isDropFrameFps(f))
     }
 
     fun framesToMs(frame: Int, fps: Double): Long = (frame / fps.coerceAtLeast(1.0) * 1000).roundToLong()
@@ -189,9 +193,13 @@ object Format {
 
     /**
      * Parses HH:MM:SS:FF (NDF) or HH:MM:SS;FF (SMPTE DF at 29.97 / 59.94) into a 0-based frame number.
+     * Validates component ranges (`mm < 60`, `ss < 60`, `ff < nominalFps`), ensures `;` is the
+     * frames separator, and rejects non-existent dropped frames in drop-frame mode.
      */
     fun timecodeToFrame(tc: String, fps: Double): Int? {
         val trimmed = tc.trim()
+        val semiCount = trimmed.count { it == ';' }
+        if (semiCount > 1 || (semiCount == 1 && trimmed.lastIndexOf(';') <= trimmed.lastIndexOf(':'))) return null
         val parts = trimmed.split(':', ';').mapNotNull { it.toIntOrNull() }
         if (parts.size != 4 || parts.any { it < 0 }) return null
         val nominalFps = fps.roundToLong().coerceAtLeast(1L).toInt()
@@ -199,10 +207,12 @@ object Format {
         val mm = parts[1].toLong()
         val ss = parts[2].toLong()
         val ff = parts[3].toLong()
+        if (mm >= 60L || ss >= 60L || ff >= nominalFps) return null
         val base = ((hh * 3600L + mm * 60L + ss) * nominalFps) + ff
-        val dropFrame = ';' in trimmed && isDropFrameFps(fps) && (nominalFps == 30 || nominalFps == 60)
+        val dropFrame = semiCount == 1 && isDropFrameFps(fps) && (nominalFps == 30 || nominalFps == 60)
         if (dropFrame) {
             val dropFrames = nominalFps / 15L
+            if (mm % 10L != 0L && ss == 0L && ff < dropFrames) return null
             val totalMinutes = hh * 60L + mm
             val dropped = dropFrames * (totalMinutes - totalMinutes / 10L)
             return (base - dropped).toInt()

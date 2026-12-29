@@ -151,8 +151,8 @@ fun ViewerScreen(
     }
 
     val fps = vm.fps()
-    val startFrame = remember(state.file, fps) { state.file?.startTimecodeFrame(fps) ?: 0L }
-    val timeLabel: (Long) -> String = { formatTime(it, fps, settings.timeFormat, startFrame) }
+    val sourceTc = remember(state.file, fps) { state.file?.sourceTimecode(fps) ?: SourceTimecode() }
+    val timeLabel: (Long) -> String = { formatTime(it, fps, settings.timeFormat, sourceTc.startFrame, sourceTc.dropFrame) }
 
     // Annotations visible on the frame: the selected comment, or any comment at the paused playhead.
     val frameComments by remember(state.comments, state.selectedCommentId, controller.isPlaying, state.kind, view.showAnnotations, fps) {

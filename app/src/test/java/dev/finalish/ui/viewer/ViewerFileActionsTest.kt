@@ -188,4 +188,111 @@ class ViewerFileActionsTest : ViewModelTest() {
         // Player must already be paused synchronously before requireDownload fails/runs.
         assertFalse(player.player.playWhenReady)
     }
+
+    @Test fun `transcoding ProRes or H264 video stays Preparing and never marks unplayableFormat`() {
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on(
+            "GET accounts/acc/files/prores-transcoding",
+            FakeFrameio.data(
+                """{"id":"prores-transcoding","type":"file","name":"Master.mov","media_type":"video/quicktime","status":"transcoding","media_links":{"original":{"download_url":"https://assets.frame.io/orig/master.mov"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/prores-transcoding/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/prores-transcoding/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+
+        val container = FinalishApp.container(app)
+        val transcodingVm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { PlayerController(app) }
+
+        transcodingVm.bind("acc", "prores-transcoding", "file")
+        val preparingState = awaitValue(transcodingVm.state) { it.preparing }
+        assertTrue(preparingState.preparing)
+        assertFalse(preparingState.unplayableFormat)
+        assertFalse(preparingState.mediaUnavailable)
+
+        // Once transcoding finishes without proxies, ProRes original becomes unplayableFormat.
+        frameio.on(
+            "GET accounts/acc/files/prores-done",
+            FakeFrameio.data(
+                """{"id":"prores-done","type":"file","name":"Master.mov","media_type":"video/quicktime","status":"transcoded","media_links":{"original":{"download_url":"https://assets.frame.io/orig/master.mov"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/prores-done/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/prores-done/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+        val doneVm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { PlayerController(app) }
+
+        doneVm.bind("acc", "prores-done", "file")
+        val unplayableState = awaitValue(doneVm.state) { it.unplayableFormat }
+        assertTrue(unplayableState.unplayableFormat)
+        assertFalse(unplayableState.preparing)
+    }
+
+    @Test fun `pickHigherResStillUrl compares by cacheKey across rotated signatures`() {
+        val asset = Asset(
+            id = "v1", name = "Clip.mp4", mediaType = "video/mp4",
+            mediaLinks = dev.finalish.core.model.MediaLinks(
+                original = dev.finalish.core.model.MediaLink(inlineUrl = "https://assets.frame.io/encode/v1/orig.mp4?Signature=fresh"),
+                highQuality = dev.finalish.core.model.MediaLink(url = "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=fresh"),
+                efficient = dev.finalish.core.model.MediaLink(url = "https://assets.frame.io/encode/v1/h264_360.mp4?Signature=fresh"),
+            ),
+        )
+        // Playing the same HQ rendition with an older signature -> no redundant fetch!
+        assertNull(
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=old",
+                originalPlayable = false,
+            ),
+        )
+        // Playing 360p -> fetches HQ.
+        assertEquals(
+            "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=fresh",
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/h264_360.mp4?Signature=old",
+                originalPlayable = false,
+            ),
+        )
+        // Playing HQ when Original is hardware-playable -> fetches Original; same Original with old sig -> null.
+        assertEquals(
+            "https://assets.frame.io/encode/v1/orig.mp4?Signature=fresh",
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=old",
+                originalPlayable = true,
+            ),
+        )
+        assertNull(
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/orig.mp4?Signature=old",
+                originalPlayable = true,
+            ),
+        )
+    }
+
+    @Test fun `sourceTimecode preserves explicit NDF vs DF flag on 29_97 clips`() {
+        val ndfClip = Asset(
+            id = "v1", name = "A.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Start Time", value = kotlinx.serialization.json.JsonPrimitive("01:00:00:00"))),
+        )
+        val tcNdf = ndfClip.sourceTimecode(29.97)
+        assertEquals(108_000L, tcNdf.startFrame)
+        assertEquals(false, tcNdf.dropFrame)
+        assertEquals("01:00:00:00", formatTime(0L, 29.97, dev.finalish.core.data.TimeFormat.SourceTimecode, tcNdf.startFrame, tcNdf.dropFrame))
+
+        val dfClip = Asset(
+            id = "v2", name = "B.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Start Time", value = kotlinx.serialization.json.JsonPrimitive("01:00:00;00"))),
+        )
+        val tcDf = dfClip.sourceTimecode(29.97)
+        assertEquals(107_892L, tcDf.startFrame)
+        assertEquals(true, tcDf.dropFrame)
+        assertEquals("01:00:00;00", formatTime(0L, 29.97, dev.finalish.core.data.TimeFormat.SourceTimecode, tcDf.startFrame, tcDf.dropFrame))
+    }
 }

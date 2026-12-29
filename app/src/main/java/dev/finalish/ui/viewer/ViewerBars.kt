@@ -289,10 +289,10 @@ fun TransportBar(
                             LiveText({ timeLabel(controller.positionMs) }, style = TimecodeStyle, color = Palette.Text)
                             Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.viewer_time_format), tint = Palette.TextTertiary, modifier = Modifier.size(16.dp))
                         }
-                        val startFrame = remember(state.file, fps) { state.file?.startTimecodeFrame(fps) ?: 0L }
-                        val timeFormats = remember(startFrame, settings.timeFormat) {
+                        val sourceTc = remember(state.file, fps) { state.file?.sourceTimecode(fps) ?: SourceTimecode() }
+                        val timeFormats = remember(sourceTc.startFrame, settings.timeFormat) {
                             dev.finalish.core.data.TimeFormat.entries.filter {
-                                it != dev.finalish.core.data.TimeFormat.SourceTimecode || startFrame > 0L || settings.timeFormat == it
+                                it != dev.finalish.core.data.TimeFormat.SourceTimecode || sourceTc.startFrame > 0L || settings.timeFormat == it
                             }
                         }
                         DropdownMenu(timeMenu, onDismissRequest = { timeMenu = false }, shape = dev.finalish.ui.theme.MenuShape, containerColor = Palette.Surface3) {
@@ -302,7 +302,7 @@ fun TransportBar(
                                         Column {
                                             Text(stringResource(f.labelRes))
                                             Text(
-                                                formatTime(controller.positionMs, fps, f, startFrame),
+                                                formatTime(controller.positionMs, fps, f, sourceTc.startFrame, sourceTc.dropFrame),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Palette.TextTertiary,
                                             )

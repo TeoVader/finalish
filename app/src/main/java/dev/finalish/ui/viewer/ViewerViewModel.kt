@@ -272,13 +272,17 @@ class ViewerViewModel(
         if (f.kind != MediaKind.Video && f.kind != MediaKind.Audio) return
         val url = local?.let { "file://$it" } ?: pickStreamUrl(f) ?: run {
             dev.finalish.core.util.AppLog.i("No playable link (${f.media.mediaType}, status=${f.media.status})")
-            if (isUnplayableProFormatOnly(f)) {
-                preparingJob?.cancel()
-                _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = true) }
-            } else if (mediaState(f, hasLink = false) == MediaState.Unavailable) {
-                showUnavailable()
-            } else {
-                waitForRendition(f.id)
+            when (mediaState(f, hasLink = false)) {
+                MediaState.Preparing -> waitForRendition(f.id)
+                MediaState.Unavailable -> {
+                    if (isUnplayableProFormatOnly(f)) {
+                        preparingJob?.cancel()
+                        _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = true) }
+                    } else {
+                        showUnavailable()
+                    }
+                }
+                MediaState.Ready -> Unit
             }
             return
         }
@@ -343,9 +347,17 @@ class ViewerViewModel(
                         startPlayback(f)
                         return@launch
                     }
-                    // Transcoding finished without a link for this user: stop polling.
+                    // Transcoding finished or failed without a playable link: stop polling.
                     MediaState.Unavailable -> {
-                        _state.update { it.copy(file = metadata.withMeta(f), preparing = false, mediaUnavailable = true) }
+                        val unplayable = isUnplayableProFormatOnly(f)
+                        _state.update {
+                            it.copy(
+                                file = metadata.withMeta(f),
+                                preparing = false,
+                                mediaUnavailable = !unplayable,
+                                unplayableFormat = unplayable,
+                            )
+                        }
                         return@launch
                     }
                     MediaState.Preparing -> _state.update { it.copy(file = metadata.withMeta(f), preparing = true) }

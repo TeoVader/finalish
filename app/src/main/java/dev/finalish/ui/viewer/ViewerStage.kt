@@ -334,7 +334,7 @@ internal fun MediaArea(
                             TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen, overlay = true, onDownloadStill = onDownloadStill)
                         }
                         // Nothing to play: keep the centre for the card that says so.
-                        if (!state.mediaUnavailable) Box(Modifier.align(Alignment.Center)) {
+                        if (!state.mediaUnavailable && !state.unplayableFormat) Box(Modifier.align(Alignment.Center)) {
                             GlassIconButton(
                                 if (controller.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                 stringResource(R.string.viewer_play_pause), controller::toggle, size = 68.dp,

@@ -104,7 +104,40 @@ class FormatTest {
 
         val df = 30_000.0 / 1001.0
         val start1hDf = Format.timecodeToFrame("01:00:00;00", df)!!.toLong()
-        assertEquals("01:00:00;00", Format.timecode(0L, df, startFrame = start1hDf))
+        assertEquals("01:00:00;00", Format.timecode(0L, df, startFrame = start1hDf, dropFrame = true))
+
+        // 29.97 clip with an NDF Start TC ("01:00:00:00") must display "01:00:00:00" at 0ms, NOT "01:00:03;18".
+        val start1hNdf = Format.timecodeToFrame("01:00:00:00", df)!!.toLong()
+        assertEquals(108_000L, start1hNdf)
+        assertEquals("01:00:00:00", Format.timecode(0L, df, startFrame = start1hNdf, dropFrame = false))
+    }
+
+    @Test fun timecodeToFrameRejectsInvalidRangesMisplacedSemicolonsAndDroppedFrames() {
+        val df2997 = 30_000.0 / 1001.0
+        val df5994 = 60_000.0 / 1001.0
+
+        // Out-of-range components
+        assertEquals(null, Format.timecodeToFrame("00:00:00:99", 24.0))
+        assertEquals(null, Format.timecodeToFrame("00:00:00:24", 24.0))
+        assertEquals(null, Format.timecodeToFrame("00:60:00:00", 24.0))
+        assertEquals(null, Format.timecodeToFrame("00:00:60:00", 24.0))
+
+        // Semicolon not in the frames separator position
+        assertEquals(null, Format.timecodeToFrame("00;01:00:02", df2997))
+        assertEquals(null, Format.timecodeToFrame("00:01;00;02", df2997))
+
+        // Non-existent dropped frames at 29.97 DF (00 and 01 on non-10th minutes)
+        assertEquals(null, Format.timecodeToFrame("00:01:00;00", df2997))
+        assertEquals(null, Format.timecodeToFrame("00:01:00;01", df2997))
+        assertEquals(1_800, Format.timecodeToFrame("00:01:00;02", df2997))
+        assertEquals(17_982, Format.timecodeToFrame("00:10:00;00", df2997))
+
+        // Non-existent dropped frames at 59.94 DF (00..03 on non-10th minutes)
+        for (ff in 0..3) {
+            assertEquals(null, Format.timecodeToFrame("00:01:00;0$ff", df5994))
+        }
+        assertEquals(3_600, Format.timecodeToFrame("00:01:00;04", df5994))
+        assertEquals(35_964, Format.timecodeToFrame("00:10:00;00", df5994))
     }
 
     @Test fun relativeTime() {

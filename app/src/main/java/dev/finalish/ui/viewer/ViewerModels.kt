@@ -95,6 +95,6 @@ enum class MediaState { Ready, Preparing, Unavailable }
  */
 internal fun mediaState(file: Asset, hasLink: Boolean): MediaState = when {
     hasLink -> MediaState.Ready
-    file.media.status == "transcoded" -> MediaState.Unavailable
+    file.media.status == "transcoded" || file.media.status == "failed" || file.media.status == "transcode_failed" -> MediaState.Unavailable
     else -> MediaState.Preparing
 }

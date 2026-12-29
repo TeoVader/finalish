@@ -193,9 +193,9 @@ internal fun computeCompareSync(
     followerState: Int,
     signedFollowerOffsetMs: Long,
 ): CompareSyncDecision {
-    val leaderEnded = leaderState == Player.STATE_ENDED
-    val followerEnded = followerState == Player.STATE_ENDED
-    if (leaderEnded && followerEnded) {
+    val leaderInactive = leaderState == Player.STATE_ENDED || leaderState == Player.STATE_IDLE
+    val followerInactive = followerState == Player.STATE_ENDED || followerState == Player.STATE_IDLE
+    if (leaderInactive && followerInactive) {
         return CompareSyncDecision(CompareSyncAction.AllEnded)
     }
 
@@ -203,9 +203,9 @@ internal fun computeCompareSync(
     val followerPastEnd = followerDurationMs > 0L && rawTarget >= followerDurationMs
     val followerBeforeStart = rawTarget < 0L
 
-    // If the leader finished first, let the longer follower finish cleanly without stopping it.
-    if (leaderEnded) {
-        if (followerPastEnd || followerEnded) return CompareSyncDecision(CompareSyncAction.AllEnded)
+    // If the leader finished or failed (STATE_IDLE), let the active follower keep advancing.
+    if (leaderInactive) {
+        if (followerPastEnd || followerInactive) return CompareSyncDecision(CompareSyncAction.AllEnded)
         return CompareSyncDecision(CompareSyncAction.InSync)
     }
 
@@ -219,7 +219,7 @@ internal fun computeCompareSync(
     if (followerBeforeStart) {
         return CompareSyncDecision(CompareSyncAction.FollowerWaitingBeforeStart, seekTargetMs = 0L)
     }
-    if (followerPastEnd || followerEnded) {
+    if (followerPastEnd || followerInactive) {
         return CompareSyncDecision(CompareSyncAction.FollowerEnded)
     }
 
@@ -232,10 +232,40 @@ internal fun computeCompareSync(
     }
 }
 
-/** Max timeline span across A and B, accounting for [offsetMs] (`B = A + offsetMs`). */
+/**
+ * True when [offsetMs] is negative and A is still in its initial slate before B starts (`A + offset < 0`):
+ * A must drive playback temporarily while B waits paused at 0ms, even if B is selected as audible.
+ */
+internal fun shouldDriveLeftBeforeRightStarts(leftPosMs: Long, leftState: Int, offsetMs: Long): Boolean =
+    offsetMs < 0L && leftPosMs + offsetMs < 0L && leftState != Player.STATE_ENDED && leftState != Player.STATE_IDLE
+
+/** Clamps manual sync [offsetMs] within `[-leftDurationMs, +rightDurationMs]` when durations are known. */
+internal fun clampCompareOffsetMs(offsetMs: Long, leftDurationMs: Long, rightDurationMs: Long): Long {
+    var clamped = offsetMs
+    if (leftDurationMs > 0L && clamped < -leftDurationMs) clamped = -leftDurationMs
+    if (rightDurationMs > 0L && clamped > rightDurationMs) clamped = rightDurationMs
+    return clamped
+}
+
+/** Max timeline span across A and B, accounting for [offsetMs] (`B = A + offsetMs`) with no dead tail. */
 internal fun compareMaxDurationMs(leftDurationMs: Long, rightDurationMs: Long, offsetMs: Long = 0L): Long {
     val rightSpanOnA = if (rightDurationMs > 0L) (rightDurationMs - offsetMs).coerceAtLeast(0L) else 0L
-    return maxOf(leftDurationMs.coerceAtLeast(0L), rightSpanOnA, rightDurationMs.coerceAtLeast(0L))
+    return maxOf(leftDurationMs.coerceAtLeast(0L), rightSpanOnA)
+}
+
+/** Resolves timeline position in A's coordinate space; never jumps back to A's end when pausing past it. */
+internal fun resolveCompareTimelinePositionMs(
+    leftPosMs: Long,
+    leftDurationMs: Long,
+    leftState: Int,
+    rightPosMs: Long,
+    rightDurationMs: Long,
+    offsetMs: Long,
+): Long {
+    val leftEnded = leftDurationMs > 0L && leftState == Player.STATE_ENDED
+    val maxDur = compareMaxDurationMs(leftDurationMs, rightDurationMs, offsetMs).coerceAtLeast(1L)
+    val rightOnA = (rightPosMs - offsetMs).coerceIn(0L, maxDur)
+    return if (leftEnded && rightDurationMs > 0L && rightOnA > leftPosMs) rightOnA else leftPosMs
 }
 
 /** Discreet mismatch badge when A and B differ in FPS or nominal resolution (e.g. `24fps · 25fps`). */
@@ -341,14 +371,14 @@ class CompareViewModel(
     fun syncPositions() {
         left.syncPosition()
         right.syncPosition()
-        val offset = _state.value.offsetMs
-        val leftEnded = left.durationMs > 0L && left.player.playbackState == Player.STATE_ENDED
-        val rightPlaying = right.isPlaying || right.player.playWhenReady
-        timelinePositionMs = if (leftEnded && rightPlaying && right.durationMs > 0L) {
-            (right.positionMs - offset).coerceIn(0L, maxDurationMs().coerceAtLeast(1L))
-        } else {
-            left.positionMs
-        }
+        timelinePositionMs = resolveCompareTimelinePositionMs(
+            leftPosMs = left.positionMs,
+            leftDurationMs = left.durationMs,
+            leftState = left.player.playbackState,
+            rightPosMs = right.positionMs,
+            rightDurationMs = right.durationMs,
+            offsetMs = _state.value.offsetMs,
+        )
     }
 
     private fun isMetered(): Boolean = runCatching {
@@ -414,23 +444,34 @@ class CompareViewModel(
      * - Lets the longer side finish naturally when the shorter side reaches `STATE_ENDED`.
      */
     suspend fun followWhilePlaying() {
+        fun PlayerController.canResume(): Boolean =
+            error == null && player.playbackState != Player.STATE_ENDED && player.playbackState != Player.STATE_IDLE
+
         while (_state.value.isPlaying) {
             val listening = _state.value.listening
             val offsetMs = _state.value.offsetMs
-            val leader = if (listening == 0) left else right
-            val follower = if (listening == 0) right else left
+            // When offset is negative and A is still in its initial slate before B begins, drive
+            // temporarily on A so B waits paused at 0ms instead of jumping A past its slate.
+            val driveLeftForSlate = shouldDriveLeftBeforeRightStarts(
+                leftPosMs = left.player.currentPosition,
+                leftState = left.player.playbackState,
+                offsetMs = offsetMs,
+            )
+            val leftLeads = driveLeftForSlate || listening == 0
+            val leader = if (leftLeads) left else right
+            val follower = if (leftLeads) right else left
             // Leader is always at 1.0x to avoid pitch glitches on the audible track.
             if (leader.speed != 1f) leader.setPlaybackSpeed(1f)
             // follower_target = leader + signedOffset (when A leads: B = A + offset; when B leads: A = B - offset).
-            val signedOffset = if (listening == 0) offsetMs else -offsetMs
+            val signedOffset = if (leftLeads) offsetMs else -offsetMs
 
             val decision = computeCompareSync(
                 leaderPosMs = leader.player.currentPosition,
                 leaderDurationMs = leader.durationMs,
-                leaderState = leader.player.playbackState,
+                leaderState = if (leader.error != null) Player.STATE_IDLE else leader.player.playbackState,
                 followerPosMs = follower.player.currentPosition,
                 followerDurationMs = follower.durationMs,
-                followerState = follower.player.playbackState,
+                followerState = if (follower.error != null) Player.STATE_IDLE else follower.player.playbackState,
                 signedFollowerOffsetMs = signedOffset,
             )
 
@@ -449,34 +490,34 @@ class CompareViewModel(
                     if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
                 }
                 CompareSyncAction.FollowerWaitingBeforeStart -> {
-                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (leader.canResume() && !leader.player.playWhenReady) leader.play()
                     if (follower.player.playWhenReady) follower.pause()
                     if (follower.player.currentPosition > 20L) follower.seekTo(0L)
                     if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
                 }
                 CompareSyncAction.FollowerEnded -> {
-                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (leader.canResume() && !leader.player.playWhenReady) leader.play()
                     if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
                 }
                 CompareSyncAction.SeekFollower -> {
-                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
-                    if (!follower.player.playWhenReady) follower.play()
+                    if (leader.canResume() && !leader.player.playWhenReady) leader.play()
+                    if (follower.canResume() && !follower.player.playWhenReady) follower.play()
                     decision.seekTargetMs?.let { follower.seekTo(it) }
                     if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
                 }
                 CompareSyncAction.SpeedUpFollower -> {
-                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
-                    if (!follower.player.playWhenReady) follower.play()
+                    if (leader.canResume() && !leader.player.playWhenReady) leader.play()
+                    if (follower.canResume() && !follower.player.playWhenReady) follower.play()
                     if (follower.speed != 1.1f) follower.setPlaybackSpeed(1.1f)
                 }
                 CompareSyncAction.SlowDownFollower -> {
-                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
-                    if (!follower.player.playWhenReady) follower.play()
+                    if (leader.canResume() && !leader.player.playWhenReady) leader.play()
+                    if (follower.canResume() && !follower.player.playWhenReady) follower.play()
                     if (follower.speed != 0.9f) follower.setPlaybackSpeed(0.9f)
                 }
                 CompareSyncAction.InSync -> {
-                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
-                    if (follower.player.playbackState != Player.STATE_ENDED && !follower.player.playWhenReady) follower.play()
+                    if (leader.canResume() && !leader.player.playWhenReady) leader.play()
+                    if (follower.canResume() && !follower.player.playWhenReady) follower.play()
                     if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
                 }
             }
@@ -532,16 +573,19 @@ class CompareViewModel(
     }
 
     private fun adjustOffsetFrames(deltaFrames: Int) {
-        val nextFrames = _state.value.offsetFrames + deltaFrames
-        val nextMs = Format.framesToMs(nextFrames, fps())
-        _state.update { it.copy(offsetFrames = nextFrames, offsetMs = nextMs) }
-        right.seekTo((timelinePositionMs + nextMs).coerceAtLeast(0L))
+        val f = fps()
+        val candidateFrames = _state.value.offsetFrames + deltaFrames
+        val candidateMs = Format.framesToMs(candidateFrames, f)
+        val clampedMs = clampCompareOffsetMs(candidateMs, left.durationMs, right.durationMs)
+        val clampedFrames = if (clampedMs == candidateMs) candidateFrames else Format.msToFrame(clampedMs, f)
+        _state.update { it.copy(offsetFrames = clampedFrames, offsetMs = clampedMs) }
+        right.seekTo((timelinePositionMs + clampedMs).coerceAtLeast(0L))
     }
 
     private fun adjustOffsetMs(deltaMs: Long) {
-        val nextMs = _state.value.offsetMs + deltaMs
-        _state.update { it.copy(offsetMs = nextMs) }
-        right.seekTo((timelinePositionMs + nextMs).coerceAtLeast(0L))
+        val clampedMs = clampCompareOffsetMs(_state.value.offsetMs + deltaMs, left.durationMs, right.durationMs)
+        _state.update { it.copy(offsetMs = clampedMs) }
+        right.seekTo((timelinePositionMs + clampedMs).coerceAtLeast(0L))
     }
 
     private fun resetOffset() {
@@ -614,6 +658,8 @@ fun CompareScreen(
     var split by rememberSaveable { mutableFloatStateOf(0.5f) }
     var zoomScale by remember { mutableFloatStateOf(1f) }
     var zoomOffset by remember { mutableStateOf(Offset.Zero) }
+    // Reset pan offset when toggling Wipe <-> Side-by-side so zoom stays within the new pane bounds.
+    LaunchedEffect(wipe) { zoomOffset = Offset.Zero }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val a = state.left
     val b = state.right
@@ -635,11 +681,11 @@ fun CompareScreen(
     }
 
     val fps = vm.fps()
-    val startFrame = remember(a, fps) { a?.startTimecodeFrame(fps) ?: 0L }
+    val sourceTc = remember(a, fps) { a?.sourceTimecode(fps) ?: SourceTimecode() }
     val isAudio = a?.kind == MediaKind.Audio
     val isVideo = a?.kind == MediaKind.Video
     val timeFormat = if (isAudio && settings.timeFormat == TimeFormat.Frames) TimeFormat.Standard else settings.timeFormat
-    val timeLabel: (Long) -> String = { ms -> formatTime(ms, fps, timeFormat, startFrame) }
+    val timeLabel: (Long) -> String = { ms -> formatTime(ms, fps, timeFormat, sourceTc.startFrame, sourceTc.dropFrame) }
 
     val mismatchBadge = compareMismatchBadge(
         left = a, right = b,
@@ -739,15 +785,22 @@ fun CompareScreen(
                         .pointerInput(Unit) {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
+                                val touchSlop = viewConfiguration.touchSlop
                                 val handleX = size.width * split
                                 val nearHandle = abs(down.position.x - handleX) < 36.dp.toPx()
-                                var draggingWipe = zoomScale <= 1.01f || nearHandle
+                                val canStartWipe = zoomScale <= 1.01f || nearHandle
+                                var wipeActive = false
+                                var sawMulti = false
+                                var horizAccum = 0f
                                 do {
                                     val event = awaitPointerEvent()
                                     val multi = event.changes.size > 1
-                                    if (multi) draggingWipe = false
+                                    if (multi) {
+                                        sawMulti = true
+                                        wipeActive = false
+                                    }
                                     val centroid = event.calculateCentroid(useCurrent = true)
-                                    if (multi || (!draggingWipe && zoomScale > 1.01f)) {
+                                    if (sawMulti || (!wipeActive && zoomScale > 1.01f && !nearHandle)) {
                                         if (centroid.isSpecified) {
                                             val zoom = event.calculateZoom()
                                             val pan = event.calculatePan()
@@ -763,11 +816,17 @@ fun CompareScreen(
                                             }
                                             event.changes.forEach { if (it.positionChanged()) it.consume() }
                                         }
-                                    } else if (draggingWipe) {
+                                    } else if (canStartWipe) {
                                         val first = event.changes.firstOrNull()
-                                        if (first != null && first.positionChanged()) {
-                                            first.consume()
-                                            split = (first.position.x / size.width).coerceIn(0f, 1f)
+                                        if (first != null && !first.isConsumed && first.positionChanged()) {
+                                            if (!wipeActive) {
+                                                horizAccum += first.position.x - first.previousPosition.x
+                                                if (abs(horizAccum) > touchSlop) wipeActive = true
+                                            }
+                                            if (wipeActive) {
+                                                first.consume()
+                                                split = (first.position.x / size.width).coerceIn(0f, 1f)
+                                            }
                                         }
                                     }
                                 } while (event.changes.any { it.pressed })

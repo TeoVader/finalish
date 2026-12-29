@@ -149,6 +149,14 @@ class CompareViewModelTest : ViewModelTest() {
     @Test fun `maxDuration and mismatchBadge handle unequal durations, fps and resolutions`() {
         assertEquals(30_000L, compareMaxDurationMs(15_000L, 30_000L, offsetMs = 0L))
         assertEquals(32_000L, compareMaxDurationMs(15_000L, 30_000L, offsetMs = -2_000L))
+        // Positive offset shortens right's span on A's timeline without adding a dead tail.
+        assertEquals(20_000L, compareMaxDurationMs(15_000L, 30_000L, offsetMs = 10_000L))
+        assertEquals(15_000L, compareMaxDurationMs(15_000L, 30_000L, offsetMs = 20_000L))
+
+        // Offset clamping within [-leftDur, +rightDur]
+        assertEquals(-15_000L, clampCompareOffsetMs(-50_000L, 15_000L, 30_000L))
+        assertEquals(30_000L, clampCompareOffsetMs(50_000L, 15_000L, 30_000L))
+        assertEquals(5_000L, clampCompareOffsetMs(5_000L, 15_000L, 30_000L))
 
         fun video(id: String, fps: Double, w: Double, h: Double) = Asset(
             id = id, name = "$id.mp4", mediaType = "video/mp4",
@@ -162,5 +170,58 @@ class CompareViewModelTest : ViewModelTest() {
         assertEquals("24fps · 25fps", compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 25.0, 1920.0, 1080.0)))
         assertEquals("1080p · 2160p", compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 24.0, 3840.0, 2160.0)))
         assertEquals("24fps · 25fps  |  1080p · 2160p", compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 25.0, 3840.0, 2160.0)))
+    }
+
+    @Test fun `computeCompareSync handles STATE_IDLE error states gracefully`() {
+        // Both idle -> AllEnded
+        assertEquals(
+            CompareSyncAction.AllEnded,
+            computeCompareSync(
+                leaderPosMs = 0, leaderDurationMs = 0, leaderState = Player.STATE_IDLE,
+                followerPosMs = 0, followerDurationMs = 0, followerState = Player.STATE_IDLE,
+                signedFollowerOffsetMs = 0L,
+            ).action,
+        )
+        // Only leader failed/idle -> let active follower keep advancing (InSync)
+        assertEquals(
+            CompareSyncAction.InSync,
+            computeCompareSync(
+                leaderPosMs = 0, leaderDurationMs = 0, leaderState = Player.STATE_IDLE,
+                followerPosMs = 3_000, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+                signedFollowerOffsetMs = 0L,
+            ).action,
+        )
+        // Only follower failed/idle -> FollowerEnded (don't pause leader)
+        assertEquals(
+            CompareSyncAction.FollowerEnded,
+            computeCompareSync(
+                leaderPosMs = 3_000, leaderDurationMs = 20_000, leaderState = Player.STATE_READY,
+                followerPosMs = 0, followerDurationMs = 0, followerState = Player.STATE_IDLE,
+                signedFollowerOffsetMs = 0L,
+            ).action,
+        )
+    }
+
+    @Test fun `pausing past shorter left clip keeps timeline at right position and negative offset drives A slate first`() {
+        // Left ended at 10s, right paused at 15s -> timeline stays at 15s (never jumps back to 10s).
+        assertEquals(
+            15_000L,
+            resolveCompareTimelinePositionMs(
+                leftPosMs = 10_000L, leftDurationMs = 10_000L, leftState = Player.STATE_ENDED,
+                rightPosMs = 15_000L, rightDurationMs = 20_000L, offsetMs = 0L,
+            ),
+        )
+        // Negative offset (-2000ms): while A is at 500ms (before B starts at 2000ms), A must drive even when B is audible.
+        assertTrue(shouldDriveLeftBeforeRightStarts(leftPosMs = 500L, leftState = Player.STATE_READY, offsetMs = -2_000L))
+        assertEquals(
+            CompareSyncAction.FollowerWaitingBeforeStart,
+            computeCompareSync(
+                leaderPosMs = 500L, leaderDurationMs = 20_000L, leaderState = Player.STATE_READY,
+                followerPosMs = 0L, followerDurationMs = 20_000L, followerState = Player.STATE_READY,
+                signedFollowerOffsetMs = -2_000L,
+            ).action,
+        )
+        // Once A reaches 2000ms, B starts and takes over.
+        assertFalse(shouldDriveLeftBeforeRightStarts(leftPosMs = 2_000L, leftState = Player.STATE_READY, offsetMs = -2_000L))
     }
 }

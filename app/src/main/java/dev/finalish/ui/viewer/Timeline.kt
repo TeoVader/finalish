@@ -285,9 +285,15 @@ fun TimeReadout(text: String, modifier: Modifier = Modifier) {
     Text(text, style = TimecodeStyle, color = Color.White.copy(alpha = 0.9f), modifier = modifier)
 }
 
-fun formatTime(ms: Long, fps: Double, format: TimeFormat, startFrame: Long = 0L): String = when (format) {
+fun formatTime(
+    ms: Long,
+    fps: Double,
+    format: TimeFormat,
+    startFrame: Long = 0L,
+    startDropFrame: Boolean? = null,
+): String = when (format) {
     TimeFormat.Timecode -> Format.timecode(ms, fps)
-    TimeFormat.SourceTimecode -> Format.timecode(ms, fps, startFrame = startFrame)
+    TimeFormat.SourceTimecode -> Format.timecode(ms, fps, startFrame = startFrame, dropFrame = startDropFrame)
     TimeFormat.Standard -> Format.clock(ms)
     TimeFormat.Frames -> Format.msToFrame(ms, fps).toString()
 }

@@ -303,9 +303,10 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     private var steppedFrame = -1L
     private var steppedAt = -1L
 
-    fun stepFrames(frames: Int, fallbackFps: Double) {
+    fun stepFrames(frames: Int, fps: Double) {
         player.pause()
-        val frameMs = 1000.0 / fps(fallbackFps)
+        val effectiveFps = fps.takeIf { it > 1.0 } ?: fps()
+        val frameMs = 1000.0 / effectiveFps
         val pos = player.currentPosition
         // Frame numbers as the timecode counts them (Format.timecode rounds).
         val current = if (pos == steppedAt && steppedFrame >= 0) steppedFrame else (pos / frameMs).roundToLong()
