@@ -1,1 +1,1 @@
-Unofficial Frame.io client for Android: review videos, add timecoded comments
+Unofficial app for Frame.io on Android: review videos, add timecoded comments

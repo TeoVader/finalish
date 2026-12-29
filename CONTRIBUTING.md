@@ -12,8 +12,10 @@ Please don't put Frame.io links, account names or other private data in public i
 
 ## Building
 
-See [docs/building.md](docs/building.md): JDK 21 and the Android SDK (API 37). To sign in you
-need your own Adobe Developer credential ([Signing in](docs/building.md#signing-in)), or use demo mode.
+See [docs/building.md](docs/building.md): JDK 21 and the Android SDK (API 37). Local builds sign in
+out of the box using the OAuth Native App client ID in `gradle.properties` (or use demo mode);
+forks and separate distributions should register their own Adobe Developer credential
+([Signing in](docs/building.md#signing-in)).
 
 ## Before you open a pull request
 

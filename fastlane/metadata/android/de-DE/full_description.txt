@@ -1,6 +1,6 @@
 Inoffizielle App. Final(ish) ist weder mit Adobe oder Frame.io verbunden noch von ihnen unterstützt oder gesponsert. Adobe und Frame.io sind eingetragene Marken oder Marken von Adobe in den USA und/oder anderen Ländern.
 
-Final(ish) ist ein kostenloser Open-Source-Client für Frame.io auf Android-Smartphones und -Tablets. Frame.io hat keine offizielle Android-App (Stand: November 2026) – Final(ish) bringt die Video-Review von Frame.io auf Android: Cutter, Produzenten und Kunden prüfen Schnitte, kommentieren per Timecode und geben Versionen frei, egal wo sie sind.
+Final(ish) ist eine kostenlose Open-Source-App für Frame.io auf Android-Smartphones und -Tablets. Frame.io hat keine offizielle Android-App (Stand: Dezember 2026) – Final(ish) bringt die Video-Review von Frame.io auf Android: Cutter, Produzenten und Kunden prüfen Schnitte, kommentieren per Timecode und geben Versionen frei, egal wo sie sind.
 
 REVIEW
 • Framegenauer Player mit Timecode, 0,25–2× Geschwindigkeit, Loop, echten Auflösungen bis 4K und Bild-im-Bild
@@ -21,13 +21,13 @@ HOCHLADEN UND HERUNTERLADEN
 UND AUSSERDEM
 • Benachrichtigungen über neue Kommentare, Erwähnungen und geöffnete Freigabelinks, ganz ohne Server
 • Suche im gesamten Konto
-• Funktioniert mit allen Frame.io-Tarifen, auch Free
+• Funktioniert mit persönlichen Free-, Pro- und Team-Tarifen (Enterprise-Konten von Unternehmen oder Schulen erfordern eine Adobe-Prüfung oder Admin-Freigabe)
 • Smartphones und Tablets, im Hoch- und Querformat
 • Deutsch, Englisch, Italienisch, Französisch, Spanisch und Portugiesisch (Brasilien)
 • Demo-Modus: App ohne Konto ausprobieren
 
 Melde dich mit deiner eigenen Adobe ID an; du brauchst ein bestehendes Frame.io-Konto (V4).
-Mit Adobe-Konten von Unternehmen oder Schulen (Enterprise oder Federated ID) ist die Anmeldung eventuell noch nicht möglich.
+Enterprise- und Federated-ID-Konten werden von Adobe blockiert, bis die App geprüft oder von einem Admin freigegeben wurde.
 
 Um Frame.io-Links in der App zu öffnen, aktiviere „Frame.io-Links“ unter Einstellungen › Berechtigungen in der App.
 
