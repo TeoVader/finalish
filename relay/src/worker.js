@@ -168,7 +168,7 @@ async function report(request, env) {
     const path = `${folder}/${f.name}`;
     try {
       if (!branchReady) throw new Error('no assets branch');
-      await gh.putFile(path, f.bytes, `Report attachment: ${f.name}`);
+      await gh.putFile(path, await f.file.arrayBuffer(), `Report attachment: ${f.name}`);
       stored.push({ ...f, path, url: `https://github.com/${env.REPO}/blob/${ASSETS_BRANCH}/${encodePath(path)}` });
     } catch (e) {
       console.error('attachment', f.name, e.message);
@@ -212,7 +212,7 @@ function collectFiles(form) {
     total += value.size;
     if (total > MAX_TOTAL) throw new HttpError(413, 'too large');
     const name = safeName(value.name || field);
-    out.push({ field, name, type, size: value.size, bytes: value.arrayBuffer() });
+    out.push({ field, name, type, size: value.size, file: value });
   }
   return uniqueNames(out);
 }
@@ -427,7 +427,7 @@ function github(env) {
       await call('POST', '/git/refs', { ref: `refs/heads/${ASSETS_BRANCH}`, sha: commit.sha });
     },
     async putFile(path, bytes, message) {
-      const content = base64(await bytes);
+      const content = base64(bytes);
       for (let attempt = 1; ; attempt++) {
         try {
           return await call('PUT', `/contents/${encodePath(path)}`, { message, branch: ASSETS_BRANCH, content });

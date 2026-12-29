@@ -48,7 +48,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-[[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! "$REPO" =~ (^|/)\.{1,2}(/|$) ]] || die "--repo must be owner/name: $REPO"
+[[ "$REPO" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+$ ]] && [[ ! "$REPO" =~ (^|/)\.{1,2}(/|$) ]] || die "--repo must be owner/name: $REPO"
 [[ "$MONTHS" =~ ^[0-9]+$ ]] || die "--months takes a number"
 for n in "${REQUESTED_ISSUES[@]}"; do [[ "$n" =~ ^[0-9]+$ ]] || die "--issue takes a number"; done
 for f in "${REQUESTED_FOLDERS[@]}"; do [[ "$f" =~ ^${FOLDER_RE}$ ]] || die "not a report folder: $f"; done
@@ -68,11 +68,12 @@ trap 'rm -rf "$WORK"' EXIT
 echo "Repository: $REPO, branch: $BRANCH"
 echo "Cutoff: in-app reports closed before $BEFORE (and unreferenced folders uploaded before it)"
 
-# number <TAB> state <TAB> closedAt <TAB> space-separated folders linked from relay-managed sections
+# number <TAB> state <TAB> closedAt <TAB> space-separated folders linked from the issue
 #   <TAB> 1 if the in-app reporter created the issue, else 0
-# Scan only the relay-managed attachment sections (### Screenshots and ### Attachments, before the
-# fenced sections that follow) so untrusted text in the description or logs cannot pin or forge
-# folder links (see issueBody() in relay/src/worker.js).
+# For relay-created issues, scan only the relay-managed attachment sections (### Screenshots and
+# ### Attachments, before the fenced sections that follow) so untrusted text in the description or
+# logs cannot pin or forge folder links (see issueBody() in relay/src/worker.js). Hand-written
+# maintainer issues scan the full body so manually referenced folders are kept.
 JQ_FILTER='
 def attachment_sections:
   gsub("\r"; "")
@@ -88,12 +89,15 @@ def attachment_sections:
       end
     )
   | .lines | join("\n");
-.[] | [
+.[] |
+(.body // "") as $body |
+($body | test("'"${APP_MARKER_RE}"'")) as $from_app |
+[
   .number,
   .state,
   (.closedAt // ""),
-  ([(.body // "" | attachment_sections) | scan("'"${FOLDER_RE}"'")] | unique | join(" ")),
-  (if (.body // "" | test("'"${APP_MARKER_RE}"'")) then 1 else 0 end)
+  ([(if $from_app then ($body | attachment_sections) else $body end) | scan("'"${FOLDER_RE}"'")] | unique | join(" ")),
+  (if $from_app then 1 else 0 end)
 ] | @tsv
 '
 gh issue list --repo "$REPO" --state all --limit 100000 \
