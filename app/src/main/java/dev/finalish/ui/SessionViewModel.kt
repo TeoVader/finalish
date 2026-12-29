@@ -11,6 +11,8 @@ import dev.finalish.core.auth.AuthState
 import dev.finalish.core.model.Account
 import dev.finalish.core.model.User
 import dev.finalish.core.network.userMessage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -69,14 +71,38 @@ class SessionViewModel(app: Application, val container: AppContainer) : AndroidV
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             runCatching {
-                val me = container.repository.me()
-                _state.update { it.copy(me = me) }
-                val accounts = container.repository.accounts()
-                val saved = container.settings.settings.value.accountId
-                val selected = accounts.firstOrNull { it.id == saved }?.id
+                // Hydrate immediately from persisted settings and JsonCache so Home can paint
+                // cached projects on the first frame without waiting on the network.
+                val (saved, cachedMe, cachedAccounts) = coroutineScope {
+                    val savedJob = async { container.settings.current().accountId }
+                    val meJob = async { container.repository.cachedMe() }
+                    val accountsJob = async { container.repository.cachedAccounts() }
+                    Triple(savedJob.await(), meJob.await(), accountsJob.await())
+                }
+                if (saved != null || cachedMe != null || !cachedAccounts.isNullOrEmpty()) {
+                    val initialSelected = cachedAccounts?.firstOrNull { it.id == saved }?.id
+                        ?: saved
+                        ?: cachedAccounts?.maxByOrNull { if ("owner" in it.roles || "admin" in it.roles) 1 else 0 }?.id
+                    _state.update { cur ->
+                        cur.copy(
+                            me = cur.me ?: cachedMe,
+                            accounts = cur.accounts.ifEmpty { cachedAccounts.orEmpty() },
+                            accountId = cur.accountId ?: initialSelected,
+                        )
+                    }
+                }
+                val (me, accounts) = coroutineScope {
+                    val meJob = async { container.repository.me() }
+                    val accountsJob = async { container.repository.accounts() }
+                    meJob.await() to accountsJob.await()
+                }
+                val current = _state.value.accountId ?: container.settings.settings.value.accountId ?: saved
+                val selected = accounts.firstOrNull { it.id == current }?.id
                     ?: accounts.maxByOrNull { if ("owner" in it.roles || "admin" in it.roles) 1 else 0 }?.id
                 _state.update { it.copy(me = me, accounts = accounts, accountId = selected, error = null) }
-                if (selected != saved) container.settings.update { it.copy(accountId = selected) }
+                if (selected != current || (saved == null && selected != null)) {
+                    container.settings.update { it.copy(accountId = selected) }
+                }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) return@launch
                 // userMessage() consumes the error body, so read it once and log the result.

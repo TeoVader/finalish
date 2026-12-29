@@ -72,10 +72,9 @@ import dev.finalish.ui.components.EmptyState
 import dev.finalish.ui.shares.SimpleTopBar
 import dev.finalish.ui.theme.Palette
 import dev.finalish.ui.components.pressable
+import dev.finalish.core.util.Format
 import java.time.LocalDate
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import kotlinx.coroutines.launch
 
 /**
@@ -168,7 +167,7 @@ internal fun NotificationList(events: List<ActivityEvent>, projects: Map<String,
     val byDay = remember(events) { events.groupBy { java.time.Instant.parse(it.at).atZone(zone).toLocalDate() } }
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 32.dp)) {
         byDay.forEach { (day, list) ->
-            item(key = "day:$day") {
+            item(key = "day:$day", contentType = "day") {
                 Text(
                     dayLabel(day),
                     style = MaterialTheme.typography.titleSmall,
@@ -176,7 +175,7 @@ internal fun NotificationList(events: List<ActivityEvent>, projects: Map<String,
                 )
                 HorizontalDivider(color = Palette.Hairline)
             }
-            items(list, key = { it.id }) { e -> NotificationRow(e, projects[e.projectId], onOpen) }
+            items(list, key = { it.id }, contentType = { "event" }) { e -> NotificationRow(e, projects[e.projectId], onOpen) }
         }
     }
 }
@@ -277,9 +276,7 @@ internal fun headline(e: ActivityEvent): String {
     }
 }
 
-private fun timeOfDay(iso: String): String? = runCatching {
-    DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).withZone(ZoneId.systemDefault()).format(java.time.Instant.parse(iso))
-}.getOrNull()
+private fun timeOfDay(iso: String): String? = Format.timeOfDay(iso)
 
 @Composable
 private fun dayLabel(day: LocalDate): String {
@@ -287,7 +284,7 @@ private fun dayLabel(day: LocalDate): String {
     return when (day) {
         today -> stringResource(R.string.notifications_today)
         today.minusDays(1) -> stringResource(R.string.notifications_yesterday)
-        else -> day.format(DateTimeFormatter.ofPattern(if (day.year == today.year) "EEE d MMM" else "d MMM yyyy", androidx.compose.ui.platform.LocalLocale.current.platformLocale))
+        else -> Format.dayHeader(day, sameYear = day.year == today.year, locale = androidx.compose.ui.platform.LocalLocale.current.platformLocale)
     }
 }
 

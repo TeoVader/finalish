@@ -5,6 +5,8 @@ import android.media.AudioFormat
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import dev.finalish.core.data.JsonCache
+import dev.finalish.core.util.toHex
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -24,6 +26,7 @@ object Waveform {
     suspend fun peaks(context: Context, source: String, cacheKey: String, bins: Int = 160): FloatArray? = withContext(Dispatchers.IO) {
         val cache = File(context.cacheDir, "waveforms/${hash(cacheKey)}_$bins.bin")
         if (cache.length() == bins * 4L) {
+            cache.setLastModified(System.currentTimeMillis())
             return@withContext runCatching {
                 val buf = ByteBuffer.wrap(cache.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
                 FloatArray(bins) { buf.float }
@@ -31,17 +34,20 @@ object Waveform {
         }
         val result = runCatching { decode(source, bins) }.getOrNull() ?: return@withContext null
         runCatching {
-            cache.parentFile?.mkdirs()
+            val dir = cache.parentFile?.apply { mkdirs() }
             val buf = ByteBuffer.allocate(bins * 4).order(ByteOrder.LITTLE_ENDIAN)
             result.forEach { buf.putFloat(it) }
             cache.writeBytes(buf.array())
+            if (dir != null) JsonCache.trimDir(dir, maxBytes = MAX_CACHE_BYTES)
         }
         result
     }
 
+    private const val MAX_CACHE_BYTES = 100L * 1024 * 1024
+
     /** SHA-1 of the key, like JsonCache: hashCode() collides too easily for a cache file name. */
     private fun hash(key: String): String =
-        MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).toHex()
 
     /** PCM sample encoding of the decoder's output; 16-bit unless the format says otherwise. */
     private fun pcmEncoding(format: MediaFormat): Int =

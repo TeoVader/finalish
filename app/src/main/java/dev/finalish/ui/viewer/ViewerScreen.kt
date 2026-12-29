@@ -175,7 +175,7 @@ fun ViewerScreen(
         enabled = settings.pictureInPicture && state.kind == MediaKind.Video && controller.isPlaying,
         aspect = controller.videoAspect,
         playing = controller.isPlaying,
-        sourceRect = controller.surfaceBounds,
+        sourceRect = { controller.surfaceBounds },
         onTogglePlay = controller::toggle,
     )
     if (inPip) {

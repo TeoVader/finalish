@@ -125,12 +125,14 @@ fun CommentsList(
     canComment: Boolean = true,
 ) {
     val comments = state.visibleComments
+    val openCount = remember(state.comments) { state.comments.count { !it.isCompleted } }
+    val completedCount = state.comments.size - openCount
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 12.dp),
     ) {
-        item(key = "filters") {
+        item(key = "filters", contentType = "filters") {
             Row(
                 Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -139,16 +141,16 @@ fun CommentsList(
                 CommentFilter.entries.forEach { f ->
                     val count = when (f) {
                         CommentFilter.All -> state.comments.size
-                        CommentFilter.Open -> state.comments.count { !it.isCompleted }
-                        CommentFilter.Completed -> state.comments.count { it.isCompleted }
+                        CommentFilter.Open -> openCount
+                        CommentFilter.Completed -> completedCount
                     }
                     Chip("${stringResource(f.labelRes)} $count", state.filter == f) { onFilter(f) }
                 }
             }
         }
         when {
-            state.commentsLoading && state.comments.isEmpty() -> items(4, key = { "sk$it" }) { CommentSkeleton() }
-            comments.isEmpty() -> item(key = "empty") {
+            state.commentsLoading && state.comments.isEmpty() -> items(4, key = { "sk$it" }, contentType = { "skeleton" }) { CommentSkeleton() }
+            comments.isEmpty() -> item(key = "empty", contentType = "empty") {
                 EmptyState(
                     Icons.Rounded.ChatBubbleOutline,
                     if (state.filter == CommentFilter.All) stringResource(R.string.viewer_comments_empty_title) else stringResource(R.string.viewer_comments_empty_filtered),
@@ -166,7 +168,7 @@ fun CommentsList(
                     } else null,
                 )
             }
-            else -> items(comments, key = { it.id }) { c ->
+            else -> items(comments, key = { it.id }, contentType = { "comment" }) { c ->
                 CommentCard(
                     comment = c,
                     me = state.me,

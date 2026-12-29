@@ -3,6 +3,7 @@ package dev.finalish.core.model
 import android.content.Context
 import androidx.compose.runtime.Immutable
 import dev.finalish.R
+import dev.finalish.core.util.toHex
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
@@ -169,15 +170,27 @@ data class ImageRef(
 /** The image cache key of an asset's rendition: stable across the signed links Frame.io rotates. */
 fun imageKey(assetId: String, rendition: String): String = "frameio:$assetId:$rendition"
 
+private val linkImageKeyCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 512
+}
+
 /**
  * The image cache key of a signed image link (project, account or workspace image, avatar): a hash
  * of the link without its rotating query string, so the key is stable across signatures and the
  * disk cache can keep it without keeping anything that looks like (or works as) the link.
  */
-fun linkImageKey(url: String): String =
-    "link:" + java.security.MessageDigest.getInstance("SHA-256")
-        .digest(url.substringBefore('?').toByteArray())
-        .take(16).joinToString("") { "%02x".format(it) }
+fun linkImageKey(url: String): String {
+    val path = url.substringBefore('?')
+    synchronized(linkImageKeyCache) {
+        linkImageKeyCache[path]?.let { return it }
+    }
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(path.toByteArray())
+    val computed = "link:" + digest.toHex(limit = 16)
+    synchronized(linkImageKeyCache) {
+        linkImageKeyCache[path] = computed
+    }
+    return computed
+}
 
 /** An image given as a bare signed [url] (in memory) or, once read back from disk, only its [key]. */
 internal fun linkImageRef(url: String?, key: String?): ImageRef? =
@@ -337,6 +350,12 @@ enum class MediaKind {
             "ai", "eps", "indd", "dwg",
             "3fr", "arw", "cr2", "cr3", "crw", "mrw", "nef", "orf", "pef", "raf", "rw2", "sr2", "srf", "srw",
         )
+        private val VIDEO_EXT = setOf(
+            "mp4", "mov", "m4v", "mkv", "mxf", "avi", "webm", "wmv", "flv", "3gp", "3g2", "r3d", "braw",
+        )
+        private val AUDIO_EXT = setOf(
+            "mp3", "wav", "aac", "m4a", "flac", "aif", "aiff", "ogg", "wma",
+        )
 
         fun ofFileType(fileType: String?): MediaKind? = when (fileType?.trim()?.lowercase()) {
             "video" -> Video
@@ -350,9 +369,9 @@ enum class MediaKind {
             val mt = mediaType.orEmpty().lowercase()
             val ext = name.substringAfterLast('.', "").lowercase()
             return when {
-                mt.startsWith("video/") || ext in setOf("mp4", "mov", "m4v", "mkv", "mxf", "avi", "webm", "wmv", "flv", "3gp", "3g2", "r3d", "braw") -> Video
+                mt.startsWith("video/") || ext in VIDEO_EXT -> Video
                 mt.startsWith("image/") || ext in IMAGE_EXT -> Image
-                mt.startsWith("audio/") || ext in setOf("mp3", "wav", "aac", "m4a", "flac", "aif", "aiff", "ogg", "wma") -> Audio
+                mt.startsWith("audio/") || ext in AUDIO_EXT -> Audio
                 mt == "application/pdf" || ext == "pdf" -> Pdf
                 else -> Other
             }

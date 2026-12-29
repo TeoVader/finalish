@@ -14,14 +14,17 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private const val ACTION_PIP_TOGGLE = "dev.finalish.PIP_TOGGLE"
 
@@ -47,7 +50,7 @@ fun PictureInPictureEffect(
     enabled: Boolean,
     aspect: Float,
     playing: Boolean,
-    sourceRect: android.graphics.Rect?,
+    sourceRect: () -> android.graphics.Rect?,
     onTogglePlay: () -> Unit,
 ) {
     val activity = LocalActivity.current as? ComponentActivity ?: return
@@ -59,26 +62,28 @@ fun PictureInPictureEffect(
     val currentPlaying by rememberUpdatedState(playing)
     val currentSource by rememberUpdatedState(sourceRect)
 
-    fun params(): PictureInPictureParams {
+    fun params(rect: android.graphics.Rect?): PictureInPictureParams {
         val ratio = currentAspect.coerceIn(0.42f, 2.39f)
         val b = PictureInPictureParams.Builder()
             .setAspectRatio(Rational((ratio * 1000).toInt(), 1000))
             .setActions(listOf(playPauseAction(activity, currentPlaying)))
-        currentSource?.takeIf { !it.isEmpty }?.let { b.setSourceRectHint(it) }
+        rect?.takeIf { !it.isEmpty }?.let { b.setSourceRectHint(it) }
         if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(canAutoEnter).setSeamlessResizeEnabled(true)
         return b.build()
     }
 
-    // Keep the system's PiP parameters in sync (auto-enter on Android 12+).
-    DisposableEffect(enabled, aspect, playing, sourceRect) {
-        runCatching { activity.setPictureInPictureParams(params()) }
-        onDispose {}
+    // Keep the system's PiP parameters in sync (auto-enter on Android 12+): reading sourceRect
+    // inside snapshotFlow keeps IME surface-bounds updates from recomposing the whole viewer.
+    LaunchedEffect(activity, enabled, aspect, playing) {
+        snapshotFlow { currentSource() }
+            .distinctUntilChanged()
+            .collect { rect -> runCatching { activity.setPictureInPictureParams(params(rect)) } }
     }
 
     // Older versions: enter explicitly when the user leaves the app.
     DisposableEffect(activity) {
         val leave = Runnable {
-            if (Build.VERSION.SDK_INT < 31 && canAutoEnter) runCatching { activity.enterPictureInPictureMode(params()) }
+            if (Build.VERSION.SDK_INT < 31 && canAutoEnter) runCatching { activity.enterPictureInPictureMode(params(currentSource())) }
         }
         activity.addOnUserLeaveHintListener(leave)
         onDispose {

@@ -40,4 +40,27 @@ class UploadBatchTest {
     @Test fun allCancelledIsNoBatch() {
         assertNull(UploadBatch.summarize(listOf(up("a", 1, state = TransferState.Cancelled))))
     }
+
+    @Test fun summaryFromStoreUsesMapLookupForBatch() {
+        val dir = java.nio.file.Files.createTempDirectory("upload-batch-test").toFile()
+        try {
+            val store = TransferStore(dir)
+            val items = listOf(
+                up("b1", 100, 0, TransferState.Queued, folder = "Dailies"),
+                up("b2", 300, 120, TransferState.Running, folder = "Dailies"),
+                up("b3", 200, 0, TransferState.Queued, folder = "Dailies"),
+            )
+            store.addUploads(items)
+            items.forEach { UploadBatch.join(it.id, store) }
+            store.updateUpload("b1") { it.copy(doneBytes = 100, state = TransferState.Done) }
+            val s = UploadBatch.summary(store)!!
+            assertEquals(3, s.count)
+            assertEquals(2, s.active)
+            assertEquals(220L, s.done)
+            assertEquals(600L, s.total)
+            assertEquals("Dailies", s.destination)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
 }

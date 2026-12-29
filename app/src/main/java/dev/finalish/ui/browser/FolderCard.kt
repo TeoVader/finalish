@@ -24,16 +24,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.offset
 import dev.finalish.R
 import dev.finalish.core.model.Asset
 import dev.finalish.core.model.FolderPreview
@@ -62,8 +63,9 @@ fun FolderGridCard(
     showInfo: Boolean = true,
     onAction: ((FileAction) -> Unit)? = null,
 ) {
-    val inset by animateDpAsState(if (selected) 5.dp else 0.dp, Motion.snappy(), label = "inset")
-    val safeInset = inset.coerceAtLeast(0.dp) // the spring overshoots below zero
+    // Read in layout, not composition: the selection spring re-lays the body out each frame
+    // without recomposing the card.
+    val inset = animateDpAsState(if (selected) 5.dp else 0.dp, Motion.snappy(), label = "inset")
     val tabColor = if (selected) Palette.Accent else Palette.Surface3
     Column(modifier.pressable(onClick, onLongClick)) {
         // Folder tab
@@ -82,41 +84,50 @@ fun FolderGridCard(
                 .aspectRatio(aspect)
                 .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp))
                 .background(tabColor)
-                .padding(3.dp)
-                .padding(safeInset),
+                .padding(3.dp),
         ) {
-            Mosaic(
-                preview?.thumbnails.orEmpty(),
+            Box(
                 Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 11.dp, bottomStart = 11.dp, bottomEnd = 11.dp)),
-            )
-            // Small folder glyph so the type is obvious even on busy images.
-            Row(
-                Modifier
-                    .align(Alignment.TopStart)
-                    .padding(7.dp)
-                    .clip(RoundedCornerShape(7.dp))
-                    .background(Color(0xB3000000))
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .layout { measurable, constraints ->
+                        val p = inset.value.coerceAtLeast(0.dp).roundToPx() // the spring overshoots below zero
+                        val placeable = measurable.measure(constraints.offset(-2 * p, -2 * p))
+                        layout(placeable.width + 2 * p, placeable.height + 2 * p) { placeable.place(p, p) }
+                    },
             ) {
-                Icon(Icons.Rounded.Folder, null, tint = Color.White, modifier = Modifier.size(13.dp))
-                if (folder.restricted == true) {
-                    Spacer(Modifier.size(4.dp))
-                    Icon(Icons.Rounded.Lock, stringResource(R.string.browser_restricted), tint = Color.White, modifier = Modifier.size(11.dp))
-                }
-            }
-            if (selecting) {
-                Box(
+                Mosaic(
+                    preview?.thumbnails.orEmpty(),
                     Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(9.dp)
-                        .size(22.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(if (selected) Palette.Accent else Color(0x66000000))
-                        .border(1.5.dp, Color.White, RoundedCornerShape(50)),
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(topStart = 0.dp, topEnd = 11.dp, bottomStart = 11.dp, bottomEnd = 11.dp)),
                 )
+                // Small folder glyph so the type is obvious even on busy images.
+                Row(
+                    Modifier
+                        .align(Alignment.TopStart)
+                        .padding(7.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0xB3000000))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Rounded.Folder, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                    if (folder.restricted == true) {
+                        Spacer(Modifier.size(4.dp))
+                        Icon(Icons.Rounded.Lock, stringResource(R.string.browser_restricted), tint = Color.White, modifier = Modifier.size(11.dp))
+                    }
+                }
+                if (selecting) {
+                    Box(
+                        Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(9.dp)
+                            .size(22.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) Palette.Accent else Color(0x66000000))
+                            .border(1.5.dp, Color.White, RoundedCornerShape(50)),
+                    )
+                }
             }
         }
         Spacer(Modifier.height(8.dp))

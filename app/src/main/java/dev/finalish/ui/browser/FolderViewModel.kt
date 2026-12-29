@@ -38,7 +38,12 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import dev.finalish.core.transfer.FolderUploadPlan
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 class FolderViewModel(
     app: Application,
@@ -354,10 +359,15 @@ class FolderViewModel(
                     repo.addToShare(account, share.id, a.id)
                 }
             } else {
-                val failed = mutableListOf<Throwable>()
-                for (a in assets) {
-                    dev.finalish.core.util.runCatchingCancellable { repo.addToShare(account, share.id, a.id) }
-                        .onFailure { failed.add(it) }
+                val gate = Semaphore(4)
+                val failed = coroutineScope {
+                    assets.map { a ->
+                        async {
+                            gate.withPermit {
+                                dev.finalish.core.util.runCatchingCancellable { repo.addToShare(account, share.id, a.id) }.exceptionOrNull()
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
                 }
                 if (failed.isNotEmpty()) {
                     _messages.emit(plural(R.plurals.shares_couldnt_add_items, failed.size))
@@ -403,7 +413,10 @@ class FolderViewModel(
         _remote.update { r -> r.copy(data = r.data?.filterNot { it.id in ids }) }
         _flat.update { list -> list?.filterNot { it.id in ids } }
         op(if (assets.size == 1) str(R.string.browser_msg_deleted) else plural(R.plurals.browser_msg_deleted_many, assets.size)) {
-            assets.forEach { repo.delete(account, it) }
+            val gate = Semaphore(4)
+            coroutineScope {
+                assets.map { a -> async { gate.withPermit { repo.delete(account, a) } } }.awaitAll()
+            }
         }
     }
 

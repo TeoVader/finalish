@@ -179,6 +179,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
     override suspend fun doWork(): Result {
         // Sign-out deletes saved jobs and bumps the session epoch: run as session work so sign-out
         // cancels and awaits this worker before clearing transfers, and never enqueue or save after.
+        c.transfers.awaitLoaded()
         val session = c.transferManager.session()
         val file = File(folderJobDir(applicationContext), inputData.getString(KEY_JOB) ?: return Result.failure())
         return c.transferManager.sessionWork { run(file, session) }

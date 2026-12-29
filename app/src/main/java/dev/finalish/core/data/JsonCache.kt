@@ -2,12 +2,21 @@ package dev.finalish.core.data
 
 import android.util.LruCache
 import dev.finalish.core.network.AppJson
+import dev.finalish.core.util.toHex
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Two-level (memory + disk) cache of API responses. Screens render the cached copy
@@ -28,6 +37,24 @@ class JsonCache(private val root: File) {
         override fun sizeOf(key: String, value: Entry) = value.size
     }
     private val writes = AtomicInteger()
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val clearEpoch = AtomicLong(0L)
+    private val keyGen = ConcurrentHashMap<String, AtomicLong>()
+    private val pendingDeletes = ConcurrentHashMap<String, Long>()
+    private val fileLocks = Array(16) { Any() }
+
+    /** Test hook invoked right before committing a scrubbed disk write under the stripe lock. */
+    internal var onBeforeDiskCommit: (() -> Unit)? = null
+
+    private fun bumpGen(h: String): Long = keyGen.computeIfAbsent(h) { AtomicLong() }.incrementAndGet()
+    private fun currentGen(h: String): Long = keyGen[h]?.get() ?: 0L
+    private fun lockFor(h: String): Any = fileLocks[(h.hashCode() and 0x7FFFFFFF) % fileLocks.size]
+
+    /** Acquires all stripe locks in fixed index order (no deadlock) to serialize [clear] with per-key ops. */
+    private fun withAllLocks(index: Int = 0, block: () -> Unit) {
+        if (index == fileLocks.size) block()
+        else synchronized(fileLocks[index]) { withAllLocks(index + 1, block) }
+    }
 
     /** A decoded value and its weight: JSON length plus a fixed overhead, so tiny entries count too. */
     private class Entry(val value: Any, val size: Int)
@@ -37,29 +64,71 @@ class JsonCache(private val root: File) {
 
     suspend fun <T> get(key: String, serializer: KSerializer<T>): T? {
         peek<T>(key)?.let { return it }
+        val h = hash(key)
+        val epoch: Long
+        val gen: Long
+        synchronized(lockFor(h)) {
+            peek<T>(key)?.let { return it }
+            if (pendingDeletes.containsKey(h)) return null
+            epoch = clearEpoch.get()
+            gen = currentGen(h)
+        }
         return withContext(Dispatchers.IO) {
-            val f = file(key)
+            val f = File(dir, "$h.json")
             if (!f.exists()) return@withContext null
-            runCatching {
+            val loaded = runCatching {
                 val json = f.readText()
-                AppJson.decodeFromString(serializer, json).also { remember(key, it, json.length) }
-            }
+                AppJson.decodeFromString(serializer, json) to json.length
+            }.getOrNull() ?: return@withContext null
+            val (value, length) = loaded
+            synchronized(lockFor(h)) {
+                if (clearEpoch.get() != epoch || pendingDeletes.containsKey(h)) return@withContext null
+                if (currentGen(h) != gen) return@withContext peek<T>(key)
+                remember(key, value, length)
                 // Read again: the age cap and the oldest-first trim spare it.
-                .onSuccess { f.setLastModified(System.currentTimeMillis()) }
-                .getOrNull()
+                runCatching { f.setLastModified(System.currentTimeMillis()) }
+            }
+            value
         }
     }
 
     suspend fun <T> put(key: String, serializer: KSerializer<T>, value: T) {
+        currentCoroutineContext().ensureActive()
+        val h = hash(key)
+        val epoch: Long
+        val gen: Long
+        synchronized(lockFor(h)) {
+            epoch = clearEpoch.get()
+            gen = bumpGen(h)
+            pendingDeletes.remove(h)
+            // Update memory immediately so concurrent readers see the fresh value before disk scrub/write.
+            remember(key, value, 0)
+        }
         withContext(Dispatchers.IO) {
-            runCatching {
+            var tmp: File? = null
+            try {
                 // Memory keeps the value with its signed links; the disk gets none.
                 val json = DiskScrub.scrub(AppJson.encodeToJsonElement(serializer, value)).toString()
-                remember(key, value, json.length)
+                if (clearEpoch.get() != epoch || currentGen(h) != gen) return@withContext
                 // A temp file of its own: two writes of the same key never share one.
-                val tmp = File.createTempFile(hash(key), ".tmp", dir)
-                tmp.writeText(json)
-                if (!tmp.renameTo(file(key))) tmp.delete()
+                val createdTmp = File.createTempFile(h, ".tmp", dir)
+                tmp = createdTmp
+                createdTmp.writeText(json)
+                onBeforeDiskCommit?.invoke()
+                synchronized(lockFor(h)) {
+                    if (clearEpoch.get() == epoch && currentGen(h) == gen) {
+                        remember(key, value, json.length)
+                        if (!createdTmp.renameTo(File(dir, "$h.json"))) createdTmp.delete()
+                    } else {
+                        createdTmp.delete()
+                    }
+                }
+                tmp = null
+            } catch (e: CancellationException) {
+                tmp?.delete()
+                throw e
+            } catch (_: Throwable) {
+                tmp?.delete()
             }
             if (writes.getAndIncrement() % TRIM_EVERY == 0) trimDir(dir)
         }
@@ -70,15 +139,34 @@ class JsonCache(private val root: File) {
     }
 
     fun invalidate(key: String) {
-        memory.remove(key)
-        file(key).delete()
+        val h = hash(key)
+        val epoch: Long
+        val gen: Long
+        synchronized(lockFor(h)) {
+            epoch = clearEpoch.get()
+            gen = bumpGen(h)
+            pendingDeletes[h] = gen
+            memory.remove(key)
+        }
+        ioScope.launch {
+            synchronized(lockFor(h)) {
+                if (clearEpoch.get() == epoch && currentGen(h) == gen) {
+                    runCatching { File(dir, "$h.json").delete() }
+                    pendingDeletes.remove(h, gen)
+                }
+            }
+        }
     }
 
     fun clear() {
-        memory.evictAll()
-        // Nothing old is left to scrub.
-        runCatching { File(root, LEGACY_SCRUBBED_MARKER).createNewFile() }
-        dir.listFiles()?.forEach { it.delete() }
+        withAllLocks {
+            clearEpoch.incrementAndGet()
+            memory.evictAll()
+            pendingDeletes.clear()
+            // Nothing old is left to scrub.
+            runCatching { File(root, LEGACY_SCRUBBED_MARKER).createNewFile() }
+            dir.listFiles()?.forEach { it.delete() }
+        }
     }
 
     /**
@@ -117,10 +205,8 @@ class JsonCache(private val root: File) {
 
     fun sizeBytes(): Long = dir.listFiles()?.sumOf { it.length() } ?: 0
 
-    private fun file(key: String) = File(dir, "${hash(key)}.json")
-
     private fun hash(key: String): String =
-        MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).joinToString("") { "%02x".format(it) }
+        MessageDigest.getInstance("SHA-1").digest(key.toByteArray()).toHex()
 
     companion object {
         /** ~16 MB of JSON decoded in memory: room for a few very large folders. */

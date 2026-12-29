@@ -48,6 +48,10 @@ import dev.finalish.ui.components.pressable
 import dev.finalish.ui.components.shimmer
 import dev.finalish.ui.theme.Palette
 
+private val CardSheen = Brush.linearGradient(
+    0f to Color.White.copy(alpha = 0.14f), 0.3f to Color.White.copy(alpha = 0.03f), 0.5f to Color.Transparent,
+)
+
 /** Deterministic gradient so projects without artwork still feel distinct. */
 fun projectGradient(seed: String): Brush {
     // Mix the hash so similar ids ("p1", "p2") land far apart on the color wheel.
@@ -121,12 +125,13 @@ internal fun ProjectStack(
                     Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = 0.12f)))
                 }
             }
+            val gradient = androidx.compose.runtime.remember(seed) { projectGradient(seed) }
             Box(
                 Modifier
                     .fillMaxWidth()
                     .aspectRatio(if (large) 2.1f else 16f / 9f)
                     .clip(RoundedCornerShape(16.dp))
-                    .background(projectGradient(seed))
+                    .background(gradient)
                     .border(1.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(16.dp)),
             ) {
                 if (front != null) RemoteImage(front, Modifier.fillMaxSize(), fallback = {})
@@ -137,13 +142,7 @@ internal fun ProjectStack(
                     modifier = Modifier.align(Alignment.TopStart).padding(14.dp),
                 )
                 // A light sweep across the top corner: glass, not paper.
-                Box(
-                    Modifier.fillMaxSize().background(
-                        Brush.linearGradient(
-                            0f to Color.White.copy(alpha = 0.14f), 0.3f to Color.White.copy(alpha = 0.03f), 0.5f to Color.Transparent,
-                        ),
-                    ),
-                )
+                Box(Modifier.fillMaxSize().background(CardSheen))
                 if (restricted) {
                     Icon(
                         Icons.Rounded.Lock, stringResource(R.string.home_restricted), tint = Color.White,

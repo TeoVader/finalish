@@ -10,18 +10,30 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import dev.finalish.ui.SessionViewModel
-import kotlinx.coroutines.launch
 import dev.finalish.ui.navigation.AppNav
 import dev.finalish.ui.theme.FinalishTheme
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.compose.runtime.getValue
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
+
+@Immutable
+private data class ThemePrefs(
+    val accent: String,
+    val dynamicAccent: Boolean,
+    val pureBlack: Boolean,
+)
 
 class MainActivity : androidx.activity.ComponentActivity() {
 
@@ -51,17 +63,38 @@ class MainActivity : androidx.activity.ComponentActivity() {
             }
         }
 
-        // Shake to report a bug (captures the current screen first).
-        shake = dev.finalish.core.feedback.ShakeDetector(this) {
-            if (session.container.settings.settings.value.shakeToReport) {
-                lifecycleScope.launch {
-                    dev.finalish.core.feedback.FeedbackLauncher.launch(this@MainActivity, dev.finalish.core.feedback.FeedbackKind.Bug, capture = true, shake = true)
+        // Shake to report a bug: register the accelerometer only while RESUMED and enabled.
+        val detector = dev.finalish.core.feedback.ShakeDetector(this) {
+            lifecycleScope.launch {
+                dev.finalish.core.feedback.FeedbackLauncher.launch(this@MainActivity, dev.finalish.core.feedback.FeedbackKind.Bug, capture = true, shake = true)
+            }
+        }
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                try {
+                    session.container.settings.settings
+                        .map { it.shakeToReport }
+                        .distinctUntilChanged()
+                        .collect { enabled ->
+                            if (enabled) detector.start() else detector.stop()
+                        }
+                } finally {
+                    detector.stop()
                 }
             }
         }
 
         setContent {
-            val prefs by session.container.settings.settings.collectAsStateWithLifecycle()
+            val initialTheme = remember {
+                val s = session.container.settings.settings.value
+                ThemePrefs(s.accent, s.dynamicAccent, s.pureBlack)
+            }
+            val themeFlow = remember {
+                session.container.settings.settings
+                    .map { ThemePrefs(it.accent, it.dynamicAccent, it.pureBlack) }
+                    .distinctUntilChanged()
+            }
+            val prefs by themeFlow.collectAsStateWithLifecycle(initialTheme)
             dev.finalish.ui.theme.ApplyThemeSettings(prefs.accent, prefs.dynamicAccent, prefs.pureBlack)
             FinalishTheme {
                 AppNav(
@@ -71,18 +104,6 @@ class MainActivity : androidx.activity.ComponentActivity() {
                 )
             }
         }
-    }
-
-    private var shake: dev.finalish.core.feedback.ShakeDetector? = null
-
-    override fun onResume() {
-        super.onResume()
-        shake?.start()
-    }
-
-    override fun onPause() {
-        shake?.stop()
-        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent) {

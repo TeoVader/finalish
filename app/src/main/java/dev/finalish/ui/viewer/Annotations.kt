@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -177,49 +178,88 @@ object AnnotationCodec {
 }
 
 /** Stroke width scales with the rendered frame so drawings look the same at any size. */
-private fun DrawScope.strokeWidth(s: Shape) = (s.size / 1000f * size.width).coerceIn(2f, 18f)
+private fun DrawScope.strokeWidth(sizeSpec: Float) = (sizeSpec / 1000f * size.width).coerceIn(2f, 18f)
 
-fun DrawScope.drawShape(s: Shape) {
+fun DrawScope.drawShape(s: Shape) = drawStrokePoints(s.tool, s.color, s.size, s.points, reusablePath = null)
+
+private fun DrawScope.drawStrokePoints(
+    tool: DrawTool,
+    color: Color,
+    sizeSpec: Float,
+    points: List<Offset>,
+    reusablePath: Path?,
+    strokeCache: StrokeCache? = null,
+) {
+    if (points.isEmpty()) return
     val w = size.width
     val h = size.height
-    val stroke = Stroke(width = strokeWidth(s), cap = StrokeCap.Round, join = StrokeJoin.Round)
-    val pts = s.points.map { Offset(it.x * w, it.y * h) }
-    when (s.tool) {
+    val sw = strokeWidth(sizeSpec)
+    when (tool) {
         DrawTool.Pen -> {
-            if (pts.size == 1) {
-                drawCircle(s.color, stroke.width / 2, pts[0])
+            if (points.size == 1) {
+                drawCircle(color, sw / 2f, Offset(points[0].x * w, points[0].y * h))
                 return
             }
-            val path = Path().apply {
-                moveTo(pts[0].x, pts[0].y)
-                for (i in 1 until pts.size) {
-                    // Quadratic smoothing between midpoints for silky strokes.
-                    val mid = (pts[i - 1] + pts[i]) / 2f
-                    quadraticTo(pts[i - 1].x, pts[i - 1].y, mid.x, mid.y)
-                }
-                lineTo(pts.last().x, pts.last().y)
+            val path = (reusablePath ?: Path()).apply { rewind() }
+            var prevX = points[0].x * w
+            var prevY = points[0].y * h
+            path.moveTo(prevX, prevY)
+            for (i in 1 until points.size) {
+                val curX = points[i].x * w
+                val curY = points[i].y * h
+                // Quadratic smoothing between midpoints for silky strokes.
+                path.quadraticTo(prevX, prevY, (prevX + curX) * 0.5f, (prevY + curY) * 0.5f)
+                prevX = curX
+                prevY = curY
             }
-            drawPath(path, s.color, style = stroke)
+            path.lineTo(prevX, prevY)
+            val stroke = strokeCache?.get(sw) ?: Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawPath(path, color, style = stroke)
         }
-        DrawTool.Line -> drawLine(s.color, pts.first(), pts.last(), stroke.width, StrokeCap.Round)
+        DrawTool.Line -> {
+            val first = points.first()
+            val last = points.last()
+            drawLine(color, Offset(first.x * w, first.y * h), Offset(last.x * w, last.y * h), sw, StrokeCap.Round)
+        }
         DrawTool.Arrow -> {
-            val a = pts.first()
-            val b = pts.last()
-            drawLine(s.color, a, b, stroke.width, StrokeCap.Round)
+            val first = points.first()
+            val last = points.last()
+            val a = Offset(first.x * w, first.y * h)
+            val b = Offset(last.x * w, last.y * h)
+            drawLine(color, a, b, sw, StrokeCap.Round)
             val angle = atan2(b.y - a.y, b.x - a.x)
-            val head = stroke.width * 4.2f
+            val head = sw * 4.2f
             val spread = 0.5f
             val p1 = Offset(b.x - head * cos(angle - spread), b.y - head * sin(angle - spread))
             val p2 = Offset(b.x - head * cos(angle + spread), b.y - head * sin(angle + spread))
-            drawLine(s.color, b, p1, stroke.width, StrokeCap.Round)
-            drawLine(s.color, b, p2, stroke.width, StrokeCap.Round)
+            drawLine(color, b, p1, sw, StrokeCap.Round)
+            drawLine(color, b, p2, sw, StrokeCap.Round)
         }
         DrawTool.Rect -> {
-            val a = pts.first()
-            val b = pts.last()
-            val tl = Offset(min(a.x, b.x), min(a.y, b.y))
-            val sz = Size(kotlin.math.abs(b.x - a.x), kotlin.math.abs(b.y - a.y))
-            drawRoundRect(s.color, tl, sz, androidx.compose.ui.geometry.CornerRadius(stroke.width * 1.2f), style = stroke)
+            val first = points.first()
+            val last = points.last()
+            val ax = first.x * w
+            val ay = first.y * h
+            val bx = last.x * w
+            val by = last.y * h
+            val tl = Offset(min(ax, bx), min(ay, by))
+            val sz = Size(kotlin.math.abs(bx - ax), kotlin.math.abs(by - ay))
+            val stroke = strokeCache?.get(sw) ?: Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
+            drawRoundRect(color, tl, sz, androidx.compose.ui.geometry.CornerRadius(sw * 1.2f), style = stroke)
+        }
+    }
+}
+
+private class StrokeCache {
+    private var lastWidth = Float.NaN
+    private var cached: Stroke? = null
+
+    fun get(width: Float): Stroke {
+        val c = cached
+        if (c != null && lastWidth == width) return c
+        return Stroke(width = width, cap = StrokeCap.Round, join = StrokeJoin.Round).also {
+            lastWidth = width
+            cached = it
         }
     }
 }
@@ -228,7 +268,14 @@ fun DrawScope.drawShape(s: Shape) {
 @Composable
 fun AnnotationLayer(shapes: List<Shape>, modifier: Modifier = Modifier) {
     if (shapes.isEmpty()) return
-    Canvas(modifier.fillMaxSize()) { shapes.forEach { drawShape(it) } }
+    val path = remember { Path() }
+    val strokes = remember { StrokeCache() }
+    Canvas(modifier.fillMaxSize()) {
+        for (i in shapes.indices) {
+            val s = shapes[i]
+            drawStrokePoints(s.tool, s.color, s.size, s.points, path, strokes)
+        }
+    }
 }
 
 /** Interactive drawing surface. [shapes] is hoisted so the composer owns the drawing. */
@@ -240,7 +287,12 @@ fun DrawingLayer(
     onShapeAdded: (Shape) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var current by remember { mutableStateOf<Shape?>(null) }
+    val activePoints = remember { mutableListOf<Offset>() }
+    var activeTool by remember { mutableStateOf<DrawTool?>(null) }
+    var activeColor by remember { mutableStateOf(Color.Unspecified) }
+    var revision by remember { mutableIntStateOf(0) }
+    val path = remember { Path() }
+    val strokes = remember { StrokeCache() }
     Canvas(
         modifier
             .fillMaxSize()
@@ -252,27 +304,65 @@ fun DrawingLayer(
                 detectDragGestures(
                     onDragStart = { start ->
                         val p = norm(start)
-                        current = Shape(tool, color, 8f, listOf(p, p))
+                        activePoints.clear()
+                        activePoints.add(p)
+                        activePoints.add(p)
+                        activeTool = tool
+                        activeColor = color
+                        revision++
                     },
                     onDragEnd = {
-                        current?.let { s ->
-                            val shape = if (s.tool == DrawTool.Pen) s.copy(points = s.points.drop(1)) else s
-                            onShapeAdded(shape)
+                        val t = activeTool
+                        if (t != null && activePoints.isNotEmpty()) {
+                            val finalPoints = if (t == DrawTool.Pen && activePoints.size > 1) {
+                                activePoints.subList(1, activePoints.size).toList()
+                            } else {
+                                activePoints.toList()
+                            }
+                            onShapeAdded(Shape(t, activeColor, 8f, finalPoints))
                         }
-                        current = null
+                        activePoints.clear()
+                        activeTool = null
+                        revision++
                     },
-                    onDragCancel = { current = null },
+                    onDragCancel = {
+                        activePoints.clear()
+                        activeTool = null
+                        revision++
+                    },
                 ) { change, _ ->
                     change.consume()
+                    val t = activeTool ?: return@detectDragGestures
                     val p = norm(change.position)
-                    current = current?.let { s ->
-                        if (s.tool == DrawTool.Pen) s.copy(points = s.points + p)
-                        else s.copy(points = listOf(s.points.first(), p))
+                    if (t == DrawTool.Pen) {
+                        val last = activePoints.lastOrNull()
+                        if (last != null) {
+                            val dx = (p.x - last.x) * size.width
+                            val dy = (p.y - last.y) * size.height
+                            if (dx * dx + dy * dy < MIN_POINT_DIST_SQ) return@detectDragGestures
+                        }
+                        activePoints.add(p)
+                    } else if (activePoints.size >= 2) {
+                        activePoints[1] = p
                     }
+                    revision++
                 }
             },
     ) {
-        shapes.forEach { drawShape(it) }
-        current?.let { drawShape(it) }
+        // Observe revision so dragging redraws the canvas without recomposing DrawingLayer.
+        val rev = revision
+        if (rev >= 0) {
+            for (i in shapes.indices) {
+                val s = shapes[i]
+                drawStrokePoints(s.tool, s.color, s.size, s.points, path, strokes)
+            }
+            val t = activeTool
+            if (t != null && activePoints.isNotEmpty()) {
+                drawStrokePoints(t, activeColor, 8f, activePoints, path, strokes)
+            }
+        }
     }
 }
+
+/** ~2 px minimum spacing in screen space to decimate dense freehand touch streams. */
+private const val MIN_POINT_DIST_SQ = 4f

@@ -107,10 +107,13 @@ internal fun MediaArea(
     LaunchedEffect(seekFlash) { if (seekFlash != 0) { delay(450); seekFlash = 0 } }
 
     val view by vm.view.collectAsStateWithLifecycle()
+    val pins = remember(file.kind, view.showAnnotations, state.comments) {
+        if (file.kind == MediaKind.Image && view.showAnnotations) imagePins(state.comments) else emptyList()
+    }
     val overlays: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit = {
         FrameOverlays(
             frameComments, composer, vm::addShape, vm::placeAnchor,
-            pins = if (file.kind == MediaKind.Image && view.showAnnotations) imagePins(state.comments) else emptyList(),
+            pins = pins,
             onPin = { id -> state.comments.firstOrNull { it.id == id }?.let(vm::selectComment) },
         )
     }

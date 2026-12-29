@@ -16,6 +16,7 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.memory.MemoryCache
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.request.allowRgb565
 import coil3.request.crossfade
 import dev.finalish.core.auth.AuthManager
 import dev.finalish.core.data.FrameioRepository
@@ -40,18 +41,25 @@ import okhttp3.OkHttpClient
 class AppContainer(val context: Context) {
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val baseHttp: OkHttpClient = Network.baseClient()
+    val imageHttp: OkHttpClient = Network.imageClient(baseHttp)
     val auth = AuthManager(context, baseHttp, AppJson, appScope)
     private val apiHttp = Network.apiClient(baseHttp, auth)
     val api: FrameioApi = Network.api(apiHttp)
     val settings = SettingsStore(context, appScope)
     private val jsonCache = JsonCache(context.cacheDir).also { cache ->
         // Signed links older versions wrote to disk: removed once, in the background.
-        appScope.launch(Dispatchers.IO) { cache.scrubLegacyFiles() }
+        appScope.launch(Dispatchers.IO) {
+            cache.scrubLegacyFiles()
+            for (dir in listOf("pdf", "office", "waveforms")) {
+                val f = File(context.cacheDir, dir)
+                if (f.exists()) JsonCache.trimDir(f, maxBytes = CACHE_DIR_MAX_BYTES)
+            }
+        }
     }
     val repository = FrameioRepository(api, jsonCache)
-    val transfers = TransferStore(context.filesDir)
+    val transfers = TransferStore(context.filesDir, loadAsync = true)
     val transferManager = TransferManager(context, transfers, settings, appScope)
-    val activityWatch = dev.finalish.core.notify.ActivityWatch(context)
+    val activityWatch = dev.finalish.core.notify.ActivityWatch(context, loadAsync = true)
     /** Lazy: it reads every saved report from disk, and only the reporter and its worker need it. */
     val feedback by lazy { dev.finalish.core.feedback.FeedbackStore(context) }
     val reportRelay = dev.finalish.core.feedback.ReportRelay(context, baseHttp, BuildConfig.REPORT_RELAY_URL)
@@ -110,6 +118,10 @@ class AppContainer(val context: Context) {
     init {
         auth.attachSessionCleanup { endSession() }
     }
+
+    companion object {
+        internal const val CACHE_DIR_MAX_BYTES = 100L * 1024 * 1024
+    }
 }
 
 class FinalishApp : Application(), SingletonImageLoader.Factory {
@@ -127,8 +139,11 @@ class FinalishApp : Application(), SingletonImageLoader.Factory {
         dev.finalish.core.util.AppLog.installCrashRecorder(this)
         container = AppContainer(this)
         if (container.auth.state.value is dev.finalish.core.auth.AuthState.SignedIn) {
-            container.transferManager.scheduleCommentSync()
-            container.transferManager.reconcileUploads()
+            container.appScope.launch(Dispatchers.IO) {
+                container.transfers.awaitLoaded()
+                container.transferManager.scheduleCommentSync()
+                container.transferManager.reconcileUploads()
+            }
         }
         // Keep the background activity check in line with the setting and signed-in state.
         container.appScope.launch {
@@ -151,15 +166,18 @@ class FinalishApp : Application(), SingletonImageLoader.Factory {
         })
     }
 
-    override fun newImageLoader(context: PlatformContext): ImageLoader =
-        ImageLoader.Builder(context)
+    override fun newImageLoader(context: PlatformContext): ImageLoader {
+        val memClassMb = context.getSystemService(android.app.ActivityManager::class.java)?.memoryClass ?: 256
+        val memBytes = (memClassMb.toLong() * 1024 * 1024 * 15 / 100).coerceIn(16L * 1024 * 1024, 128L * 1024 * 1024)
+        return ImageLoader.Builder(context)
             .components {
-                add(OkHttpNetworkFetcherFactory(callFactory = { container.baseHttp }))
+                add(OkHttpNetworkFetcherFactory(callFactory = { container.imageHttp }))
                 // Local video frames (upload thumbnails in Transfers).
                 add(coil3.video.VideoFrameDecoder.Factory())
                 add(coil3.svg.SvgDecoder.Factory())
             }
-            .memoryCache { MemoryCache.Builder().maxSizePercent(context, 0.25).build() }
+            .allowRgb565(true)
+            .memoryCache { MemoryCache.Builder().maxSizeBytes(memBytes).build() }
             .diskCache {
                 DiskCache.Builder()
                     .directory(context.cacheDir.resolve("images"))
@@ -168,6 +186,7 @@ class FinalishApp : Application(), SingletonImageLoader.Factory {
             }
             .crossfade(180)
             .build()
+    }
 
     companion object {
         fun container(context: Context): AppContainer =

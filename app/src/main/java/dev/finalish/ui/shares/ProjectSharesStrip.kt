@@ -35,6 +35,7 @@ import androidx.compose.ui.res.stringResource
 import dev.finalish.R
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.finalish.core.model.Share
@@ -56,6 +57,7 @@ fun ProjectSharesStrip(
             Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(10.dp))
+                .testTag("shares_see_all")
                 .pressable(onSeeAll, scaleTo = 0.99f)
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,

@@ -49,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -68,6 +69,8 @@ import dev.finalish.ui.home.Chip
 import dev.finalish.ui.theme.Palette
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -75,20 +78,169 @@ import kotlinx.coroutines.withContext
 fun TransfersTab(onOpenOffline: (DownloadItem) -> Unit, contentPadding: PaddingValues, onOpenUpload: (UploadItem) -> Unit = {}) {
     val context = LocalContext.current
     val container = remember { FinalishApp.container(context) }
-    val downloads by container.transfers.downloads.collectAsStateWithLifecycle()
-    val uploads by container.transfers.uploads.collectAsStateWithLifecycle()
-    val deviceDownloads by container.transfers.deviceDownloads.collectAsStateWithLifecycle()
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    // One network watcher and projected setting for the whole screen: what queued work waits for.
+    val net = dev.finalish.ui.components.rememberNetworkStatus()
+    val cellularState = remember {
+        container.settings.settings.value.cellularTransfers to
+            container.settings.settings.map { it.cellularTransfers }.distinctUntilChanged()
+    }
+    val cellular by cellularState.second.collectAsStateWithLifecycle(cellularState.first)
+    val waiting = if (net.online && net.metered && !cellular) R.string.transfers_waiting_wifi else R.string.transfers_waiting
+    val uploadsCountState = remember {
+        container.transfers.uploads.value.size to
+            container.transfers.uploads.map { it.size }.distinctUntilChanged()
+    }
+    val deviceCountState = remember {
+        container.transfers.deviceDownloads.value.size to
+            container.transfers.deviceDownloads.map { it.size }.distinctUntilChanged()
+    }
+    val offlineCountState = remember {
+        container.transfers.downloads.value.size to
+            container.transfers.downloads.map { it.size }.distinctUntilChanged()
+    }
+    val uploadsCount by uploadsCountState.second.collectAsStateWithLifecycle(uploadsCountState.first)
+    val deviceCount by deviceCountState.second.collectAsStateWithLifecycle(deviceCountState.first)
+    val offlineCount by offlineCountState.second.collectAsStateWithLifecycle(offlineCountState.first)
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalWaitingLabel provides waiting) {
+        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+            Text(stringResource(R.string.transfers_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 14.dp))
+            // Segmented Uploads | Downloads | Offline
+            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface2).padding(4.dp)) {
+                listOf(
+                    stringResource(R.string.transfers_tab_uploads, uploadsCount),
+                    stringResource(R.string.transfers_tab_downloads, deviceCount),
+                    stringResource(R.string.transfers_tab_offline, offlineCount),
+                ).forEachIndexed { i, label ->
+                    val on = tab == i
+                    Box(
+                        Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(11.dp))
+                            .background(if (on) Palette.Surface4 else androidx.compose.ui.graphics.Color.Transparent)
+                            .pressable({ tab = i }, scaleTo = 0.97f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Palette.Text else Palette.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+            AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tt", modifier = Modifier.weight(1f)) { t ->
+                when (t) {
+                    1 -> DeviceDownloadsPane(contentPadding)
+                    2 -> OfflineDownloadsPane(onOpenOffline, contentPadding)
+                    else -> UploadsPane(contentPadding, onOpenUpload)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UploadsPane(contentPadding: PaddingValues, onOpenUpload: (UploadItem) -> Unit) {
+    val context = LocalContext.current
+    val container = remember { FinalishApp.container(context) }
+    val uploads by container.transfers.uploads.collectAsStateWithLifecycle()
+    // Moving first, then what needs a hand (failed or paused), then what's done.
+    val sections = remember(uploads) {
+        uploads.sortedByDescending { it.createdAt }.groupBy { section(it.state) }.toSortedMap()
+    }
+    Column(Modifier.fillMaxSize()) {
+        UploadsSummary(uploads)
+        LazyColumn(
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),
+            modifier = Modifier.fillMaxSize().testTag("transfers_list"),
+        ) {
+            if (uploads.isEmpty()) item(key = "empty", contentType = "empty") {
+                EmptyState(Icons.Rounded.CloudUpload, stringResource(R.string.transfers_uploads_empty_title), stringResource(R.string.transfers_uploads_empty_message))
+            }
+            sections.forEach { (section, list) ->
+                item(key = "h$section", contentType = "header") {
+                    SectionHeader(section, list.size, Modifier.animateItem()) { container.transfers.clearUploads(list.map { it.id }.toSet()) }
+                }
+                items(list, key = { it.id }, contentType = { "upload" }) { u ->
+                    UploadRow(
+                        u,
+                        onRetry = { container.transferManager.retryUpload(u.id) },
+                        onCancel = { container.transferManager.cancelUpload(u.id) },
+                        modifier = Modifier.animateItem(),
+                        // Uploaded: tap opens the file on Frame.io.
+                        onOpen = u.takeIf { it.state == TransferState.Done && it.remoteFileId != null }?.let { { onOpenUpload(it) } },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DeviceDownloadsPane(contentPadding: PaddingValues) {
+    val context = LocalContext.current
+    val container = remember { FinalishApp.container(context) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val deviceDownloads by container.transfers.deviceDownloads.collectAsStateWithLifecycle()
+    val hasActiveSingle = remember(deviceDownloads) {
+        deviceDownloads.any { !it.folder && (it.state == TransferState.Running || it.state == TransferState.Queued) }
+    }
+    // The system DownloadManager moves single files along: poll only while a single-file download is active.
+    LaunchedEffect(hasActiveSingle) {
+        if (!hasActiveSingle) return@LaunchedEffect
+        while (true) {
+            withContext(Dispatchers.IO) { dev.finalish.core.transfer.syncDeviceDownloads(context, container.transfers) }
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
+    // A folder with files that didn't make it needs a hand too.
+    val deviceSections = remember(deviceDownloads) {
+        deviceDownloads.sortedByDescending { it.createdAt }
+            .groupBy { if (it.state == TransferState.Done && it.failed > 0) 1 else section(it.state) }.toSortedMap()
+    }
+    Column(Modifier.fillMaxSize()) {
+        DownloadsSummary(deviceDownloads)
+        LazyColumn(
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),
+            modifier = Modifier.fillMaxSize().testTag("transfers_list"),
+        ) {
+            if (deviceDownloads.isEmpty()) item(key = "empty", contentType = "empty") {
+                EmptyState(Icons.Rounded.FileDownload, stringResource(R.string.transfers_downloads_empty_title), stringResource(R.string.transfers_downloads_empty_message))
+            }
+            deviceSections.forEach { (section, list) ->
+                item(key = "h$section", contentType = "header") {
+                    SectionHeader(section, list.size, Modifier.animateItem()) { container.transfers.clearDeviceDownloads(list.map { it.id }.toSet()) }
+                }
+                items(list, key = { it.id }, contentType = { "device_download" }) { d ->
+                    DeviceDownloadRow(
+                        d,
+                        onRetry = {
+                            if (d.folder) {
+                                container.transferManager.downloadFolder(d.accountId, d.name, d.failedItems, retryOf = d.id)
+                            } else scope.launch {
+                                dev.finalish.core.util.runCatchingCancellable {
+                                    val file = container.repository.fileNow(d.accountId, d.fileId ?: error(""))
+                                    dev.finalish.core.transfer.saveToDevice(context, container.repository, d.accountId, file, retryOf = d.id)
+                                }.onFailure { e -> container.transfers.updateDeviceDownload(d.id) { it.copy(state = TransferState.Failed, error = e.message) } }
+                            }
+                        },
+                        onCancel = { container.transferManager.cancelDeviceDownload(d.id) },
+                        onOpen = { dev.finalish.core.transfer.openDeviceDownload(context, d) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun OfflineDownloadsPane(onOpenOffline: (DownloadItem) -> Unit, contentPadding: PaddingValues) {
+    val context = LocalContext.current
+    val container = remember { FinalishApp.container(context) }
+    val downloads by container.transfers.downloads.collectAsStateWithLifecycle()
     var confirmRemoveAll by remember { androidx.compose.runtime.mutableStateOf(false) }
-    // Walks the offline folder: off the main thread, again only when the downloads change.
-    val offlineBytes by androidx.compose.runtime.produceState(0L, downloads) {
+    // Keyed only on completed download ids so progress ticks don't walk the offline folder at 4 Hz.
+    val doneIds = remember(downloads) { downloads.filter { it.state == TransferState.Done }.map { it.fileId } }
+    val offlineBytes by androidx.compose.runtime.produceState(0L, doneIds) {
         value = withContext(Dispatchers.IO) { container.transfers.offlineBytes() }
     }
-    // One network watcher and settings read for the whole screen (not one per row): what queued work waits for.
-    val net = dev.finalish.ui.components.rememberNetworkStatus()
-    val settings by container.settings.settings.collectAsStateWithLifecycle()
-    val waiting = if (net.online && net.metered && !settings.cellularTransfers) R.string.transfers_waiting_wifi else R.string.transfers_waiting
     if (confirmRemoveAll) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { confirmRemoveAll = false },
@@ -104,128 +256,36 @@ fun TransfersTab(onOpenOffline: (DownloadItem) -> Unit, contentPadding: PaddingV
             containerColor = Palette.Surface2,
         )
     }
-
-    androidx.compose.runtime.CompositionLocalProvider(LocalWaitingLabel provides waiting) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Text(stringResource(R.string.transfers_title), style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 20.dp, top = 12.dp, bottom = 14.dp))
-            // Segmented Uploads | Offline (mockup), with "Clear done" just under it when useful.
-            Row(Modifier.padding(horizontal = 16.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface2).padding(4.dp)) {
-                listOf(
-                    stringResource(R.string.transfers_tab_uploads, uploads.size),
-                    stringResource(R.string.transfers_tab_downloads, deviceDownloads.size),
-                    stringResource(R.string.transfers_tab_offline, downloads.size),
-                ).forEachIndexed { i, label ->
-                    val on = tab == i
-                    Box(
-                        Modifier.weight(1f).height(38.dp).clip(RoundedCornerShape(11.dp))
-                            .background(if (on) Palette.Surface4 else androidx.compose.ui.graphics.Color.Transparent)
-                            .pressable({ tab = i }, scaleTo = 0.97f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(label, style = MaterialTheme.typography.labelLarge, color = if (on) Palette.Text else Palette.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+    val sortedDownloads = remember(downloads) { downloads.sortedByDescending { it.createdAt } }
+    Column(Modifier.fillMaxSize()) {
+        if (downloads.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    stringResource(R.string.transfers_on_this_phone, Format.bytes(offlineBytes)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Palette.TextTertiary,
+                    modifier = Modifier.weight(1f),
+                )
+                TextLink(stringResource(R.string.transfers_remove_all)) { confirmRemoveAll = true }
             }
-            if (tab == 0) UploadsSummary(uploads)
-            if (tab == 1) {
-                DownloadsSummary(deviceDownloads)
-                // The system DownloadManager moves single files along: follow it while this list shows.
-                LaunchedEffect(Unit) {
-                    while (true) {
-                        withContext(Dispatchers.IO) { dev.finalish.core.transfer.syncDeviceDownloads(context, container.transfers) }
-                        kotlinx.coroutines.delay(1_000)
-                    }
-                }
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),
+            modifier = Modifier.fillMaxSize().testTag("transfers_list"),
+        ) {
+            if (downloads.isEmpty()) item(key = "empty", contentType = "empty") {
+                EmptyState(
+                    Icons.Rounded.DownloadForOffline, stringResource(R.string.transfers_offline_empty_title),
+                    stringResource(R.string.transfers_offline_empty_message),
+                )
             }
-            if (tab == 2 && downloads.isNotEmpty()) {
-                Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.transfers_on_this_phone, Format.bytes(offlineBytes)),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = Palette.TextTertiary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextLink(stringResource(R.string.transfers_remove_all)) { confirmRemoveAll = true }
-                }
-            }
-            val sortedDownloads = remember(downloads) { downloads.sortedByDescending { it.createdAt } }
-            // Moving first, then what needs a hand (failed or paused), then what's done.
-            val sections = remember(uploads) {
-                uploads.sortedByDescending { it.createdAt }.groupBy { section(it.state) }.toSortedMap()
-            }
-            // A folder with files that didn't make it needs a hand too.
-            val deviceSections = remember(deviceDownloads) {
-                deviceDownloads.sortedByDescending { it.createdAt }
-                    .groupBy { if (it.state == TransferState.Done && it.failed > 0) 1 else section(it.state) }.toSortedMap()
-            }
-            AnimatedContent(tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tt") { t ->
-                LazyColumn(
-                    contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = contentPadding.calculateBottomPadding() + 16.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    if (t == 1) {
-                        if (deviceDownloads.isEmpty()) item {
-                            EmptyState(Icons.Rounded.FileDownload, stringResource(R.string.transfers_downloads_empty_title), stringResource(R.string.transfers_downloads_empty_message))
-                        }
-                        deviceSections.forEach { (section, list) ->
-                            item(key = "h$section") {
-                                SectionHeader(section, list.size, Modifier.animateItem()) { container.transfers.clearDeviceDownloads(list.map { it.id }.toSet()) }
-                            }
-                            items(list, key = { it.id }) { d ->
-                                DeviceDownloadRow(
-                                    d,
-                                    onRetry = {
-                                        if (d.folder) {
-                                            container.transferManager.downloadFolder(d.accountId, d.name, d.failedItems, retryOf = d.id)
-                                        } else scope.launch {
-                                            dev.finalish.core.util.runCatchingCancellable {
-                                                val file = container.repository.fileNow(d.accountId, d.fileId ?: error(""))
-                                                dev.finalish.core.transfer.saveToDevice(context, container.repository, d.accountId, file, retryOf = d.id)
-                                            }.onFailure { e -> container.transfers.updateDeviceDownload(d.id) { it.copy(state = TransferState.Failed, error = e.message) } }
-                                        }
-                                    },
-                                    onCancel = { container.transferManager.cancelDeviceDownload(d.id) },
-                                    onOpen = { dev.finalish.core.transfer.openDeviceDownload(context, d) },
-                                    modifier = Modifier.animateItem(),
-                                )
-                            }
-                        }
-                    } else if (t == 2) {
-                        if (downloads.isEmpty()) item {
-                            EmptyState(
-                                Icons.Rounded.DownloadForOffline, stringResource(R.string.transfers_offline_empty_title),
-                                stringResource(R.string.transfers_offline_empty_message),
-                            )
-                        }
-                        items(sortedDownloads, key = { it.fileId }) { d ->
-                            DownloadRow(
-                                d,
-                                onOpen = { if (d.state == TransferState.Done) onOpenOffline(d) },
-                                onRemove = { container.transferManager.cancelDownload(d.fileId) },
-                                modifier = Modifier.animateItem(),
-                            )
-                        }
-                    } else {
-                        if (uploads.isEmpty()) item {
-                            EmptyState(Icons.Rounded.CloudUpload, stringResource(R.string.transfers_uploads_empty_title), stringResource(R.string.transfers_uploads_empty_message))
-                        }
-                        sections.forEach { (section, list) ->
-                            item(key = "h$section") {
-                                SectionHeader(section, list.size, Modifier.animateItem()) { container.transfers.clearUploads(list.map { it.id }.toSet()) }
-                            }
-                            items(list, key = { it.id }) { u ->
-                                UploadRow(
-                                    u,
-                                    onRetry = { container.transferManager.retryUpload(u.id) },
-                                    onCancel = { container.transferManager.cancelUpload(u.id) },
-                                    modifier = Modifier.animateItem(),
-                                    // Uploaded: tap opens the file on Frame.io.
-                                    onOpen = u.takeIf { it.state == TransferState.Done && it.remoteFileId != null }?.let { { onOpenUpload(it) } },
-                                )
-                            }
-                        }
-                    }
-                }
+            items(sortedDownloads, key = { it.fileId }, contentType = { "offline_download" }) { d ->
+                DownloadRow(
+                    d,
+                    onOpen = { if (d.state == TransferState.Done) onOpenOffline(d) },
+                    onRemove = { container.transferManager.cancelDownload(d.fileId) },
+                    modifier = Modifier.animateItem(),
+                )
             }
         }
     }

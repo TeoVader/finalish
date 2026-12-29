@@ -51,12 +51,15 @@ import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import dev.finalish.R
 import dev.finalish.core.data.WorkspaceProjects
 import dev.finalish.core.model.Account
@@ -89,8 +92,11 @@ fun ProjectsTab(
     val accountId = session.accountId
     val context = androidx.compose.ui.platform.LocalContext.current
     val container = remember { dev.finalish.FinalishApp.container(context) }
-    val appSettings by container.settings.settings.collectAsStateWithLifecycle()
-    val large = appSettings.projectsLarge
+    val largeState = remember {
+        container.settings.settings.value.projectsLarge to
+            container.settings.settings.map { it.projectsLarge }.distinctUntilChanged()
+    }
+    val large by largeState.second.collectAsStateWithLifecycle(largeState.first)
     val newComments by container.activityWatch.unreadByProject.collectAsStateWithLifecycle()
     var recent by rememberSaveable(accountId) { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<Project?>(null) }
@@ -112,7 +118,7 @@ fun ProjectsTab(
     val snackbar = dev.finalish.ui.components.rememberMessageSnackbar(vm.messages)
 
     val allGroups = remote.data.orEmpty()
-    val archivedCount = allGroups.sumOf { g -> g.projects.count { it.status == "inactive" } }
+    val archivedCount = remember(allGroups) { allGroups.sumOf { g -> g.projects.count { it.status == "inactive" } } }
     LaunchedEffect(archivedCount, remote.loading) { if (showArchived && archivedCount == 0 && !remote.loading) showArchived = false }
     // Filtered and sorted once per data change, not on every recomposition.
     val groups = remember(allGroups, showArchived) {
@@ -120,7 +126,9 @@ fun ProjectsTab(
             .map { g -> g.copy(projects = g.projects.filter { (it.status == "inactive") == showArchived }) }
             .filter { it.projects.isNotEmpty() }
     }
-    val visible = if (workspaceFilter == null) groups else groups.filter { it.workspace.id == workspaceFilter }
+    val visible = remember(groups, workspaceFilter) {
+        if (workspaceFilter == null) groups else groups.filter { it.workspace.id == workspaceFilter }
+    }
     // "Recent": the most recently updated projects across workspaces, no grouping.
     val recentProjects = remember(groups) {
         groups.flatMap { it.projects }.distinctBy { it.id }
@@ -142,9 +150,9 @@ fun ProjectsTab(
             ),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().testTag("projects_grid"),
         ) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "header") {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "header", contentType = "header") {
                 Column(Modifier.statusBarsPadding().padding(top = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         AccountSwitcher(session.account, onClick = { showAccounts = true }, modifier = Modifier.weight(1f))
@@ -202,21 +210,21 @@ fun ProjectsTab(
             // still signs in with its own password: show how to link it, not a bare error.
             val notLinked = session.error?.contains("linked to an Adobe ID", ignoreCase = true) == true
             when {
-                accountId == null && session.error != null && !notLinked -> item(span = { GridItemSpan(maxLineSpan) }, key = "serr") {
+                accountId == null && session.error != null && !notLinked -> item(span = { GridItemSpan(maxLineSpan) }, key = "serr", contentType = "error") {
                     ErrorState(session.error, onRetry = onRetrySession)
                 }
-                accountId == null && (notLinked || session.accounts.isEmpty() && session.me != null) -> item(span = { GridItemSpan(maxLineSpan) }, key = "noacc") {
+                accountId == null && (notLinked || session.accounts.isEmpty() && session.me != null) -> item(span = { GridItemSpan(maxLineSpan) }, key = "noacc", contentType = "empty") {
                     EmptyState(
                         Icons.Rounded.FolderSpecial, stringResource(R.string.home_no_accounts_title),
                         stringResource(R.string.home_no_accounts_body, session.me?.email ?: stringResource(R.string.home_this_adobe_id)),
                         actionLabel = stringResource(R.string.home_how_to_link), onAction = { linkHelp = true },
                     )
                 }
-                remote.isInitialLoading -> items(6, key = { "sk$it" }) { ProjectCardSkeleton() }
-                remote.isEmptyError -> item(span = { GridItemSpan(maxLineSpan) }, key = "err") {
+                remote.isInitialLoading -> items(6, key = { "sk$it" }, contentType = { "skeleton" }) { ProjectCardSkeleton() }
+                remote.isEmptyError -> item(span = { GridItemSpan(maxLineSpan) }, key = "err", contentType = "error") {
                     ErrorState(remote.error.orEmpty(), onRetry = { accountId?.let { vm.onEvent(ProjectsEvent.Load(it, force = true)) } }, retrying = true)
                 }
-                groups.isEmpty() && !remote.loading -> item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                groups.isEmpty() && !remote.loading -> item(span = { GridItemSpan(maxLineSpan) }, key = "empty", contentType = "empty") {
                     if (showArchived) EmptyState(Icons.Rounded.FolderSpecial, stringResource(R.string.home_no_archived_projects))
                     else EmptyState(
                         Icons.Rounded.FolderSpecial, stringResource(R.string.home_no_projects_title),
@@ -224,18 +232,18 @@ fun ProjectsTab(
                         actionLabel = stringResource(R.string.home_new_project), onAction = { creating = true },
                     )
                 }
-                recent && !showArchived -> items(recentProjects, key = { "r-" + it.id }) { project ->
+                recent && !showArchived -> items(recentProjects, key = { "r-" + it.id }, contentType = { "project" }) { project ->
                     ProjectCard(
                         project = project, accountId = accountId, large = large,
                         newComments = newComments[project.id] ?: 0,
                         onClick = { onOpenProject(project) },
                         onMenu = { menuFor = project },
-                        modifier = Modifier.animateItem(),
+                        modifier = Modifier.animateItem().testTag("project_card"),
                     )
                 }
                 else -> visible.forEach { group ->
                     if (!showArchived && (workspaceFilter == null || groups.size == 1)) {
-                        item(span = { GridItemSpan(maxLineSpan) }, key = "ws-${group.workspace.id}") {
+                        item(span = { GridItemSpan(maxLineSpan) }, key = "ws-${group.workspace.id}", contentType = "workspace") {
                             WorkspaceHeader(
                                 group, accountId,
                                 onRename = { renamingWs = group.workspace },
@@ -244,13 +252,13 @@ fun ProjectsTab(
                             )
                         }
                     }
-                    items(group.projects, key = { it.id }) { project ->
+                    items(group.projects, key = { it.id }, contentType = { "project" }) { project ->
                         ProjectCard(
                             project = project, accountId = accountId, large = large,
                             newComments = newComments[project.id] ?: 0,
                             onClick = { onOpenProject(project) },
                             onMenu = { menuFor = project },
-                            modifier = Modifier.animateItem(),
+                            modifier = Modifier.animateItem().testTag("project_card"),
                         )
                     }
                 }

@@ -2,16 +2,58 @@ package dev.finalish.core.util
 
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToLong
 
+private val HEX_CHARS = "0123456789abcdef".toCharArray()
+
+/** Lowercase hex encoding using a direct char-array lookup table (no String.format overhead). */
+internal fun ByteArray.toHex(limit: Int = size): String {
+    val n = limit.coerceAtMost(size)
+    val out = CharArray(n * 2)
+    for (i in 0 until n) {
+        val v = this[i].toInt() and 0xFF
+        out[i * 2] = HEX_CHARS[v ushr 4]
+        out[i * 2 + 1] = HEX_CHARS[v and 0x0F]
+    }
+    return String(out)
+}
+
 object Format {
+
+    private val dateFormatters = ConcurrentHashMap<Pair<Locale, ZoneId>, DateTimeFormatter>()
+    private val dateTimeFormatters = ConcurrentHashMap<Pair<Locale, ZoneId>, DateTimeFormatter>()
+    private val timeFormatters = ConcurrentHashMap<Pair<Locale, ZoneId>, DateTimeFormatter>()
+    private val dayPatternFormatters = ConcurrentHashMap<Pair<String, Locale>, DateTimeFormatter>()
+
+    private fun dateFormatter(): DateTimeFormatter {
+        val key = Locale.getDefault() to ZoneId.systemDefault()
+        return dateFormatters.computeIfAbsent(key) { (loc, zone) ->
+            DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(loc).withZone(zone)
+        }
+    }
+
+    private fun dateTimeFormatter(): DateTimeFormatter {
+        val key = Locale.getDefault() to ZoneId.systemDefault()
+        return dateTimeFormatters.computeIfAbsent(key) { (loc, zone) ->
+            DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).withLocale(loc).withZone(zone)
+        }
+    }
+
+    private fun timeFormatter(): DateTimeFormatter {
+        val key = Locale.getDefault() to ZoneId.systemDefault()
+        return timeFormatters.computeIfAbsent(key) { (loc, zone) ->
+            DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(loc).withZone(zone)
+        }
+    }
 
     /**
      * Decimal units (1 GB = 1000³ bytes), like Frame.io and Android: a Free plan reads "2.0 GB".
@@ -69,15 +111,24 @@ object Format {
             s < 3_600 -> (s / 60).coerceAtLeast(1).let { ago(dev.finalish.R.string.core_time_minutes_ago, it, "${it}m ago") }
             s < 86_400 -> (s / 3_600).let { ago(dev.finalish.R.string.core_time_hours_ago, it, "${it}h ago") }
             s < 7 * 86_400 -> (s / 86_400).let { ago(dev.finalish.R.string.core_time_days_ago, it, "${it}d ago") }
-            else -> DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
-                .withZone(ZoneId.systemDefault()).format(t)
+            else -> dateFormatter().format(t)
         }
     }
 
     fun dateTime(iso: String?): String {
         val t = parseInstant(iso) ?: return "—"
-        return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT)
-            .withZone(ZoneId.systemDefault()).format(t)
+        return dateTimeFormatter().format(t)
+    }
+
+    fun timeOfDay(iso: String): String? =
+        parseInstant(iso)?.let { runCatching { timeFormatter().format(it) }.getOrNull() }
+
+    fun dayHeader(day: LocalDate, sameYear: Boolean, locale: Locale = Locale.getDefault()): String {
+        val pattern = if (sameYear) "EEE d MMM" else "d MMM yyyy"
+        val fmt = dayPatternFormatters.computeIfAbsent(pattern to locale) { (p, loc) ->
+            DateTimeFormatter.ofPattern(p, loc)
+        }
+        return day.format(fmt)
     }
 
     /** mm:ss or h:mm:ss */

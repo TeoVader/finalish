@@ -51,17 +51,12 @@ import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,6 +72,8 @@ import dev.finalish.ui.theme.Palette
 import dev.finalish.ui.theme.TimecodeStyle
 import androidx.compose.ui.res.stringResource
 import dev.finalish.R
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -147,8 +144,11 @@ class CompareViewModel(app: Application, private val repo: FrameioRepository, ne
         bound = true
         viewModelScope.launch {
             dev.finalish.core.util.runCatchingCancellable {
-                val a = repo.fileNow(account, leftId)
-                val b = repo.fileNow(account, rightId)
+                val (a, b) = coroutineScope {
+                    val leftJob = async { repo.fileNow(account, leftId) }
+                    val rightJob = async { repo.fileNow(account, rightId) }
+                    leftJob.await() to rightJob.await()
+                }
                 _state.update { it.copy(left = a, right = b) }
                 launch {
                     val stack = a.parentId?.takeIf { it == b.parentId } ?: return@launch
@@ -240,16 +240,9 @@ class CompareViewModel(app: Application, private val repo: FrameioRepository, ne
         val Factory = viewModelFactory {
             initializer {
                 val app = application
-                CompareViewModel(app, container.repository) { PlayerController(app) }
+                CompareViewModel(app, container.repository) { PlayerController(app, maxBufferMs = 15_000) }
             }
         }
-    }
-}
-
-private class WipeShape(private val fraction: Float, private val keepLeft: Boolean) : Shape {
-    override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
-        val x = size.width * fraction
-        return Outline.Rectangle(if (keepLeft) Rect(0f, 0f, x, size.height) else Rect(x, 0f, size.width, size.height))
     }
 }
 
@@ -311,9 +304,19 @@ fun CompareScreen(accountId: String, leftId: String, rightId: String, onBack: ()
                             }
                         },
                 ) {
-                    CompareLayer(b, vm.right, Modifier.fillMaxSize().graphicsLayer { clip = true; shape = WipeShape(split, keepLeft = false) })
-                    CompareLayer(a, vm.left, Modifier.fillMaxSize().graphicsLayer { clip = true; shape = WipeShape(split, keepLeft = true) })
-                    WipeHandle(split)
+                    CompareLayer(
+                        b, vm.right,
+                        Modifier.fillMaxSize().drawWithContent {
+                            clipRect(left = size.width * split) { this@drawWithContent.drawContent() }
+                        },
+                    )
+                    CompareLayer(
+                        a, vm.left,
+                        Modifier.fillMaxSize().drawWithContent {
+                            clipRect(right = size.width * split) { this@drawWithContent.drawContent() }
+                        },
+                    )
+                    WipeHandle { split }
                     Label(numbers.first, a, Modifier.align(Alignment.TopStart).padding(12.dp), fallback = "A")
                     Label(numbers.second, b, Modifier.align(Alignment.TopEnd).padding(12.dp), fallback = "B", end = true)
                 }
@@ -488,10 +491,10 @@ private fun AudioTakes(a: Asset, b: Asset, numbers: Pair<Int?, Int?>, listening:
 }
 
 @Composable
-private fun WipeHandle(fraction: Float) {
+private fun WipeHandle(fraction: () -> Float) {
     Box(Modifier.fillMaxSize()) {
         androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
-            val x = size.width * fraction
+            val x = size.width * fraction()
             drawLine(Color.White, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 2.dp.toPx())
             drawCircle(Color.White, 16.dp.toPx(), androidx.compose.ui.geometry.Offset(x, size.height / 2))
         }

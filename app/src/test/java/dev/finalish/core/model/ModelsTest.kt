@@ -65,10 +65,21 @@ class ModelsTest {
 
     @Test fun mediaKindFromTypeOrExtension() {
         assertEquals(MediaKind.Video, MediaKind.of(null, "clip.MOV"))
+        assertEquals(MediaKind.Video, MediaKind.of(null, "raw.braw"))
         assertEquals(MediaKind.Audio, MediaKind.of("audio/mpeg", "x"))
+        assertEquals(MediaKind.Audio, MediaKind.of(null, "mix.flac"))
         assertEquals(MediaKind.Image, MediaKind.of(null, "still.heic"))
         assertEquals(MediaKind.Pdf, MediaKind.of("application/pdf", "doc"))
         assertEquals(MediaKind.Other, MediaKind.of(null, "notes.txt"))
+    }
+
+    @Test fun linkImageKeyIgnoresQueryAndUsesLowercaseHex() {
+        val k1 = linkImageKey("https://assets.example/avatar/42.png?Expires=100&Signature=abc")
+        val k2 = linkImageKey("https://assets.example/avatar/42.png?Expires=999&Signature=xyz")
+        val k3 = linkImageKey("https://assets.example/avatar/43.png?Expires=100&Signature=abc")
+        assertEquals(k1, k2)
+        assertTrue(k1 != k3)
+        assertTrue(k1.matches(Regex("^link:[0-9a-f]{32}$")))
     }
 
     @Test fun processingOnlyWhileFreshAndNotPlayable() {
