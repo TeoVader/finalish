@@ -356,10 +356,11 @@ fun ProjectsTab(
                 }
             },
             dismissButton = {
-                if (p.status == "inactive") {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     androidx.compose.material3.TextButton(onClick = { deleting = null }) { Text(stringResource(R.string.home_cancel)) }
-                } else {
-                    androidx.compose.material3.TextButton(onClick = { deleting = null; vm.onEvent(ProjectsEvent.SetArchived(p, true)) }) { Text(stringResource(R.string.home_archive)) }
+                    if (p.status != "inactive") {
+                        androidx.compose.material3.TextButton(onClick = { deleting = null; vm.onEvent(ProjectsEvent.SetArchived(p, true)) }) { Text(stringResource(R.string.home_archive)) }
+                    }
                 }
             },
         )

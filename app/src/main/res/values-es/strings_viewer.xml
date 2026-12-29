@@ -316,4 +316,8 @@
         <item quantity="many">Pila deshecha: %1$d archivos han salido. La pila vacía se queda: bórrala en la web.</item>
         <item quantity="other">Pila deshecha: %1$d archivos han salido. La pila vacía se queda: bórrala en la web.</item>
     </plurals>
+    <string name="viewer_redo">Rehacer</string>
+    <string name="viewer_delete_comment_title">¿Eliminar comentario?</string>
+    <string name="viewer_delete_comment_body">Esto elimina el comentario y cualquier dibujo o respuesta de Frame.io.</string>
+    <string name="viewer_msg_empty_stack">Pila de versiones vacía — elimínala en Frame.io.</string>
 </resources>

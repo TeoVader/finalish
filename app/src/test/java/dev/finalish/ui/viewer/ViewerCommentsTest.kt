@@ -120,4 +120,27 @@ class ViewerCommentsTest : ViewModelTest() {
         org.junit.Assert.assertNull(session.state.value.selectedCommentId)
         assertTrue(session.state.value.comments.isEmpty())
     }
+
+    @Test fun `drawing undo, redo and clear maintain shape history cleanly`() {
+        val s1 = Shape(DrawTool.Pen, androidx.compose.ui.graphics.Color.Red, 8f, listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.1f)))
+        val s2 = Shape(DrawTool.Rect, androidx.compose.ui.graphics.Color.Blue, 8f, listOf(androidx.compose.ui.geometry.Offset(0.2f, 0.2f), androidx.compose.ui.geometry.Offset(0.5f, 0.5f)))
+
+        comments.addShape(s1)
+        comments.addShape(s2)
+        assertEquals(listOf(s1, s2), comments.composer.value.shapes)
+        assertTrue(comments.composer.value.redoShapes.isEmpty())
+
+        comments.undoShape()
+        assertEquals(listOf(s1), comments.composer.value.shapes)
+        assertEquals(listOf(s2), comments.composer.value.redoShapes)
+
+        comments.redoShape()
+        assertEquals(listOf(s1, s2), comments.composer.value.shapes)
+        assertTrue(comments.composer.value.redoShapes.isEmpty())
+
+        comments.undoShape()
+        comments.clearShapes()
+        assertTrue(comments.composer.value.shapes.isEmpty())
+        assertTrue(comments.composer.value.redoShapes.isEmpty())
+    }
 }

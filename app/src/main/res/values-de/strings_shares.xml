@@ -296,4 +296,6 @@
     <string name="members_role_member_desc">Arbeitet in den Workspaces und Projekten, zu denen die Person eingeladen ist.</string>
     <string name="members_make_admin_title">%1$s zum Kontoadmin machen?</string>
     <string name="members_make_admin">Zum Admin machen</string>
+    <string name="shares_empty_active_title">Keine aktiven Freigabelinks</string>
+    <string name="shares_empty_off_title">Keine deaktivierten Freigabelinks</string>
 </resources>

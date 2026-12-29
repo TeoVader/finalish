@@ -196,4 +196,58 @@ class FolderViewModelTest : ViewModelTest() {
         assertTrue(FileAction.Delete !in fileActionsFor(stack, full))
         assertTrue(FileAction.Delete in fileActionsFor(file, full))
     }
+
+    @Test fun `clearAllFilters resets text, kind and field filters together`() {
+        vm.setFilter("clip")
+        vm.setKind(KindFilter.Video)
+        vm.addFilter(FieldFilter("Status", FilterOp.Is, "Approved"))
+        awaitValue(vm.items) { it.isEmpty() }
+
+        vm.clearAllFilters()
+
+        assertEquals("", vm.filter.value)
+        assertEquals(KindFilter.All, vm.kind.value)
+        assertTrue(vm.filters.value.isEmpty())
+        assertEquals(4, awaitValue(vm.items) { it.size == 4 }.size)
+    }
+
+    @Test fun `batch delete continues past individual failures and reports partial outcome`() {
+        frameio.on("DELETE accounts/acc/files/c1", "", code = 204)
+        frameio.on("DELETE accounts/acc/files/p1", """{"errors":[{"detail":"Forbidden"}]}""", code = 403)
+        frameio.on("DELETE accounts/acc/files/n1", "", code = 204)
+        val messages = record(vm.messages)
+        val targets = vm.items.value.filter { it.isFile }
+
+        vm.delete(targets)
+
+        val shown = awaitValue(messages) { it.isNotEmpty() }
+        assertTrue("DELETE accounts/acc/files/c1" in frameio.calls)
+        assertTrue("DELETE accounts/acc/files/p1" in frameio.calls)
+        assertTrue("DELETE accounts/acc/files/n1" in frameio.calls)
+        assertEquals(listOf(app.getString(dev.finalish.R.string.browser_msg_delete_partial, 2, 1)), shown)
+    }
+
+    @Test fun `offline download emits one summary snackbar and notes skipped folders`() {
+        frameio.on(
+            "GET accounts/acc/files/c1",
+            dev.finalish.testing.FakeFrameio.data("""{"id":"c1","type":"file","name":"clip.mov","media_type":"video/quicktime","media_links":{"original":{"download_url":"https://example.com/c1.mov"}}}"""),
+        )
+        frameio.on(
+            "GET accounts/acc/files/p1",
+            dev.finalish.testing.FakeFrameio.data("""{"id":"p1","type":"file","name":"photo.jpg","media_type":"image/jpeg","media_links":{"original":{"download_url":"https://example.com/p1.jpg"}}}"""),
+        )
+        val messages = record(vm.messages)
+        val mixed = listOf(
+            vm.items.value.first { it.id == "c1" },
+            vm.items.value.first { it.id == "p1" },
+            vm.items.value.first { it.id == "d1" },
+        )
+
+        vm.download(mixed)
+
+        val shown = awaitValue(messages) { it.isNotEmpty() }
+        assertEquals(1, shown.size)
+        assertTrue(shown.single().contains(app.resources.getQuantityString(dev.finalish.R.plurals.browser_msg_saving_offline, 2, 2)))
+        assertTrue(shown.single().contains(app.resources.getQuantityString(dev.finalish.R.plurals.browser_msg_folders_skipped, 1, 1)))
+    }
 }

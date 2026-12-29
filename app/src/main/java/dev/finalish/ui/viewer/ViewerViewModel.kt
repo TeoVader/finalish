@@ -110,6 +110,8 @@ class ViewerViewModel(
         player.setLoop(settings.value.loopPlayback)
         viewModelScope.launch { runCatching { repo.me() }.onSuccess { me -> _state.update { it.copy(me = me) } } }
         if (type == "version_stack") {
+            val stashedStackName = repo.stashed(assetId)?.takeIf { it.isVersionStack }?.name?.takeIf { it.isNotBlank() }
+            if (stashedStackName != null) _state.update { it.copy(stackName = stashedStackName) }
             viewModelScope.launch {
                 repo.versions(accountId, assetId).collect { r ->
                     // The API lists the stack head-first and that order is user-editable
@@ -124,7 +126,15 @@ class ViewerViewModel(
                         autoHead = head.id
                         selectFile(head.id)
                     }
-                    if (!r.loading && versions.isEmpty()) _state.update { it.copy(loading = false) }
+                    if (!r.loading && versions.isEmpty()) {
+                        _state.update {
+                            it.copy(
+                                loading = false,
+                                fileLoaded = true,
+                                error = r.error ?: session.str(R.string.viewer_msg_empty_stack),
+                            )
+                        }
+                    }
                 }
             }
         } else {
@@ -161,6 +171,7 @@ class ViewerViewModel(
                     ?: repo.stashed(fileId)?.takeIf { a -> a.isFile },
                 offlinePath = offline,
                 loading = true,
+                fileLoaded = false,
                 error = null,
                 comments = emptyList(),
                 commentsLoading = true,
@@ -198,7 +209,13 @@ class ViewerViewModel(
                         if (playable && f.media.mediaLinks?.withoutUrls == true) waitForRendition(f.id, preparing = false) else startPlayback(f)
                     }
                 }
-                _state.update { it.copy(loading = r.loading && r.data == null, error = if (r.data == null) r.error else null) }
+                _state.update {
+                    it.copy(
+                        loading = r.loading && r.data == null,
+                        fileLoaded = !r.loading && r.error == null && r.data != null && r.data.media.mediaLinks?.withoutUrls != true,
+                        error = if (r.data == null) r.error else null,
+                    )
+                }
             }
         }
         comments.load(fileId)
@@ -418,6 +435,7 @@ class ViewerViewModel(
     fun setColor(c: Color) = comments.setColor(c)
     fun addShape(s: Shape) = comments.addShape(s)
     fun undoShape() = comments.undoShape()
+    fun redoShape() = comments.redoShape()
     fun clearShapes() = comments.clearShapes()
     fun togglePlacingAnchor() = comments.togglePlacingAnchor()
     fun placeAnchor(o: Offset) = comments.placeAnchor(o)

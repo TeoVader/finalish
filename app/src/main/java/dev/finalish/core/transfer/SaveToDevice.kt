@@ -14,16 +14,34 @@ import dev.finalish.core.util.Format
 import java.util.UUID
 
 /**
+ * Resolves a file or version stack to the concrete file asset that can be downloaded.
+ * Throws a readable error for an empty version stack instead of letting `/files/{stackId}` 404.
+ */
+internal suspend fun resolveDownloadAsset(
+    context: Context,
+    repo: FrameioRepository,
+    account: String,
+    file: Asset,
+): Asset {
+    if (!file.isVersionStack) return file
+    return file.headVersion
+        ?: repo.versionsNow(account, file.id).firstOrNull()
+        ?: error(context.getString(R.string.viewer_msg_empty_stack))
+}
+
+/**
  * "Download": the original into Download/Finalish through the system DownloadManager (its own
  * notification, kept after the app closes), listed in Transfers › Downloads. Throws with a
  * readable message when downloads are off. [retryOf]: the entry in Transfers it replaces.
  */
 suspend fun saveToDevice(context: Context, repo: FrameioRepository, account: String, file: Asset, retryOf: String? = null, prefetched: Asset? = null) {
+    val target = resolveDownloadAsset(context, repo, account, file)
     // A fresh copy: the link in a listing may have expired or never been included.
-    val fresh = prefetched ?: repo.fileNow(account, file.id)
+    val fresh = prefetched ?: repo.fileNow(account, target.id)
     val url = fresh.mediaLinks?.original?.downloadUrl ?: error(context.getString(R.string.viewer_msg_downloads_disabled))
+    val fileName = fresh.name.ifBlank { target.name.ifBlank { file.name } }
     // The name comes from the server: keep it one plain file name inside Finalish/.
-    val path = "Finalish/${Format.safeFileName(file.name)}"
+    val path = "Finalish/${Format.safeFileName(fileName)}"
     val req = DownloadManager.Request(url.toUri())
         .setTitle(context.getString(R.string.core_notify_public_transfer))
         .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -31,8 +49,8 @@ suspend fun saveToDevice(context: Context, repo: FrameioRepository, account: Str
     val dmId = context.getSystemService(DownloadManager::class.java).enqueue(req)
     FinalishApp.container(context).transfers.upsertDeviceDownload(
         DeviceDownload(
-            id = retryOf ?: UUID.randomUUID().toString(), accountId = account, name = file.name, folder = false,
-            kind = file.kind, path = path, fileId = file.id, systemIds = listOf(dmId),
+            id = retryOf ?: UUID.randomUUID().toString(), accountId = account, name = fileName, folder = false,
+            kind = target.kind, path = path, fileId = target.id, systemIds = listOf(dmId),
             totalBytes = fresh.fileSize, state = TransferState.Running,
         ),
     )

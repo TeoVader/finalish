@@ -116,10 +116,22 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         repo.project(account, state.value.file?.projectId ?: return null).rootFolderId
     }.getOrNull()
 
+    private suspend fun invalidateParentFolder(asset: Asset) {
+        val parent = if (asset.type == "version_stack") {
+            dev.finalish.core.util.runCatchingCancellable { repo.versionStackParent(account, asset.id) }.getOrNull()
+        } else {
+            asset.parentId
+        }
+        parent?.let { repo.invalidateFolder(account, it) }
+    }
+
     fun copyTo(folderId: String, folderName: String) {
         val a = session.browsedAsset() ?: return
         scope.launch {
-            messages.report({ session.str(R.string.viewer_msg_copied_to, folderName) }) { repo.copy(account, a, folderId) }
+            messages.report({ session.str(R.string.viewer_msg_copied_to, folderName) }) {
+                repo.copy(account, a, folderId)
+                repo.invalidateFolder(account, folderId)
+            }
         }
     }
 
@@ -129,7 +141,9 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         scope.launch {
             messages.report({ session.str(R.string.viewer_msg_duplicated, a.name) }) {
                 val parent = if (a.type == "version_stack") repo.versionStackParent(account, a.id) else a.parentId
-                repo.copy(account, a, parent ?: error(session.str(R.string.viewer_msg_no_folder_to_copy)))
+                val dest = parent ?: error(session.str(R.string.viewer_msg_no_folder_to_copy))
+                repo.copy(account, a, dest)
+                repo.invalidateFolder(account, dest)
             }
         }
     }
@@ -138,8 +152,16 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         val a = session.browsedAsset() ?: return
         val clean = name.trim().takeIf { it.isNotEmpty() && it != a.name } ?: return
         scope.launch {
-            messages.report({ session.str(R.string.viewer_msg_renamed) }) { repo.rename(account, a, clean) }
-                .onSuccess { state.update { s -> s.copy(file = s.file?.copy(name = clean)) } }
+            messages.report({ session.str(R.string.viewer_msg_renamed) }) {
+                repo.rename(account, a, clean)
+                invalidateParentFolder(a)
+            }
+                .onSuccess {
+                    state.update { s ->
+                        if (a.type == "version_stack") s.copy(stackName = clean)
+                        else s.copy(file = s.file?.copy(name = clean))
+                    }
+                }
         }
     }
 
@@ -150,7 +172,10 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
     fun delete() {
         val a = session.browsedAsset() ?: return
         scope.launch {
-            messages.report { repo.delete(account, a) }.onSuccess { _closed.emit(Unit) }
+            messages.report {
+                repo.delete(account, a)
+                invalidateParentFolder(a)
+            }.onSuccess { _closed.emit(Unit) }
         }
     }
 
@@ -166,7 +191,16 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
     fun moveTo(folderId: String, folderName: String) {
         val a = session.browsedAsset() ?: return
         scope.launch {
-            messages.report({ session.str(R.string.viewer_msg_moved_to, folderName) }) { repo.move(account, a, folderId) }
+            messages.report({ session.str(R.string.viewer_msg_moved_to, folderName) }) {
+                val previousParent = if (a.type == "version_stack") {
+                    dev.finalish.core.util.runCatchingCancellable { repo.versionStackParent(account, a.id) }.getOrNull()
+                } else {
+                    a.parentId
+                }
+                repo.move(account, a, folderId)
+                previousParent?.let { repo.invalidateFolder(account, it) }
+                repo.invalidateFolder(account, folderId)
+            }
         }
     }
 

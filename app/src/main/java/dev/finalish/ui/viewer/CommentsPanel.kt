@@ -43,8 +43,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Attachment
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.CheckCircle
@@ -215,6 +217,7 @@ private fun CommentCard(
         { dev.finalish.core.data.FrameLinks.openInBrowserTab(context, url) }
     }
     var menu by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
     val bg by animateColorAsState(if (selected) Palette.Surface2 else Color.Transparent, label = "bg")
     val mine = me?.id != null && comment.owner?.id == me.id
     val dim by animateFloatAsState(if (comment.isCompleted && !selected) 0.55f else 1f, label = "dim")
@@ -382,16 +385,32 @@ private fun CommentCard(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     comment.replies.forEach { r ->
-                        Row {
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .pressable(onClick = onClick, onLongClick = { copyToClipboard(context, r.text) }, scaleTo = 0.99f),
+                        ) {
                             Avatar(r.author, 22.dp)
                             Spacer(Modifier.width(8.dp))
-                            Column {
-                                Row {
+                            Column(Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(r.author.displayName, style = MaterialTheme.typography.labelLarge)
                                     Spacer(Modifier.width(6.dp))
                                     Text(Format.relative(r.createdAt), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
+                                    if (r.textEditedAt != null) {
+                                        Text(stringResource(R.string.viewer_comment_edited_suffix), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
+                                    }
                                 }
-                                Text(r.text, style = MaterialTheme.typography.bodyMedium)
+                                LinkifiedText(r.text, r.mentions, onLink = { url ->
+                                    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                                })
+                                r.attachments?.takeIf { it.isNotEmpty() }?.let { replyAttachments ->
+                                    Spacer(Modifier.height(6.dp))
+                                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                        replyAttachments.forEach { a -> AttachmentChip(a, removable = false, onRemove = {}) }
+                                    }
+                                }
                             }
                         }
                     }
@@ -422,8 +441,26 @@ private fun CommentCard(
                 onReply = onReply?.let { r -> { menu = false; r() } },
                 onCopy = { menu = false; copyToClipboard(context, comment.text) },
                 onEdit = { menu = false; onEdit() },
-                onDelete = { menu = false; onDelete() },
+                onDelete = { menu = false; confirmDelete = true },
                 onRetry = if (comment.failed) ({ menu = false; onRetry() }) else null,
+            )
+        }
+        if (confirmDelete) {
+            androidx.compose.material3.AlertDialog(
+                onDismissRequest = { confirmDelete = false },
+                containerColor = Palette.Surface2,
+                title = { Text(stringResource(R.string.viewer_delete_comment_title)) },
+                text = { Text(stringResource(R.string.viewer_delete_comment_body), color = Palette.TextSecondary) },
+                confirmButton = {
+                    androidx.compose.material3.TextButton(onClick = { confirmDelete = false; onDelete() }) {
+                        Text(stringResource(R.string.viewer_action_delete), color = Palette.Red)
+                    }
+                },
+                dismissButton = {
+                    androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) {
+                        Text(stringResource(R.string.viewer_cancel))
+                    }
+                },
             )
         }
     }
@@ -607,6 +644,8 @@ fun CommentComposer(
     onCancelEdit: () -> Unit,
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
+    onRedo: () -> Unit = {},
+    onClearShapes: () -> Unit = {},
     /** Drawing and pins: only on a picture (video frame or image). */
     allowMarkup: Boolean = true,
     onAttach: () -> Unit = {},
@@ -651,7 +690,7 @@ fun CommentComposer(
             .padding(top = 8.dp, bottom = 10.dp),
     ) {
         AnimatedVisibility(composer.drawing, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
-            DrawToolbar(composer, onTool, onColor, onUndo, onDone = onToggleDraw)
+            DrawToolbar(composer, onTool, onColor, onUndo, onRedo, onClearShapes, onDone = onToggleDraw)
         }
         AnimatedVisibility(composer.editing != null) {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -846,6 +885,8 @@ private fun DrawToolbar(
     onTool: (DrawTool) -> Unit,
     onColor: (Color) -> Unit,
     onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onClearShapes: () -> Unit,
     onDone: () -> Unit,
 ) {
     Row(
@@ -858,43 +899,61 @@ private fun DrawToolbar(
             .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        listOf(
-            DrawTool.Pen to Icons.Rounded.Gesture,
-            DrawTool.Arrow to Icons.Rounded.NorthEast,
-            DrawTool.Line to Icons.Rounded.HorizontalRule,
-            DrawTool.Rect to Icons.Rounded.CropSquare,
-        ).forEach { (tool, icon) ->
-            val sel = composer.tool == tool
-            Box(
-                Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (sel) Palette.Surface4 else Color.Transparent)
-                    .pressable({ onTool(tool) }, scaleTo = 0.88f),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(icon, stringResource(tool.labelRes), tint = if (sel) Palette.Text else Palette.TextSecondary, modifier = Modifier.size(20.dp))
-            }
-        }
-        Spacer(Modifier.width(6.dp))
-        Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            Palette.Annotation.forEach { c ->
-                val sel = composer.color == c
+        Row(
+            Modifier
+                .weight(1f)
+                .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            listOf(
+                DrawTool.Pen to Icons.Rounded.Gesture,
+                DrawTool.Arrow to Icons.Rounded.NorthEast,
+                DrawTool.Line to Icons.Rounded.HorizontalRule,
+                DrawTool.Rect to Icons.Rounded.CropSquare,
+            ).forEach { (tool, icon) ->
+                val sel = composer.tool == tool
                 Box(
                     Modifier
-                        .size(if (sel) 24.dp else 20.dp)
-                        .clip(CircleShape)
-                        .background(c)
-                        .border(if (sel) 2.dp else 0.dp, Color.White, CircleShape)
-                        .pressable({ onColor(c) }, scaleTo = 0.8f),
-                )
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (sel) Palette.Surface4 else Color.Transparent)
+                        .pressable({ onTool(tool) }, scaleTo = 0.88f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(icon, stringResource(tool.labelRes), tint = if (sel) Palette.Text else Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                }
             }
+            Spacer(Modifier.width(6.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Palette.Annotation.forEach { c ->
+                    val sel = composer.color == c
+                    Box(
+                        Modifier
+                            .size(if (sel) 24.dp else 20.dp)
+                            .clip(CircleShape)
+                            .background(c)
+                            .border(if (sel) 2.dp else 0.dp, Color.White, CircleShape)
+                            .pressable({ onColor(c) }, scaleTo = 0.8f),
+                    )
+                }
+            }
+            Spacer(Modifier.width(6.dp))
+            Icon(
+                Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.viewer_undo),
+                tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
+                modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onUndo, enabled = composer.shapes.isNotEmpty()),
+            )
+            Icon(
+                Icons.AutoMirrored.Rounded.Redo, stringResource(R.string.viewer_redo),
+                tint = if (composer.redoShapes.isEmpty()) Palette.TextTertiary else Palette.Text,
+                modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onRedo, enabled = composer.redoShapes.isNotEmpty()),
+            )
+            Icon(
+                Icons.Rounded.DeleteSweep, stringResource(R.string.viewer_clear),
+                tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
+                modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onClearShapes, enabled = composer.shapes.isNotEmpty()),
+            )
         }
-        Icon(
-            Icons.AutoMirrored.Rounded.Undo, stringResource(R.string.viewer_undo),
-            tint = if (composer.shapes.isEmpty()) Palette.TextTertiary else Palette.Text,
-            modifier = Modifier.padding(horizontal = 6.dp).size(22.dp).pressable(onUndo, enabled = composer.shapes.isNotEmpty()),
-        )
         Text(
             stringResource(R.string.viewer_done),
             style = MaterialTheme.typography.labelLarge,

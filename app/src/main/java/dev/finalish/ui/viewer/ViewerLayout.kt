@@ -183,6 +183,8 @@ internal fun SidePanel(
                 onTool = vm::setTool,
                 onColor = vm::setColor,
                 onUndo = vm::undoShape,
+                onRedo = vm::redoShape,
+                onClearShapes = vm::clearShapes,
                 onCancelEdit = vm::cancelEdit,
                 onAttach = { attachPicker.launch(arrayOf("*/*")) },
                 onRemoveAttachment = vm::removeAttachment,

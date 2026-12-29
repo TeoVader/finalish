@@ -263,7 +263,7 @@ fun ViewerScreen(
             immersive -> {
                 val panelVisible = fsComments && (file.kind == MediaKind.Video || file.kind == MediaKind.Image)
                 val panel: @Composable (Modifier) -> Unit = { m ->
-                    SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = m.imePadding())
+                    SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = m)
                 }
                 if (boxW > boxH) {
                     // Landscape: comments beside the picture (mockup).
@@ -376,7 +376,7 @@ fun ViewerScreen(
         )
     }
     if (renaming && file != null) {
-        dev.finalish.ui.browser.TextPromptDialog(stringResource(R.string.viewer_action_rename), stringResource(R.string.viewer_detail_name), file.name, stringResource(R.string.viewer_action_rename), onDismiss = { renaming = false }) {
+        dev.finalish.ui.browser.TextPromptDialog(stringResource(R.string.viewer_action_rename), stringResource(R.string.viewer_detail_name), state.displayName, stringResource(R.string.viewer_action_rename), onDismiss = { renaming = false }) {
             renaming = false
             vm.rename(it)
         }

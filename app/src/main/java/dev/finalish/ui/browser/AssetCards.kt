@@ -411,8 +411,13 @@ private fun VersionBadge(modifier: Modifier = Modifier, count: Int? = null) {
     ) {
         Icon(Icons.Rounded.Layers, null, tint = Color.White, modifier = Modifier.size(11.dp))
         Spacer(Modifier.width(3.dp))
-        // "V3": the head is the newest of [count] versions (mockup); "Versions" until counted.
-        Text(count?.let { stringResource(R.string.browser_version_badge, it) } ?: stringResource(R.string.browser_versions), style = MaterialTheme.typography.labelSmall, color = Color.White)
+        // "V3": the head is the newest of [count] versions (mockup); "Empty" if unstacked, "Versions" until counted.
+        val label = when {
+            count == null -> stringResource(R.string.browser_versions)
+            count <= 0 -> stringResource(R.string.browser_empty)
+            else -> stringResource(R.string.browser_version_badge, count)
+        }
+        Text(label, style = MaterialTheme.typography.labelSmall, color = Color.White)
     }
 }
 

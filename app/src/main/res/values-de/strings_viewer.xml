@@ -306,4 +306,8 @@
         <item quantity="one">Stapel aufgelöst: %1$d Datei ist draußen. Der leere Stapel bleibt: im Web löschen.</item>
         <item quantity="other">Stapel aufgelöst: %1$d Dateien sind draußen. Der leere Stapel bleibt: im Web löschen.</item>
     </plurals>
+    <string name="viewer_redo">Wiederholen</string>
+    <string name="viewer_delete_comment_title">Kommentar löschen?</string>
+    <string name="viewer_delete_comment_body">Dadurch werden der Kommentar sowie Zeichnungen und Antworten auf Frame.io entfernt.</string>
+    <string name="viewer_msg_empty_stack">Leerer Versionsstapel — auf Frame.io löschen.</string>
 </resources>

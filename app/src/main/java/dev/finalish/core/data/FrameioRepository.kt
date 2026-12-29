@@ -424,7 +424,10 @@ class FrameioRepository(
             .also { invalidateFolder(account, parent) }
 
     suspend fun rename(account: String, asset: Asset, name: String): Asset =
-        api.rename(account, FrameioApi.kindPath(asset.type), asset.id, body { putJsonObject("data") { put("name", name) } }).data
+        api.rename(account, FrameioApi.kindPath(asset.type), asset.id, body { putJsonObject("data") { put("name", name) } }).data.also {
+            asset.parentId?.let { invalidateFolder(account, it) }
+            if (asset.isFile) cache.invalidate("file:$account:${asset.id}")
+        }
 
     suspend fun move(account: String, asset: Asset, destination: String) {
         api.move(account, FrameioApi.kindPath(asset.type), asset.id, body { putJsonObject("data") { put("parent_id", destination) } })
@@ -454,6 +457,7 @@ class FrameioRepository(
     suspend fun addToStack(account: String, stackId: String, files: List<Asset>) {
         files.forEach { move(account, it, stackId) }
         cache.invalidate("versions:$account:$stackId")
+        runCatchingCancellable { versionStackParent(account, stackId) }.getOrNull()?.let { invalidateFolder(account, it) }
     }
 
     // ---- Comments ----------------------------------------------------------

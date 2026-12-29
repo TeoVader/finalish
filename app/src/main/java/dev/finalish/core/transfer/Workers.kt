@@ -234,15 +234,9 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return try {
             store.updateOwn(fileId) { it.copy(state = TransferState.Running, error = null) }
             val asset = c.repository.fileNow(account, fileId)
-            val url = offlineDownloadUrl(asset) ?: error(applicationContext.getString(R.string.viewer_msg_downloads_disabled))
-            val ext = asset.name.substringAfterLast('.', "").takeIf { it.length in 1..5 && asset.kind != MediaKind.Video } ?: when (asset.kind) {
-                MediaKind.Video -> "mp4"
-                MediaKind.Image -> "jpg"
-                MediaKind.Audio -> "m4a"
-                MediaKind.Pdf -> "pdf"
-                else -> "bin"
-            }
-            val target = File(store.offlineDir, "$fileId.$ext")
+            val downloadTarget = offlineDownloadTarget(asset) ?: error(applicationContext.getString(R.string.viewer_msg_downloads_disabled))
+            val url = downloadTarget.url
+            val target = File(store.offlineDir, "$fileId.${downloadTarget.extension}")
             // A partial file from an earlier run (stopped by the system, or a lost process) is picked
             // up and continued; one still being written by a stopping run is left alone.
             adoptPartial(target)
@@ -769,17 +763,18 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         return if (failed) Result.retry() else Result.success()
     }
 
-    /** True when the file already has a top-level comment with [p]'s text created since [since] (less clock skew). */
+    /** True when the file already has a matching top-level comment created by us since [since] (less clock skew). */
     private suspend fun alreadyPosted(p: PendingComment, since: Long): Boolean {
         val earliest = since - CLOCK_SKEW_MS
+        val myUserId = dev.finalish.core.util.runCatchingCancellable {
+            c.repository.cachedMe()?.id ?: c.repository.me().id
+        }.getOrNull()
         var after: String? = null
         var pages = 0
         do {
             val page = c.api.comments(p.accountId, p.fileId, after = after)
             val match = page.data.any { comment ->
-                sameCommentText(comment.text, p.draft.text) &&
-                    comment.createdAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull() }
-                        ?.let { it >= earliest } == true
+                isSamePostedComment(comment, p.draft, myUserId, earliest)
             }
             if (match) return true
             after = page.links?.next?.let { next ->
@@ -793,6 +788,37 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
         val PERMANENT_REJECTIONS = setOf(400, 403, 404, 410, 422)
         const val CLOCK_SKEW_MS = 5 * 60_000L
     }
+}
+
+/**
+ * True when [comment] on Frame.io matches an offline [draft] we already tried to send:
+ * same normalised text, created at or after [earliestMs], by [myUserId] (when both IDs are known),
+ * and at the same frame (±1 frame tolerance) and page.
+ */
+internal fun isSamePostedComment(
+    comment: dev.finalish.core.model.Comment,
+    draft: dev.finalish.core.data.CommentDraft,
+    myUserId: String?,
+    earliestMs: Long,
+): Boolean {
+    if (!sameCommentText(comment.text, draft.text)) return false
+    val createdMs = comment.createdAt?.let {
+        runCatching { java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli() }.getOrNull()
+    } ?: return false
+    if (createdMs < earliestMs) return false
+    val ownerId = comment.owner?.id
+    if (myUserId != null && ownerId != null && ownerId != myUserId) return false
+    val postedFrame = comment.frame
+        ?: (comment.timestamp as? kotlinx.serialization.json.JsonPrimitive)
+            ?.takeIf { !it.isString }
+            ?.let { p -> p.content.toDoubleOrNull()?.let { kotlin.math.round(it).toInt() } }
+    if (draft.frame != null) {
+        if (postedFrame == null || kotlin.math.abs(postedFrame - draft.frame) > 1) return false
+    } else if (postedFrame != null || comment.timecode != null) {
+        return false
+    }
+    if (draft.page != comment.page) return false
+    return true
 }
 
 /**

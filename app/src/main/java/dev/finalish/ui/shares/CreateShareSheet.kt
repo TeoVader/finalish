@@ -16,6 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -101,6 +103,7 @@ fun CreateShareSheet(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var created by remember { mutableStateOf<Share?>(null) }
+    var confirmPublicFolder by remember { mutableStateOf(false) }
     // What this account's plan turned out to lack: greyed out instead of failing again.
     val missing = PlanLimits.missing.collectAsStateWithLifecycle().value[accountId].orEmpty()
     val noSecure = "secure_sharing" in missing
@@ -110,6 +113,30 @@ fun CreateShareSheet(
         if (noSecure) secure = false
         if (noPass) usePass = false
         if (noExpiry) expiry = Expiry.Never
+    }
+
+    fun submitCreate() {
+        busy = true
+        error = null
+        scope.launch {
+            runCatching {
+                repo.createShare(
+                    accountId, projectId, name.trim(), assets.map { it.id },
+                    downloads = downloads, comments = comments,
+                    passphrase = if (usePass) pass.trim() else null,
+                    expiration = expiry.days?.let { Instant.now().plus(it, ChronoUnit.DAYS).toString() },
+                    access = if (secure) "secure" else "public",
+                    showAllVersions = allVersions,
+                )
+            }.onSuccess {
+                it.shortUrl?.let { url -> copyToClipboard(context, url) }
+                created = it
+                onCreated(it)
+                dev.finalish.FinalishApp.container(context).activityWatch
+                    .watchShare(accountId, projectId, it.id, it.name ?: name.trim())
+            }.onFailure { error = it.userMessage() }
+            busy = false
+        }
     }
 
     ModalBottomSheet(
@@ -151,7 +178,8 @@ fun CreateShareSheet(
                         )
                     }
                     Text(stringResource(R.string.shares_expires), style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Expiry.entries.forEach { e -> Chip(stringResource(e.labelRes), expiry == e, enabled = e == Expiry.Never || !noExpiry) { expiry = e } }
                     }
                     if (noSecure || noPass || noExpiry) {
@@ -171,31 +199,12 @@ fun CreateShareSheet(
                     error?.let { Text(it, color = Palette.Red, style = MaterialTheme.typography.bodySmall) }
                     PrimaryButton(
                         if (busy) stringResource(R.string.shares_creating) else stringResource(R.string.shares_create_and_copy),
-                        enabled = !busy && name.isNotBlank(),
+                        enabled = !busy && name.isNotBlank() && (!usePass || pass.isNotBlank()),
                         icon = Icons.Rounded.Link,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = {
-                            busy = true
-                            error = null
-                            scope.launch {
-                                runCatching {
-                                    repo.createShare(
-                                        accountId, projectId, name.trim(), assets.map { it.id },
-                                        downloads = downloads, comments = comments,
-                                        passphrase = if (usePass) pass else null,
-                                        expiration = expiry.days?.let { Instant.now().plus(it, ChronoUnit.DAYS).toString() },
-                                        access = if (secure) "secure" else "public",
-                                        showAllVersions = allVersions,
-                                    )
-                                }.onSuccess {
-                                    it.shortUrl?.let { url -> copyToClipboard(context, url) }
-                                    created = it
-                                    onCreated(it)
-                                    dev.finalish.FinalishApp.container(context).activityWatch
-                                        .watchShare(accountId, projectId, it.id, it.name ?: name.trim())
-                                }.onFailure { error = it.userMessage() }
-                                busy = false
-                            }
+                            val draft = Share("", access = if (secure) "secure" else "public")
+                            if (publishesFolderContents(draft, assets)) confirmPublicFolder = true else submitCreate()
                         },
                     )
                 } else {
@@ -203,6 +212,24 @@ fun CreateShareSheet(
                 }
             }
         }
+    }
+    if (confirmPublicFolder) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmPublicFolder = false },
+            containerColor = Palette.Surface2,
+            title = { Text(stringResource(R.string.browser_public_folder_title)) },
+            text = { Text(stringResource(R.string.browser_public_folder_message), color = Palette.TextSecondary) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmPublicFolder = false; submitCreate() }) {
+                    Text(stringResource(R.string.shares_create_and_copy))
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { confirmPublicFolder = false }) {
+                    Text(stringResource(R.string.browser_cancel))
+                }
+            },
+        )
     }
 }
 

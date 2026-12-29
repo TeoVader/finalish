@@ -1,0 +1,105 @@
+package dev.finalish.ui.search
+
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import androidx.lifecycle.SavedStateHandle
+import dev.finalish.core.data.SettingsStore
+import dev.finalish.testing.ViewModelTest
+import dev.finalish.testing.awaitValue
+import java.io.File
+import java.util.UUID
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class SearchViewModelTest : ViewModelTest() {
+    private lateinit var settings: SettingsStore
+    private lateinit var vm: SearchViewModel
+
+    @Before fun setUp() {
+        val dataStore = PreferenceDataStoreFactory.create(scope = testScope) {
+            File(app.filesDir, "search-settings-${UUID.randomUUID()}.preferences_pb")
+        }
+        settings = SettingsStore(app, testScope, dataStore)
+        vm = SearchViewModel(app, SavedStateHandle(), frameio.repository, settings)
+    }
+
+    private fun hit(id: String, name: String) =
+        """{"type":"file_result","result":{"id":"$id","type":"file","name":"$name"}}"""
+
+    @Test fun `RememberRecent saves query without resetting pagination or refiring search`() {
+        frameio.on(
+            "POST accounts/acc1/search",
+            """{"data":[${hit("f1", "clip.mov")}],"links":{"next":"/v4/accounts/acc1/search?after=cur2"}}""",
+        )
+        vm.onEvent(SearchEvent.SetAccount("acc1"))
+        vm.onEvent(SearchEvent.SetQuery("clip"))
+        vm.onEvent(SearchEvent.Submit)
+        awaitValue(vm.ui) { it.results?.size == 1 && it.next == "cur2" }
+        val callsBefore = frameio.calls.size
+
+        vm.onEvent(SearchEvent.RememberRecent("clip"))
+
+        assertEquals(callsBefore, frameio.calls.size)
+        assertEquals("cur2", vm.ui.value.next)
+        assertEquals(listOf("clip"), vm.ui.value.recent)
+    }
+
+    @Test fun `RemoveRecent removes entry from recent history and persists to SettingsStore`() = runBlocking {
+        vm.onEvent(SearchEvent.RememberRecent("drone"))
+        vm.onEvent(SearchEvent.RememberRecent("grade"))
+        assertEquals(listOf("grade", "drone"), vm.ui.value.recent)
+
+        vm.onEvent(SearchEvent.RemoveRecent("grade"))
+
+        assertEquals(listOf("drone"), vm.ui.value.recent)
+        awaitValue(settings.settings) { it.recentSearches == listOf("drone") }
+        assertEquals(listOf("drone"), settings.current().recentSearches)
+    }
+
+    @Test fun `switching account clears old results and re-runs non-empty query`() {
+        frameio.on("POST accounts/acc1/search", """{"data":[${hit("f1", "a.mov")}],"links":{"next":"/v4/accounts/acc1/search?after=cur1"}}""")
+        frameio.on("POST accounts/acc2/search", """{"data":[${hit("f2", "b.mov")}],"links":{"next":null}}""")
+
+        vm.onEvent(SearchEvent.SetAccount("acc1"))
+        vm.onEvent(SearchEvent.SetQuery("cut"))
+        vm.onEvent(SearchEvent.Submit)
+        awaitValue(vm.ui) { it.results?.size == 1 && it.next == "cur1" }
+
+        vm.onEvent(SearchEvent.SetAccount("acc2"))
+        val afterSwitch = awaitValue(vm.ui) {
+            it.results?.singleOrNull()?.let { r -> (r as dev.finalish.core.data.SearchResult.AssetHit).asset.id == "f2" } == true
+        }
+        assertNull(afterSwitch.next)
+        assertTrue("POST accounts/acc2/search" in frameio.calls)
+    }
+
+    @Test fun `LoadMore advances pageSeq even when the next page only has duplicates`() {
+        frameio.on(
+            "POST accounts/acc1/search",
+            """{"data":[${hit("f1", "clip.mov")}],"links":{"next":"/v4/accounts/acc1/search?after=p2"}}""",
+        )
+        vm.onEvent(SearchEvent.SetAccount("acc1"))
+        vm.onEvent(SearchEvent.SetQuery("clip"))
+        vm.onEvent(SearchEvent.Submit)
+        val p1 = awaitValue(vm.ui) { it.results?.size == 1 && it.next == "p2" }
+
+        // Next page returns the same item (duplicate) and another cursor.
+        frameio.on(
+            "POST accounts/acc1/search",
+            """{"data":[${hit("f1", "clip.mov")}],"links":{"next":"/v4/accounts/acc1/search?after=p3"}}""",
+        )
+        vm.onEvent(SearchEvent.LoadMore)
+        val p2 = awaitValue(vm.ui) { it.next == "p3" }
+
+        assertEquals(1, p2.results?.size)
+        assertTrue(p2.pageSeq > p1.pageSeq)
+    }
+}

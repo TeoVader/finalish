@@ -296,4 +296,6 @@
     <string name="members_role_member_desc">Can work in the workspaces and projects they\'re invited to.</string>
     <string name="members_make_admin_title">Make %1$s an account admin?</string>
     <string name="members_make_admin">Make admin</string>
+    <string name="shares_empty_active_title">No active share links</string>
+    <string name="shares_empty_off_title">No disabled share links</string>
 </resources>

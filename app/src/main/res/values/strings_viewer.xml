@@ -306,4 +306,8 @@
         <item quantity="one">Unstacked: %1$d file is out. The empty stack stays: delete it on the web.</item>
         <item quantity="other">Unstacked: %1$d files are out. The empty stack stays: delete it on the web.</item>
     </plurals>
+    <string name="viewer_redo">Redo</string>
+    <string name="viewer_delete_comment_title">Delete comment?</string>
+    <string name="viewer_delete_comment_body">This removes the comment and any drawing or replies from Frame.io.</string>
+    <string name="viewer_msg_empty_stack">Empty version stack — delete it on Frame.io.</string>
 </resources>
