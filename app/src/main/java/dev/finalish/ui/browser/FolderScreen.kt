@@ -474,6 +474,19 @@ fun FolderScreen(
                                         Icon(Icons.Rounded.Close, stringResource(R.string.browser_remove_filter), tint = Palette.AccentBright, modifier = Modifier.padding(start = 4.dp).size(14.dp))
                                     }
                                 }
+                                item(key = "clear-all-filters") {
+                                    Text(
+                                        stringResource(R.string.browser_clear_all),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Palette.TextSecondary,
+                                        maxLines = 1,
+                                        modifier = Modifier
+                                            .clip(androidx.compose.foundation.shape.CircleShape)
+                                            .background(Palette.Surface2)
+                                            .pressable(vm::clearFilters, scaleTo = 0.94f)
+                                            .padding(horizontal = 13.dp, vertical = 7.dp),
+                                    )
+                                }
                             }
                         }
                         if (appSettings.flattenFolders) {
@@ -512,8 +525,17 @@ fun FolderScreen(
                         ErrorState(remote.error.orEmpty(), onRetry = { vm.refresh(user = true) }, retrying = true)
                     }
                     items.isEmpty() && !remote.loading -> item(span = { GridItemSpan(maxLineSpan) }, key = "empty", contentType = "empty") {
-                        if (filter.isNotBlank()) {
-                            EmptyState(Icons.Rounded.Search, stringResource(R.string.browser_no_matches), stringResource(R.string.browser_no_matches_message, filter))
+                        val hasFilters = filter.isNotBlank() || fieldFilters.isNotEmpty() || kind != KindFilter.All
+                        if (hasFilters) {
+                            val textOnly = filter.isNotBlank() && fieldFilters.isEmpty() && kind == KindFilter.All
+                            EmptyState(
+                                if (textOnly) Icons.Rounded.Search else Icons.Rounded.FilterList,
+                                stringResource(R.string.browser_no_matches),
+                                if (textOnly) stringResource(R.string.browser_no_matches_message, filter)
+                                else stringResource(R.string.browser_no_filter_matches_message),
+                                actionLabel = stringResource(R.string.browser_clear_filters),
+                                onAction = { vm.clearAllFilters(); searching = false },
+                            )
                         } else {
                             EmptyState(
                                 Icons.Rounded.FolderOpen, stringResource(R.string.browser_empty_title),

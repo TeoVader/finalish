@@ -461,4 +461,23 @@
         <item quantity="many">%1$d pile di versioni non eliminate: le pile si eliminano solo dal web</item>
         <item quantity="other">%1$d pile di versioni non eliminate: le pile si eliminano solo dal web</item>
     </plurals>
+    <string name="browser_no_filter_matches_message">Nessun elemento corrisponde ai filtri attivi.</string>
+    <string name="browser_clear_filters">Rimuovi filtri</string>
+    <string name="browser_msg_delete_partial">Eliminati %1$d, impossibile eliminare %2$d</string>
+    <plurals name="browser_msg_failed_items">
+        <item quantity="one">%1$d elemento non riuscito</item>
+        <item quantity="many">%1$d elementi non riusciti</item>
+        <item quantity="other">%1$d elementi non riusciti</item>
+    </plurals>
+    <plurals name="browser_msg_folders_skipped">
+        <item quantity="one">%1$d cartella saltata</item>
+        <item quantity="many">%1$d cartelle saltate</item>
+        <item quantity="other">%1$d cartelle saltate</item>
+    </plurals>
+    <plurals name="browser_msg_delete_failed">
+        <item quantity="one">Impossibile eliminare %1$d elemento</item>
+        <item quantity="many">Impossibile eliminare %1$d elementi</item>
+        <item quantity="other">Impossibile eliminare %1$d elementi</item>
+    </plurals>
+    <string name="search_remove_recent">Rimuovi dalle ricerche recenti</string>
 </resources>

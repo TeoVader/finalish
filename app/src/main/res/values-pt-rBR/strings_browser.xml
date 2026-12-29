@@ -467,4 +467,23 @@
         <item quantity="many">%1$d pilhas de versões não excluídas: pilhas só podem ser excluídas na web</item>
         <item quantity="other">%1$d pilhas de versões não excluídas: pilhas só podem ser excluídas na web</item>
     </plurals>
+    <string name="browser_no_filter_matches_message">Nenhum item corresponde aos filtros atuais.</string>
+    <string name="browser_clear_filters">Limpar filtros</string>
+    <string name="browser_msg_delete_partial">%1$d excluídos, não foi possível excluir %2$d</string>
+    <plurals name="browser_msg_failed_items">
+        <item quantity="one">%1$d item falhou</item>
+        <item quantity="many">%1$d itens falharam</item>
+        <item quantity="other">%1$d itens falharam</item>
+    </plurals>
+    <plurals name="browser_msg_folders_skipped">
+        <item quantity="one">%1$d pasta ignorada</item>
+        <item quantity="many">%1$d pastas ignoradas</item>
+        <item quantity="other">%1$d pastas ignoradas</item>
+    </plurals>
+    <plurals name="browser_msg_delete_failed">
+        <item quantity="one">Não foi possível excluir %1$d item</item>
+        <item quantity="many">Não foi possível excluir %1$d itens</item>
+        <item quantity="other">Não foi possível excluir %1$d itens</item>
+    </plurals>
+    <string name="search_remove_recent">Remover das pesquisas recentes</string>
 </resources>

@@ -467,4 +467,23 @@
         <item quantity="many">%1$d piles de versions non supprimées : les piles se suppriment seulement sur le web</item>
         <item quantity="other">%1$d piles de versions non supprimées : les piles se suppriment seulement sur le web</item>
     </plurals>
+    <string name="browser_no_filter_matches_message">Aucun élément ne correspond aux filtres actuels.</string>
+    <string name="browser_clear_filters">Effacer les filtres</string>
+    <string name="browser_msg_delete_partial">%1$d supprimés, impossible d\'en supprimer %2$d</string>
+    <plurals name="browser_msg_failed_items">
+        <item quantity="one">%1$d élément a échoué</item>
+        <item quantity="many">%1$d éléments ont échoué</item>
+        <item quantity="other">%1$d éléments ont échoué</item>
+    </plurals>
+    <plurals name="browser_msg_folders_skipped">
+        <item quantity="one">%1$d dossier ignoré</item>
+        <item quantity="many">%1$d dossiers ignorés</item>
+        <item quantity="other">%1$d dossiers ignorés</item>
+    </plurals>
+    <plurals name="browser_msg_delete_failed">
+        <item quantity="one">Impossible de supprimer %1$d élément</item>
+        <item quantity="many">Impossible de supprimer %1$d éléments</item>
+        <item quantity="other">Impossible de supprimer %1$d éléments</item>
+    </plurals>
+    <string name="search_remove_recent">Retirer des recherches récentes</string>
 </resources>

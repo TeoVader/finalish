@@ -316,4 +316,8 @@
         <item quantity="many">Pila sciolta: %1$d file sono fuori. La pila vuota resta: eliminala dal web.</item>
         <item quantity="other">Pila sciolta: %1$d file sono fuori. La pila vuota resta: eliminala dal web.</item>
     </plurals>
+    <string name="viewer_redo">Ripristina</string>
+    <string name="viewer_delete_comment_title">Eliminare il commento?</string>
+    <string name="viewer_delete_comment_body">Il commento, eventuali disegni e le risposte verranno rimossi da Frame.io.</string>
+    <string name="viewer_msg_empty_stack">Stack di versioni vuoto — eliminalo su Frame.io.</string>
 </resources>

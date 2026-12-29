@@ -45,4 +45,27 @@ class MediaStateTest {
         val shown = image.copy(mediaLinks = emptyLinks.copy(highQuality = MediaLink(url = "https://example.com/hq.jpg")))
         assertEquals("https://example.com/hq.jpg", imageStreamUrl(shown))
     }
+
+    @Test fun imageStreamUrlsFallsBackThroughAllRenditions() {
+        val image = Asset(
+            "i", name = "Photo.jpg", mediaType = "image/jpeg",
+            mediaLinks = MediaLinks(
+                highQuality = MediaLink(url = "https://example.com/hq"),
+                original = MediaLink(inlineUrl = "https://example.com/orig-inline", downloadUrl = "https://example.com/orig-dl"),
+                thumbnailHq = MediaLink(url = "https://example.com/thumb-hq"),
+                thumbnail = MediaLink(url = "https://example.com/thumb"),
+            ),
+        )
+        assertEquals(
+            listOf(
+                "https://example.com/hq",
+                "https://example.com/orig-inline",
+                "https://example.com/thumb-hq",
+                "https://example.com/thumb",
+            ),
+            imageStreamUrls(image),
+        )
+        val svg = image.copy(name = "Logo.svg", mediaLinks = MediaLinks(original = MediaLink(downloadUrl = "https://example.com/logo.svg")))
+        assertEquals(listOf("https://example.com/logo.svg"), imageStreamUrls(svg))
+    }
 }

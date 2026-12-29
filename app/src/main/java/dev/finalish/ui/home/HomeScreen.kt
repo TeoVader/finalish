@@ -117,10 +117,16 @@ fun HomeScreen(
     val container = remember { FinalishApp.container(context) }
     // Only the count reaches the screen: progress ticks would otherwise recompose all of Home for a badge.
     val runningCount = remember {
-        val moving: (TransferState) -> Boolean = { it == TransferState.Running || it == TransferState.Queued }
-        val count = { up: List<dev.finalish.core.transfer.UploadItem>, down: List<DownloadItem> -> up.count { moving(it.state) } + down.count { moving(it.state) } }
-        count(container.transfers.uploads.value, container.transfers.downloads.value) to
-            kotlinx.coroutines.flow.combine(container.transfers.uploads, container.transfers.downloads, count).distinctUntilChanged()
+        activeTransferCount(
+            container.transfers.uploads.value,
+            container.transfers.downloads.value,
+            container.transfers.deviceDownloads.value,
+        ) to kotlinx.coroutines.flow.combine(
+            container.transfers.uploads,
+            container.transfers.downloads,
+            container.transfers.deviceDownloads,
+            ::activeTransferCount,
+        ).distinctUntilChanged()
     }
     val running by runningCount.second.collectAsStateWithLifecycle(runningCount.first)
     val projectsVm: ProjectsViewModel = viewModel(factory = ProjectsViewModel.Factory)
@@ -249,6 +255,17 @@ fun HomeScreen(
         }
     }
 
+}
+
+internal fun activeTransferCount(
+    uploads: List<dev.finalish.core.transfer.UploadItem>,
+    downloads: List<DownloadItem>,
+    deviceDownloads: List<dev.finalish.core.transfer.DeviceDownload>,
+): Int {
+    fun moving(s: TransferState) = s == TransferState.Running || s == TransferState.Queued
+    return uploads.count { moving(it.state) } +
+        downloads.count { moving(it.state) } +
+        deviceDownloads.count { moving(it.state) }
 }
 
 private val NAV_RAIL_SPACE = 88.dp

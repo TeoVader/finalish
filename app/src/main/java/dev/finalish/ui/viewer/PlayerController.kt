@@ -50,6 +50,8 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
         build(context).also {
             it.addListener(listener)
             it.repeatMode = if (looping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+            it.volume = if (muted) 0f else 1f
+            if (speed != 1f) it.playbackParameters = PlaybackParameters(speed)
         }
     }
     val player: ExoPlayer by exo
@@ -90,6 +92,7 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     var frameRate by mutableFloatStateOf(0f); private set
     var speed by mutableFloatStateOf(1f); private set
     var looping by mutableStateOf(false); private set
+    var muted by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
 
     /** Bumped on every playback failure so the ViewModel can try to recover. */
@@ -280,7 +283,8 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     }
 
     fun setVolume(muted: Boolean) {
-        player.volume = if (muted) 0f else 1f
+        this.muted = muted
+        if (exo.isInitialized()) player.volume = if (muted) 0f else 1f
     }
 
     // Audio-only playback reports its position in coarse steps (the audio sink updates it per

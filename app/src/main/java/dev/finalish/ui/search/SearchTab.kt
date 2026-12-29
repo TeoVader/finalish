@@ -6,6 +6,7 @@ import dev.finalish.ui.application
 import dev.finalish.ui.container
 import androidx.lifecycle.createSavedStateHandle
 import dev.finalish.core.data.FrameioRepository
+import dev.finalish.core.data.SettingsStore
 import android.app.Application
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
@@ -74,12 +75,21 @@ import dev.finalish.ui.components.shimmer
 import dev.finalish.ui.home.projectGradient
 import dev.finalish.ui.theme.Palette
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 
 data class SearchUi(
     val query: String = "",
@@ -91,6 +101,8 @@ data class SearchUi(
     val filter: SearchFilter = SearchFilter.All,
     val next: String? = null,
     val loadingMore: Boolean = false,
+    val pageSeq: Int = 0,
+    val loadMoreError: Boolean = false,
 )
 
 enum class SearchFilter(@StringRes val labelRes: Int) {
@@ -103,8 +115,11 @@ sealed interface SearchEvent {
     data class SetQuery(val query: String) : SearchEvent
     data object ToggleSmart : SearchEvent
     data class SetFilter(val filter: SearchFilter) : SearchEvent
-    /** The query is final (keyboard Search, or a result opened): remember it. */
+    /** Keyboard Search: remember the query and run it immediately. */
     data object Submit : SearchEvent
+    /** Opening a result: remember the query in recent history without resetting pagination. */
+    data class RememberRecent(val query: String) : SearchEvent
+    data class RemoveRecent(val query: String) : SearchEvent
     data object LoadMore : SearchEvent
 }
 
@@ -112,6 +127,7 @@ class SearchViewModel(
     app: Application,
     private val saved: androidx.lifecycle.SavedStateHandle,
     private val repo: FrameioRepository,
+    private val settingsStore: SettingsStore,
 ) : AndroidViewModel(app) {
 
     // Query, Smart search and filter survive the app being killed in the background.
@@ -120,6 +136,7 @@ class SearchViewModel(
             query = saved.get<String>("query").orEmpty(),
             smart = saved.get<Boolean>("smart") ?: false,
             filter = saved.get<String>("filter")?.let { n -> SearchFilter.entries.find { it.name == n } } ?: SearchFilter.All,
+            recent = settingsStore.settings.value.recentSearches,
         ),
     )
     val ui: StateFlow<SearchUi> = _ui.asStateFlow()
@@ -133,19 +150,39 @@ class SearchViewModel(
             SearchEvent.ToggleSmart -> toggleSmart()
             is SearchEvent.SetFilter -> setFilter(e.filter)
             SearchEvent.Submit -> submit()
+            is SearchEvent.RememberRecent -> rememberRecent(e.query)
+            is SearchEvent.RemoveRecent -> removeRecent(e.query)
             SearchEvent.LoadMore -> loadMore()
         }
     }
 
     private fun setAccount(value: String) {
-        val changed = account != value
+        if (account == value) return
         account = value
-        if (changed && _ui.value.results == null && _ui.value.query.isNotBlank()) schedule(0)
+        job?.cancel()
+        moreJob?.cancel()
+        _ui.update {
+            it.copy(
+                results = null,
+                next = null,
+                error = null,
+                loading = false,
+                loadingMore = false,
+                loadMoreError = false,
+                pageSeq = it.pageSeq + 1,
+            )
+        }
+        if (value.isNotBlank() && _ui.value.query.trim().length >= 2) schedule(0)
     }
 
     init {
         viewModelScope.launch {
             _ui.collect { saved["query"] = it.query; saved["smart"] = it.smart; saved["filter"] = it.filter.name }
+        }
+        viewModelScope.launch {
+            settingsStore.settings.map { it.recentSearches }.distinctUntilChanged().collect { persisted ->
+                if (pendingRecentOps == 0) _ui.update { it.copy(recent = persisted) }
+            }
         }
     }
 
@@ -173,33 +210,66 @@ class SearchViewModel(
         val ui = _ui.value
         val after = ui.next ?: return
         if (ui.loadingMore) return
-        _ui.update { it.copy(loadingMore = true) }
+        _ui.update { it.copy(loadingMore = true, loadMoreError = false) }
         moreJob = viewModelScope.launch {
             runCatching { page(after)() }
                 .onSuccess { (r, next) ->
                     // Results already listed are not repeated (the list keys by id).
-                    _ui.update { it.copy(results = (it.results.orEmpty() + r).distinctBy(::resultKey), next = next, loadingMore = false) }
+                    _ui.update {
+                        it.copy(
+                            results = (it.results.orEmpty() + r).distinctBy(::resultKey),
+                            next = next,
+                            loadingMore = false,
+                            loadMoreError = false,
+                            pageSeq = it.pageSeq + 1,
+                        )
+                    }
                 }
                 .onFailure {
                     if (it is kotlinx.coroutines.CancellationException) throw it
-                    _ui.update { s -> s.copy(loadingMore = false) }
+                    _ui.update { s -> s.copy(loadingMore = false, loadMoreError = true) }
                 }
         }
     }
 
     /** The next page of the current query; a new query cancels it, so old results never join the new ones. */
     private var moreJob: kotlinx.coroutines.Job? = null
+    private val recentMutex = Mutex()
+    private var pendingRecentOps = 0
+
+    private fun updateRecent(transform: (List<String>) -> List<String>) {
+        pendingRecentOps++
+        _ui.update { it.copy(recent = transform(it.recent)) }
+        viewModelScope.launch {
+            try {
+                recentMutex.withLock {
+                    settingsStore.updateNow { it.copy(recentSearches = transform(it.recentSearches)) }
+                }
+            } finally {
+                pendingRecentOps--
+            }
+        }
+    }
+
+    private fun rememberRecent(raw: String) {
+        val q = raw.trim()
+        if (q.isBlank()) return
+        updateRecent { list -> (listOf(q) + list.filterNot { it == q }).take(MAX_RECENT_SEARCHES) }
+    }
+
+    private fun removeRecent(query: String) {
+        updateRecent { list -> list.filterNot { it == query } }
+    }
 
     private fun submit() {
-        val q = _ui.value.query.trim()
-        if (q.isNotBlank()) _ui.update { it.copy(recent = (listOf(q) + it.recent.filterNot { r -> r == q }).take(8)) }
+        rememberRecent(_ui.value.query)
         schedule(0)
     }
 
     private fun schedule(debounce: Long) {
         job?.cancel()
         moreJob?.cancel()
-        _ui.update { it.copy(next = null, loadingMore = false) }
+        _ui.update { it.copy(next = null, loadingMore = false, loadMoreError = false) }
         val q = _ui.value.query.trim()
         if (q.length < 2 || account.isBlank()) {
             _ui.update { it.copy(results = null, loading = false, error = null) }
@@ -209,7 +279,9 @@ class SearchViewModel(
             delay(debounce)
             _ui.update { it.copy(loading = true, error = null) }
             runCatching { page(null)() }
-                .onSuccess { (r, next) -> _ui.update { it.copy(results = r, next = next, loading = false) } }
+                .onSuccess { (r, next) ->
+                    _ui.update { it.copy(results = r, next = next, loading = false, pageSeq = it.pageSeq + 1) }
+                }
                 .onFailure { e ->
                     if (e is kotlinx.coroutines.CancellationException) throw e
                     _ui.update { it.copy(error = e.userMessage(), loading = false) }
@@ -218,7 +290,10 @@ class SearchViewModel(
     }
 
     companion object {
-        val Factory = viewModelFactory { initializer { SearchViewModel(application, createSavedStateHandle(), container.repository) } }
+        private const val MAX_RECENT_SEARCHES = 10
+        val Factory = viewModelFactory {
+            initializer { SearchViewModel(application, createSavedStateHandle(), container.repository, container.settings) }
+        }
     }
 }
 
@@ -230,21 +305,32 @@ fun SearchTab(
     contentPadding: PaddingValues,
     vm: SearchViewModel = viewModel(factory = SearchViewModel.Factory),
 ) {
-    vm.onEvent(SearchEvent.SetAccount(accountId.orEmpty()))
+    LaunchedEffect(accountId) { vm.onEvent(SearchEvent.SetAccount(accountId.orEmpty())) }
     val ui by vm.ui.collectAsStateWithLifecycle()
     val context = androidx.compose.ui.platform.LocalContext.current
     val container = remember { dev.finalish.FinalishApp.container(context) }
     val opened = remember(accountId, ui.results == null) { accountId?.let { container.activityWatch.recentlyOpened(it) }.orEmpty() }
-    // Project names for "Recently opened" and result subtitles (looked up once per project).
-    val projectNames = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
+    // Project names for "Recently opened" and result subtitles (cached first, missing IDs fetched in parallel).
+    val projectNames = remember(accountId) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
     val wanted = remember(opened, ui.results) {
         (opened.map { it.projectId } + ui.results.orEmpty().mapNotNull { (it as? SearchResult.AssetHit)?.asset?.projectId })
             .filter { it.isNotBlank() }.distinct()
     }
     LaunchedEffect(wanted, accountId) {
         val acc = accountId ?: return@LaunchedEffect
-        wanted.filterNot { it in projectNames }.take(20).forEach { id ->
-            runCatching { container.repository.project(acc, id).name }.onSuccess { projectNames[id] = it }
+        val cached = container.repository.cachedProjectNames(acc)
+        if (cached.isNotEmpty()) projectNames.putAll(cached)
+        val missing = wanted.filterNot { it in projectNames }.take(20)
+        if (missing.isEmpty()) return@LaunchedEffect
+        val gate = Semaphore(4)
+        coroutineScope {
+            missing.map { id ->
+                async {
+                    gate.withPermit {
+                        dev.finalish.core.util.runCatchingCancellable { id to container.repository.project(acc, id).name }.getOrNull()
+                    }
+                }
+            }.awaitAll().filterNotNull().forEach { (id, name) -> projectNames[id] = name }
         }
     }
 
@@ -338,15 +424,18 @@ fun SearchTab(
                                 }
                                 items(opened, key = { "o" + it.fileId }, contentType = { "opened" }) { w ->
                                     val kind = dev.finalish.core.model.MediaKind.of(null, w.name)
+                                    val base = remember(w.fileId, w.name, w.projectId) {
+                                        Asset(id = w.fileId, name = w.name, projectId = w.projectId)
+                                    }
+                                    val thumb by androidx.compose.runtime.produceState<Asset?>(null, w.fileId) {
+                                        value = container.repository.withThumbnail(w.accountId, base)
+                                    }
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                                            .pressable({ onOpenAsset(Asset(id = w.fileId, name = w.name, projectId = w.projectId)) }, scaleTo = 0.98f)
+                                            .pressable({ onOpenAsset(thumb ?: base) }, scaleTo = 0.98f)
                                             .padding(10.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        val thumb by androidx.compose.runtime.produceState<Asset?>(null, w.fileId) {
-                                            value = container.repository.withThumbnail(w.accountId, Asset(id = w.fileId, name = w.name, projectId = w.projectId))
-                                        }
                                         Box(Modifier.size(width = 56.dp, height = 40.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Surface2)) {
                                             thumb?.takeIf { it.thumbnailUrl != null }?.let { AssetThumbnail(it, Modifier.fillMaxSize(), scrubbable = false) }
                                                 ?: dev.finalish.ui.components.KindPlaceholder(kind, Modifier.fillMaxSize())
@@ -366,12 +455,21 @@ fun SearchTab(
                             item(key = "recent-header", contentType = "header") { Text(stringResource(R.string.search_recent_searches), style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary, modifier = Modifier.padding(8.dp)) }
                             items(ui.recent, key = { "recent:$it" }, contentType = { "recent" }) { r ->
                                 Row(
-                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).pressable({ vm.onEvent(SearchEvent.SetQuery(r)) }, scaleTo = 0.98f).padding(12.dp),
+                                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).pressable({ vm.onEvent(SearchEvent.SetQuery(r)) }, scaleTo = 0.98f)
+                                        .padding(start = 12.dp, end = 6.dp, top = 8.dp, bottom = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Icon(Icons.Rounded.History, null, tint = Palette.TextTertiary, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(12.dp))
-                                    Text(r, style = MaterialTheme.typography.bodyLarge)
+                                    Text(r, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                                    Icon(
+                                        Icons.Rounded.Close,
+                                        stringResource(R.string.search_remove_recent),
+                                        tint = Palette.TextTertiary,
+                                        modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp))
+                                            .pressable({ vm.onEvent(SearchEvent.RemoveRecent(r)) }, scaleTo = 0.85f)
+                                            .padding(7.dp),
+                                    )
                                 }
                             }
                             }
@@ -384,14 +482,33 @@ fun SearchTab(
                         if (results.isEmpty()) item(key = "no-results", contentType = "empty") { EmptyState(Icons.Rounded.SearchOff, stringResource(R.string.search_no_results), stringResource(if (!ui.smart) R.string.search_try_different_smart else R.string.search_try_different)) }
                         items(results, key = ::resultKey, contentType = { if (it is SearchResult.AssetHit) "asset" else "project" }) { r ->
                             when (r) {
-                                is SearchResult.AssetHit -> AssetResult(r.asset, projectNames[r.asset.projectId], accountId) { vm.onEvent(SearchEvent.Submit); onOpenAsset(r.asset) }
-                                is SearchResult.ProjectHit -> ProjectResult(r.project) { vm.onEvent(SearchEvent.Submit); onOpenProject(r.project) }
+                                is SearchResult.AssetHit -> AssetResult(r.asset, projectNames[r.asset.projectId], accountId) { enriched ->
+                                    vm.onEvent(SearchEvent.RememberRecent(ui.query))
+                                    onOpenAsset(enriched)
+                                }
+                                is SearchResult.ProjectHit -> ProjectResult(r.project) {
+                                    vm.onEvent(SearchEvent.RememberRecent(ui.query))
+                                    onOpenProject(r.project)
+                                }
                             }
                         }
                         if (ui.next != null) item(key = "more", contentType = "more") {
-                            androidx.compose.runtime.LaunchedEffect(results.size) { vm.onEvent(SearchEvent.LoadMore) }
-                            Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                            if (ui.loadMoreError) {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        stringResource(R.string.common_try_again),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Palette.AccentBright,
+                                        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                            .pressable({ vm.onEvent(SearchEvent.LoadMore) })
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    )
+                                }
+                            } else {
+                                androidx.compose.runtime.LaunchedEffect(results.size, ui.next, ui.pageSeq) { vm.onEvent(SearchEvent.LoadMore) }
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                                }
                             }
                         }
                     }
@@ -402,14 +519,14 @@ fun SearchTab(
 }
 
 @Composable
-private fun AssetResult(hit: Asset, projectName: String?, accountId: String?, onClick: () -> Unit) {
+private fun AssetResult(hit: Asset, projectName: String?, accountId: String?, onClick: (Asset) -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     // Search hits have no media links; the thumbnail arrives a moment later.
     val asset by androidx.compose.runtime.produceState(hit, hit.id, hit.updatedAt) {
         if (accountId != null) dev.finalish.FinalishApp.container(context).repository.withThumbnail(accountId, hit)?.let { value = it }
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onClick, scaleTo = 0.98f).padding(8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable({ onClick(asset) }, scaleTo = 0.98f).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.width(88.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp)).background(Palette.Surface2)) {

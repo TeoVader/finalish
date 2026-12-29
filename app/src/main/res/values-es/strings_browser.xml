@@ -467,4 +467,23 @@
         <item quantity="many">%1$d pilas de versiones no eliminadas: las pilas solo se eliminan en la web</item>
         <item quantity="other">%1$d pilas de versiones no eliminadas: las pilas solo se eliminan en la web</item>
     </plurals>
+    <string name="browser_no_filter_matches_message">Ningún elemento coincide con los filtros actuales.</string>
+    <string name="browser_clear_filters">Borrar filtros</string>
+    <string name="browser_msg_delete_partial">Se eliminaron %1$d, no se pudieron eliminar %2$d</string>
+    <plurals name="browser_msg_failed_items">
+        <item quantity="one">%1$d elemento falló</item>
+        <item quantity="many">%1$d elementos fallaron</item>
+        <item quantity="other">%1$d elementos fallaron</item>
+    </plurals>
+    <plurals name="browser_msg_folders_skipped">
+        <item quantity="one">%1$d carpeta omitida</item>
+        <item quantity="many">%1$d carpetas omitidas</item>
+        <item quantity="other">%1$d carpetas omitidas</item>
+    </plurals>
+    <plurals name="browser_msg_delete_failed">
+        <item quantity="one">No se pudo eliminar %1$d elemento</item>
+        <item quantity="many">No se pudieron eliminar %1$d elementos</item>
+        <item quantity="other">No se pudieron eliminar %1$d elementos</item>
+    </plurals>
+    <string name="search_remove_recent">Quitar de búsquedas recientes</string>
 </resources>

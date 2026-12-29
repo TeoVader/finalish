@@ -90,7 +90,7 @@ internal fun ViewerTopBar(
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    file.name,
+                    state.displayName,
                     style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -187,7 +187,6 @@ fun TransportBar(
     var qualityMenu by remember { mutableStateOf(false) }
     var optionsSheet by remember { mutableStateOf(false) }
     val pipActivity = androidx.activity.compose.LocalActivity.current
-    var muted by remember { mutableStateOf(false) }
     val renditions by vm.renditions.collectAsStateWithLifecycle()
     LaunchedEffect(controller.videoHeight) { vm.onPlayingHeight(controller.videoHeight) }
 
@@ -258,9 +257,8 @@ fun TransportBar(
                         }
                     }
                     if (roomy) {
-                        SmallIcon(if (muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.viewer_opt_mute)) {
-                            muted = !muted
-                            controller.setVolume(muted)
+                        SmallIcon(if (controller.muted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.viewer_opt_mute)) {
+                            controller.setVolume(!controller.muted)
                         }
                     }
                 }
@@ -387,12 +385,12 @@ fun TransportBar(
                         canDownload = state.access.download && f.mediaLinks?.original?.hasDownload == true,
                         extraToggles = ExtraToggles(
                             loop = controller.looping,
-                            muted = muted,
+                            muted = controller.muted,
                             onLoop = {
                                 controller.setLoop(it)
                                 vm.updateSettings { s -> s.copy(loopPlayback = it) }
                             },
-                            onMute = { muted = it; controller.setVolume(it) },
+                            onMute = controller::setVolume,
                             speed = controller.speed,
                             onSpeed = controller::setPlaybackSpeed,
                             onCompare = if (state.versions.size > 1) ({ optionsSheet = false; vm.setTab(PanelTab.Versions) }) else null,

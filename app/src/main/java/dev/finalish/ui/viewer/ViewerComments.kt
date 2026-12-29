@@ -197,9 +197,16 @@ internal class ViewerComments(
 
     fun setTool(t: DrawTool) = _composer.update { it.copy(tool = t) }
     fun setColor(c: Color) = _composer.update { it.copy(color = c) }
-    fun addShape(s: Shape) = _composer.update { it.copy(shapes = it.shapes + s) }
-    fun undoShape() = _composer.update { it.copy(shapes = it.shapes.dropLast(1)) }
-    fun clearShapes() = _composer.update { it.copy(shapes = emptyList()) }
+    fun addShape(s: Shape) = _composer.update { it.copy(shapes = it.shapes + s, redoShapes = emptyList()) }
+    fun undoShape() = _composer.update {
+        if (it.shapes.isEmpty()) it
+        else it.copy(shapes = it.shapes.dropLast(1), redoShapes = it.redoShapes + it.shapes.last())
+    }
+    fun redoShape() = _composer.update {
+        if (it.redoShapes.isEmpty()) it
+        else it.copy(shapes = it.shapes + it.redoShapes.last(), redoShapes = it.redoShapes.dropLast(1))
+    }
+    fun clearShapes() = _composer.update { it.copy(shapes = emptyList(), redoShapes = emptyList()) }
 
     fun togglePlacingAnchor() {
         player.pause()

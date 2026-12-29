@@ -111,7 +111,7 @@ class AppContainer(val context: Context) {
         runCatching { dev.finalish.core.feedback.FramePlan.clear(context) }
         dev.finalish.core.feedback.Breadcrumbs.clear()
         dev.finalish.core.util.AppLog.clear()
-        settings.updateNow { it.copy(accountId = null, lastUpload = null) }
+        settings.updateNow { it.copy(accountId = null, lastUpload = null, recentSearches = emptyList()) }
         transfers.getOrThrow()
     }
 

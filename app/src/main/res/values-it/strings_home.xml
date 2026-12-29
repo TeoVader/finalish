@@ -370,4 +370,6 @@
     <string name="settings_language">Lingua</string>
     <string name="settings_language_device">Lingua del dispositivo</string>
     <string name="settings_account_people">Persone dell\'account</string>
+    <string name="home_share_in_upload_started">Caricamento avviato</string>
+    <string name="home_share_in_view_transfers">Mostra</string>
 </resources>

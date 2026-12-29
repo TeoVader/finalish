@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -72,11 +73,15 @@ fun FilterSheet(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Surface2,
     ) {
-        androidx.activity.compose.BackHandler(picking || field != null) {
-            if (field != null) field = null else picking = false
+        androidx.activity.compose.BackHandler(field != null || picking) {
+            when {
+                field != null -> field = null
+                active.isNotEmpty() -> picking = false
+                else -> onDismiss()
+            }
         }
         Column(
-            Modifier.navigationBarsPadding().heightIn(max = 620.dp).verticalScroll(rememberScrollState())
+            Modifier.navigationBarsPadding().imePadding().heightIn(max = 620.dp).verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp).padding(bottom = 16.dp),
         ) {
             val f = field
@@ -85,7 +90,15 @@ fun FilterSheet(
                 picking -> {
                     Header(stringResource(R.string.browser_filter_by_field), back = active.isNotEmpty()) { picking = false }
                     SearchBox(query) { query = it }
-                    fields.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }.forEach { fi ->
+                    val matches = fields.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+                    if (matches.isEmpty()) {
+                        Text(
+                            stringResource(R.string.viewer_no_fields_match),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Palette.TextTertiary,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    } else matches.forEach { fi ->
                         Row(
                             Modifier.fillMaxWidth().pressable({ field = fi }, scaleTo = 0.985f).padding(vertical = 13.dp),
                             verticalAlignment = Alignment.CenterVertically,

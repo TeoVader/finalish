@@ -214,7 +214,7 @@ private fun Header(file: Asset, state: ViewerState) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(state.displayName, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         Text(
             listOfNotNull(
                 stringResource(R.string.viewer_version_short, state.versionNumber).takeIf { state.versions.size > 1 },

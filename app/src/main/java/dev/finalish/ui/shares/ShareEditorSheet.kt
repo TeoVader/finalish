@@ -6,6 +6,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -429,7 +431,8 @@ fun ShareEditorSheet(
                         )
                     }
                     Spacer(Modifier.size(10.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    @OptIn(ExperimentalLayoutApi::class)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf<Pair<Int, Long?>>(
                             R.string.shares_expiry_never to null, R.string.shares_expiry_1_day to 1L,
                             R.string.shares_expiry_7_days to 7L, R.string.shares_expiry_30_days to 30L,
@@ -674,9 +677,14 @@ fun ShareEditorSheet(
         )
     }
     if (describing) {
-        TextPromptDialog(stringResource(R.string.shares_description), stringResource(R.string.shares_description_hint), share.description.orEmpty(), stringResource(R.string.shares_save), onDismiss = { describing = false }) { d ->
+        TextPromptDialog(
+            stringResource(R.string.shares_description), stringResource(R.string.shares_description_hint),
+            share.description.orEmpty(), stringResource(R.string.shares_save),
+            onDismiss = { describing = false }, allowBlank = true,
+        ) { d ->
             describing = false
-            patch(share.copy(description = d), "description", JsonPrimitive(d))
+            val cleaned = d.ifBlank { null }
+            patch(share.copy(description = cleaned), "description", cleaned?.let { JsonPrimitive(it) } ?: JsonNull)
         }
     }
 
@@ -687,7 +695,11 @@ fun ShareEditorSheet(
         }
     }
     if (passphrase) {
-        TextPromptDialog(stringResource(R.string.shares_passphrase), stringResource(R.string.shares_passphrase_hint), share.passphrase.orEmpty(), stringResource(R.string.shares_save), onDismiss = { passphrase = false }) { p ->
+        TextPromptDialog(
+            stringResource(R.string.shares_passphrase), stringResource(R.string.shares_passphrase_hint),
+            share.passphrase.orEmpty(), stringResource(R.string.shares_save),
+            onDismiss = { passphrase = false }, allowBlank = true,
+        ) { p ->
             passphrase = false
             patch(share.copy(passphrase = p.ifBlank { null }), "passphrase", p.ifBlank { null }?.let { JsonPrimitive(it) } ?: JsonNull)
         }

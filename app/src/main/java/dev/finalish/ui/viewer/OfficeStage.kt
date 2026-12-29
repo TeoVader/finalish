@@ -55,39 +55,45 @@ fun OfficeStage(
     modifier: Modifier = Modifier,
     onOpenWith: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
+    fileLoaded: Boolean = true,
+    canDownload: Boolean = true,
+    onOpenOnFrameio: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val ext = file.media.name.substringAfterLast('.', "").lowercase()
     // The viewer first shows the folder's copy of the file, which has no original link yet:
-    // wait for the full one rather than failing. null: loading; failure falls back to "open with".
+    // wait for the full one rather than failing. Once the full copy arrives (or role forbids
+    // downloads) with no original and no local copy, show OtherStage immediately instead of
+    // spinning forever.
     val original = file.mediaLinks?.original?.let { it.downloadUrl ?: it.inlineUrl }
-    val doc by produceState<Result<OfficeDoc>?>(null, file.id, offlinePath, original != null) {
-        if (original == null && offlinePath == null) return@produceState
+    val unavailable = offlinePath == null && original == null && (!canDownload || fileLoaded)
+    val doc by produceState<Result<OfficeDoc>?>(null, file.id, offlinePath, original != null, unavailable) {
+        if (original == null && offlinePath == null && !unavailable) return@produceState
         value = withContext(Dispatchers.IO) {
             runCatching {
-                val local = offlinePath?.let(::File)?.takeIf { it.exists() } ?: File(context.cacheDir, "office/${file.id}.$ext").also { target ->
-                    if (!target.exists()) {
-                        target.parentFile?.mkdirs()
+                val cached = File(context.cacheDir, "office/${file.id}.$ext")
+                val local = offlinePath?.let(::File)?.takeIf { it.exists() }
+                    ?: cached.takeIf { it.exists() }?.also { it.setLastModified(System.currentTimeMillis()) }
+                    ?: run {
                         val url = original ?: error("No original")
+                        cached.parentFile?.mkdirs()
                         val http = dev.finalish.FinalishApp.container(context).baseHttp
                         // Into a .part first: a cut-off download never passes for the file on the next open.
-                        val part = File(target.parentFile, target.name + ".part")
+                        val part = File(cached.parentFile, cached.name + ".part")
                         try {
                             http.newCall(Request.Builder().url(url).build()).execute().use { r ->
                                 if (!r.isSuccessful) error("HTTP ${r.code}")
                                 r.body.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
                             }
-                            if (!part.renameTo(target)) error("Could not save the file")
-                            target.parentFile?.let { dir ->
+                            if (!part.renameTo(cached)) error("Could not save the file")
+                            cached.parentFile?.let { dir ->
                                 dev.finalish.core.data.JsonCache.trimDir(dir, maxBytes = dev.finalish.AppContainer.CACHE_DIR_MAX_BYTES)
                             }
                         } finally {
                             part.delete()
                         }
-                    } else {
-                        target.setLastModified(System.currentTimeMillis())
+                        cached
                     }
-                }
                 OfficePreview.read(local, ext) ?: error("Unreadable")
             }.onFailure { dev.finalish.core.util.AppLog.w("Office preview (.$ext) failed", it) }
         }
@@ -95,7 +101,11 @@ fun OfficeStage(
     when (val d = doc?.getOrNull()) {
         null -> if (doc == null) {
             Box(modifier, contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp) }
-        } else OtherStage(file, modifier, onOpenWith, onDownload, downloadsDisabled = onDownload == null)
+        } else OtherStage(
+            file, modifier, onOpenWith, onDownload,
+            downloadsDisabled = !canDownload || onDownload == null,
+            onOpenOnFrameio = onOpenOnFrameio,
+        )
         is OfficeDoc.Document -> DocumentView(d, modifier)
         is OfficeDoc.Sheet -> SheetView(d, modifier)
         is OfficeDoc.Slides -> SlidesView(d, modifier)
@@ -146,7 +156,7 @@ internal fun SheetView(s: OfficeDoc.Sheet, modifier: Modifier = Modifier) {
                 item(key = "header", contentType = "header") {
                     Row(Modifier.background(Palette.Surface3)) {
                         Box(Modifier.width(40.dp).height(30.dp))
-                        repeat(cols) { c -> Header(('A' + c).toString(), cell) }
+                        repeat(cols) { c -> Header(excelColumnName(c), cell) }
                     }
                 }
                 itemsIndexed(s.rows, key = { r, _ -> r }, contentType = { _, _ -> "row" }) { r, row ->
@@ -164,6 +174,18 @@ internal fun SheetView(s: OfficeDoc.Sheet, modifier: Modifier = Modifier) {
             }
         }
     }
+}
+
+/** Standard Excel column letters: 0 → A, 25 → Z, 26 → AA, 27 → AB, 51 → AZ, 52 → BA… */
+internal fun excelColumnName(index: Int): String {
+    require(index >= 0) { "Column index must be non-negative: $index" }
+    var n = index
+    val sb = StringBuilder()
+    do {
+        sb.append(('A'.code + (n % 26)).toChar())
+        n = n / 26 - 1
+    } while (n >= 0)
+    return sb.reverse().toString()
 }
 
 @Composable

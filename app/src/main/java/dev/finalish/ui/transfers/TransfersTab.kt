@@ -283,6 +283,7 @@ private fun OfflineDownloadsPane(onOpenOffline: (DownloadItem) -> Unit, contentP
                 DownloadRow(
                     d,
                     onOpen = { if (d.state == TransferState.Done) onOpenOffline(d) },
+                    onRetry = { container.transferManager.retryDownload(d.fileId) },
                     onRemove = { container.transferManager.cancelDownload(d.fileId) },
                     modifier = Modifier.animateItem(),
                 )
@@ -367,7 +368,7 @@ private fun TextLink(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun DownloadRow(d: DownloadItem, onOpen: () -> Unit, onRemove: () -> Unit, modifier: Modifier) {
+private fun DownloadRow(d: DownloadItem, onOpen: () -> Unit, onRetry: () -> Unit, onRemove: () -> Unit, modifier: Modifier) {
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onOpen, scaleTo = 0.98f).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -393,6 +394,12 @@ private fun DownloadRow(d: DownloadItem, onOpen: () -> Unit, onRemove: () -> Uni
                     Progress(d.progress, d.state == TransferState.Queued, if (d.doneBytes > 0) progressLabel(d.doneBytes, d.totalBytes, rate) else "")
                 }
             }
+        }
+        if (d.state == TransferState.Failed || d.state == TransferState.Cancelled) {
+            Icon(
+                Icons.Rounded.Refresh, stringResource(R.string.transfers_retry), tint = Palette.AccentBright,
+                modifier = Modifier.padding(8.dp).size(22.dp).pressable(onRetry, scaleTo = 0.85f),
+            )
         }
         Icon(
             if (d.state == TransferState.Done) Icons.Rounded.DeleteOutline else Icons.Rounded.Close,

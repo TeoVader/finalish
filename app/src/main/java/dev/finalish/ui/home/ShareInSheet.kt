@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
@@ -77,7 +79,14 @@ private sealed interface Step {
  * folder by default), optionally as a new version of an existing file, and Upload.
  */
 @Composable
-internal fun ShareInFlow(accountId: String, uris: List<Uri>, source: String?, projects: List<Project>, onDone: () -> Unit) {
+internal fun ShareInFlow(
+    accountId: String,
+    uris: List<Uri>,
+    source: String?,
+    projects: List<Project>?,
+    onDone: () -> Unit,
+    onUploaded: () -> Unit = onDone,
+) {
     val context = LocalContext.current
     val container = remember { FinalishApp.container(context) }
     val last = remember { container.settings.settings.value.lastUpload?.takeIf { it.accountId == accountId } }
@@ -127,7 +136,7 @@ internal fun ShareInFlow(accountId: String, uris: List<Uri>, source: String?, pr
                     val d = destination ?: return@ShareInContent
                     container.transferManager.upload(accountId, d.folderId, d.folderName, uris, version)
                     container.settings.update { it.copy(lastUpload = d) }
-                    onDone()
+                    onUploaded()
                 },
             )
         }
@@ -140,7 +149,7 @@ internal fun ShareInFlow(accountId: String, uris: List<Uri>, source: String?, pr
                 projects = projects,
                 lastUsed = destination?.projectId,
                 // Roles already read this session that can't upload; the rest are checked on tap.
-                readOnly = projects.filter { container.repository.cachedFileAccess(accountId, it.id)?.manage == false }.mapTo(mutableSetOf()) { it.id } + blocked,
+                readOnly = projects.orEmpty().filter { container.repository.cachedFileAccess(accountId, it.id)?.manage == false }.mapTo(mutableSetOf()) { it.id } + blocked,
                 checking = checking,
                 onPick = { pr ->
                     if (checking == null) scope.launch {
@@ -186,7 +195,7 @@ internal fun ShareInFlow(accountId: String, uris: List<Uri>, source: String?, pr
  */
 @Composable
 internal fun ShareInProjects(
-    projects: List<Project>,
+    projects: List<Project>?,
     lastUsed: String?,
     readOnly: Set<String>,
     checking: String?,
@@ -194,25 +203,39 @@ internal fun ShareInProjects(
 ) {
     Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
         Text(stringResource(R.string.home_share_in_upload_to), style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-        LazyColumn(Modifier.heightIn(max = 480.dp)) {
-            items(projects, key = { it.id }) { pr ->
-                val locked = pr.id in readOnly
-                Row(
-                    Modifier.fillMaxWidth()
-                        .alpha(if (locked) 0.5f else 1f)
-                        .pressable({ onPick(pr) }, enabled = !locked, scaleTo = 0.98f)
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(projectGradient(pr.id)))
-                    Spacer(Modifier.width(14.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(pr.name, style = MaterialTheme.typography.bodyLarge)
-                        if (locked) Text(stringResource(R.string.home_share_in_cant_upload), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
-                    }
-                    when {
-                        pr.id == checking -> androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Palette.TextTertiary, strokeWidth = 2.dp)
-                        pr.id == lastUsed && !locked -> Text(stringResource(R.string.home_share_in_last_used), style = MaterialTheme.typography.labelMedium, color = Palette.TextTertiary)
+        when {
+            projects == null -> Box(
+                Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                androidx.compose.material3.CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp)
+            }
+            projects.isEmpty() -> Text(
+                stringResource(R.string.home_no_projects_title),
+                style = MaterialTheme.typography.bodyMedium,
+                color = Palette.TextTertiary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 24.dp),
+            )
+            else -> LazyColumn(Modifier.heightIn(max = 480.dp)) {
+                items(projects, key = { it.id }) { pr ->
+                    val locked = pr.id in readOnly
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .alpha(if (locked) 0.5f else 1f)
+                            .pressable({ onPick(pr) }, enabled = !locked, scaleTo = 0.98f)
+                            .padding(horizontal = 20.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(projectGradient(pr.id)))
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(pr.name, style = MaterialTheme.typography.bodyLarge)
+                            if (locked) Text(stringResource(R.string.home_share_in_cant_upload), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
+                        }
+                        when {
+                            pr.id == checking -> androidx.compose.material3.CircularProgressIndicator(Modifier.size(18.dp), color = Palette.TextTertiary, strokeWidth = 2.dp)
+                            pr.id == lastUsed && !locked -> Text(stringResource(R.string.home_share_in_last_used), style = MaterialTheme.typography.labelMedium, color = Palette.TextTertiary)
+                        }
                     }
                 }
             }
@@ -234,7 +257,7 @@ internal fun ShareInContent(
     val count = files.size
     val bytes = files.filter { it.size >= 0 }.sumOf { it.size }
     val items = pluralStringResource(R.plurals.home_item_count, count, count)
-    Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+    Column(Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(40.dp).clip(RoundedCornerShape(11.dp)).background(Palette.Ink), contentAlignment = Alignment.Center) {
                 BrandMark(26.dp)

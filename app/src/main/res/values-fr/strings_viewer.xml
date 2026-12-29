@@ -316,4 +316,8 @@
         <item quantity="many">Pile défaite : %1$d fichiers sont sortis. La pile vide reste : supprimez-la sur le web.</item>
         <item quantity="other">Pile défaite : %1$d fichiers sont sortis. La pile vide reste : supprimez-la sur le web.</item>
     </plurals>
+    <string name="viewer_redo">Rétablir</string>
+    <string name="viewer_delete_comment_title">Supprimer le commentaire ?</string>
+    <string name="viewer_delete_comment_body">Cela supprime le commentaire ainsi que tout dessin ou réponse de Frame.io.</string>
+    <string name="viewer_msg_empty_stack">Pile de versions vide — supprimez-la sur Frame.io.</string>
 </resources>

@@ -141,12 +141,18 @@ internal fun MediaArea(
                 } else null,
                 modifier = Modifier.fillMaxSize(),
             ) {
+                val openOnFrameio: (() -> Unit)? = file.viewUrl?.let { url ->
+                    { dev.finalish.core.data.FrameLinks.openInBrowserTab(viewerContext, url) }
+                }
                 when (file.kind) {
                     MediaKind.Video, MediaKind.Audio -> VideoStage(file, controller, overlays, Modifier.fillMaxSize(), view)
                     MediaKind.Image -> ImageStage(file, state.offlinePath, overlays, Modifier.fillMaxSize(), view)
                     MediaKind.Pdf -> PdfStage(
                         file, state.offlinePath, state.pdfPage, vm::setPdfPage, Modifier.fillMaxSize(),
                         commentPages = remember(state.comments) { state.comments.mapNotNull { it.page }.toSet() },
+                        fileLoaded = state.fileLoaded,
+                        canDownload = state.access.download,
+                        onOpenOnFrameio = openOnFrameio,
                     )
                     else -> {
                         // "Open with" and "Download" both need the original: not offered when downloads
@@ -157,8 +163,16 @@ internal fun MediaArea(
                         val openWith: (() -> Unit)? = if (canOpen) ({ vm.openWith(viewerContext) }) else null
                         val download: (() -> Unit)? = if (canDownload) vm::saveToDevice else null
                         if (file.media.name.substringAfterLast('.', "").lowercase() in dev.finalish.core.media.OfficePreview.EXTENSIONS) {
-                            OfficeStage(file, state.offlinePath, Modifier.fillMaxSize(), onOpenWith = openWith, onDownload = download)
-                        } else OtherStage(file, Modifier.fillMaxSize(), onOpenWith = openWith, onDownload = download, downloadsDisabled = !canDownload)
+                            OfficeStage(
+                                file, state.offlinePath, Modifier.fillMaxSize(),
+                                onOpenWith = openWith, onDownload = download,
+                                fileLoaded = state.fileLoaded, canDownload = state.access.download,
+                                onOpenOnFrameio = openOnFrameio,
+                            )
+                        } else OtherStage(
+                            file, Modifier.fillMaxSize(), onOpenWith = openWith, onDownload = download,
+                            downloadsDisabled = !canDownload, onOpenOnFrameio = openOnFrameio,
+                        )
                     }
                 }
             }
@@ -255,7 +269,7 @@ internal fun MediaArea(
                         Column(Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    file.name, style = MaterialTheme.typography.titleMedium, color = Color.White,
+                                    state.displayName, style = MaterialTheme.typography.titleMedium, color = Color.White,
                                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (state.versions.size > 1) {

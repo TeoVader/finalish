@@ -46,7 +46,8 @@ internal class ViewerSession(
 
     /** The asset as the user sees it in the folder (the stack for version stacks). */
     fun browsedAsset(): Asset? {
-        val f = state.value.file ?: return null
-        return if (boundType == "version_stack") f.copy(id = boundId, type = "version_stack") else f
+        val s = state.value
+        val f = s.file ?: return null
+        return if (boundType == "version_stack") f.copy(id = boundId, type = "version_stack", name = s.stackName ?: f.name) else f
     }
 }

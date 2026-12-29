@@ -30,6 +30,7 @@ data class ComposerState(
     val rangeStartMs: Long? = null,
     val drawing: Boolean = false,
     val shapes: List<Shape> = emptyList(),
+    val redoShapes: List<Shape> = emptyList(),
     val tool: DrawTool = DrawTool.Pen,
     val color: Color = Palette.Annotation[0],
     val anchor: Offset? = null,
@@ -49,7 +50,11 @@ data class ComposerState(
 data class ViewerState(
     val versions: List<Asset> = emptyList(),
     val file: Asset? = null,
+    /** Display name of the stack when opened on a version stack (preserved across version switches and renames). */
+    val stackName: String? = null,
     val loading: Boolean = true,
+    /** True once the full file copy from the network/cache settled (distinguishes listing copy from downloads-disabled). */
+    val fileLoaded: Boolean = false,
     val error: String? = null,
     val comments: List<Comment> = emptyList(),
     val commentsLoading: Boolean = true,
@@ -67,6 +72,7 @@ data class ViewerState(
     val access: dev.finalish.core.model.FileAccess = dev.finalish.core.model.FileAccess.Full,
 ) {
     val kind: MediaKind get() = file?.kind ?: MediaKind.Other
+    val displayName: String get() = stackName ?: file?.name.orEmpty()
     val visibleComments: List<Comment>
         get() = when (filter) {
             CommentFilter.All -> comments

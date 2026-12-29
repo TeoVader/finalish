@@ -1,6 +1,7 @@
 package dev.finalish.ui.navigation
 
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import android.net.Uri
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
@@ -375,12 +376,19 @@ fun AppNav(
         LaunchedEffect(url) { kotlinx.coroutines.delay(12_000); if (shareNotice == url) shareNotice = null }
     }
 
+    val shareInSnack = remember { androidx.compose.material3.SnackbarHostState() }
+    val navScope = androidx.compose.runtime.rememberCoroutineScope()
+    val shareInStartedLabel = androidx.compose.ui.res.stringResource(dev.finalish.R.string.home_share_in_upload_started)
+    val shareInViewLabel = androidx.compose.ui.res.stringResource(dev.finalish.R.string.home_share_in_view_transfers)
+
     // "Share to Final(ish)" opens over whatever screen is showing, not only on Home.
     val shareAccount = state.accountId
     if (uploads.isNotEmpty() && signedIn && shareAccount != null) {
         val shareContainer = dev.finalish.FinalishApp.container(linkContext)
-        val projects by androidx.compose.runtime.produceState(emptyList<dev.finalish.core.model.Project>(), shareAccount) {
-            shareContainer.repository.workspacesWithProjects(shareAccount).collect { r -> value = r.data.orEmpty().flatMap { it.projects } }
+        val projects by androidx.compose.runtime.produceState<List<dev.finalish.core.model.Project>?>(null, shareAccount) {
+            shareContainer.repository.workspacesWithProjects(shareAccount).collect { r ->
+                if (r.data != null || !r.loading) value = r.data.orEmpty().flatMap { it.projects }
+            }
         }
         dev.finalish.ui.home.ShareInFlow(
             accountId = shareAccount,
@@ -388,7 +396,29 @@ fun AppNav(
             source = session.incomingSource,
             projects = projects,
             onDone = session::consumeUploads,
+            onUploaded = {
+                session.consumeUploads()
+                navScope.launch {
+                    shareInSnack.currentSnackbarData?.dismiss()
+                    val result = shareInSnack.showSnackbar(
+                        message = shareInStartedLabel,
+                        actionLabel = shareInViewLabel,
+                        duration = androidx.compose.material3.SnackbarDuration.Long,
+                    )
+                    if (result == androidx.compose.material3.SnackbarResult.ActionPerformed) {
+                        session.showHomeTab(dev.finalish.ui.home.HomeTab.Transfers.ordinal)
+                        nav.popBackStack(HomeRoute, inclusive = false)
+                    }
+                }
+            },
         )
+    }
+
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 16.dp),
+        contentAlignment = androidx.compose.ui.Alignment.BottomCenter,
+    ) {
+        androidx.compose.material3.SnackbarHost(shareInSnack)
     }
 }
 

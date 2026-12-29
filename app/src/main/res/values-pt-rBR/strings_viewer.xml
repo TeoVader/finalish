@@ -317,4 +317,8 @@
         <item quantity="many">Pilha desfeita: %1$d arquivos saíram. A pilha vazia fica: exclua-a na web.</item>
         <item quantity="other">Pilha desfeita: %1$d arquivos saíram. A pilha vazia fica: exclua-a na web.</item>
     </plurals>
+    <string name="viewer_redo">Refazer</string>
+    <string name="viewer_delete_comment_title">Excluir comentário?</string>
+    <string name="viewer_delete_comment_body">Isso remove o comentário e qualquer desenho ou resposta do Frame.io.</string>
+    <string name="viewer_msg_empty_stack">Pilha de versões vazia — exclua-a no Frame.io.</string>
 </resources>

@@ -306,4 +306,6 @@
     <string name="members_role_member_desc">Trabaja en los espacios de trabajo y proyectos a los que está invitado.</string>
     <string name="members_make_admin_title">¿Hacer a %1$s admin. de la cuenta?</string>
     <string name="members_make_admin">Hacer admin.</string>
+    <string name="shares_empty_active_title">No hay enlaces compartidos activos</string>
+    <string name="shares_empty_off_title">No hay enlaces compartidos desactivados</string>
 </resources>

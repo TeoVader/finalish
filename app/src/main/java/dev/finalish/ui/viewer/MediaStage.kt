@@ -443,13 +443,21 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWaveform(
     }
 }
 
-/** The best link to show an image from, or null when Frame.io gave none. */
-internal fun imageStreamUrl(file: Asset): String? =
-    file.mediaLinks?.highQuality?.streamUrl
-        ?: file.mediaLinks?.original?.inlineUrl
-        ?: file.mediaLinks?.thumbnailHq?.streamUrl
+/** Ordered image URLs to try in the viewer (Frame.io's resizer can return 500 on high_quality). */
+internal fun imageStreamUrls(file: Asset): List<String> {
+    val l = file.mediaLinks ?: return emptyList()
+    return listOfNotNull(
+        l.highQuality?.streamUrl,
+        l.original?.inlineUrl,
+        l.thumbnailHq?.streamUrl,
+        l.thumbnail?.streamUrl,
         // Frame.io makes no picture of an SVG: draw the (tiny) original itself.
-        ?: file.mediaLinks?.original?.downloadUrl?.takeIf { file.media.name.endsWith(".svg", ignoreCase = true) }
+        l.original?.downloadUrl?.takeIf { file.media.name.endsWith(".svg", ignoreCase = true) },
+    ).distinct()
+}
+
+/** The best link to show an image from, or null when Frame.io gave none. */
+internal fun imageStreamUrl(file: Asset): String? = imageStreamUrls(file).firstOrNull()
 
 /** Full-resolution image with overlays; reports its aspect once known. */
 @Composable
@@ -462,7 +470,10 @@ fun ImageStage(
 ) {
     val context = LocalContext.current
     var aspect by remember(file.id) { mutableFloatStateOf(0f) }
-    val url = offlinePath?.let { File(it) } ?: imageStreamUrl(file)
+    val candidates = remember(file.id, file.mediaLinks) { imageStreamUrls(file) }
+    val candidateKeys = remember(candidates) { candidates.map(::stableImageKey) }
+    var candidateIndex by remember(file.id, candidateKeys) { mutableIntStateOf(0) }
+    val url: Any? = offlinePath?.let { File(it) } ?: candidates.getOrNull(candidateIndex)
     // The card's thumbnail, by the same key: already in the image cache, even offline.
     val placeholder = file.thumbnail
     Box(modifier, contentAlignment = Alignment.Center) {
@@ -491,9 +502,15 @@ fun ImageStage(
                 contentDescription = file.name,
                 contentScale = ContentScale.Fit,
                 onState = { s ->
-                    if (s is AsyncImagePainter.State.Success) {
-                        val img = s.result.image
-                        if (img.height > 0) aspect = img.width.toFloat() / img.height
+                    when (s) {
+                        is AsyncImagePainter.State.Success -> {
+                            val img = s.result.image
+                            if (img.height > 0) aspect = img.width.toFloat() / img.height
+                        }
+                        is AsyncImagePainter.State.Error -> {
+                            if (offlinePath == null && candidateIndex < candidates.lastIndex) candidateIndex++
+                        }
+                        else -> Unit
                     }
                 },
                 modifier = Modifier.fillMaxSize(),
@@ -506,6 +523,8 @@ fun ImageStage(
     }
 }
 
+private class PdfDownloadsDisabledException : IllegalStateException("Downloads disabled")
+
 /** Renders PDF pages with the platform PdfRenderer; reports the visible page. */
 @Composable
 fun PdfStage(
@@ -515,15 +534,19 @@ fun PdfStage(
     onPageChange: (Int) -> Unit,
     modifier: Modifier = Modifier,
     commentPages: Set<Int> = emptySet(),
+    fileLoaded: Boolean = true,
+    canDownload: Boolean = true,
+    onOpenOnFrameio: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val container = remember { dev.finalish.FinalishApp.container(context) }
     // The browse listing has no original link: the viewer swaps in the full file a moment later,
     // so the download is keyed on the link too, not just on the file.
     val url = file.mediaLinks?.original?.inlineUrl ?: file.mediaLinks?.original?.downloadUrl
+    val downloadsOff = offlinePath == null && url == null && (!canDownload || fileLoaded)
     var attempt by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // null while loading; a failure shows a message with Retry instead of an endless spinner.
-    val local by produceState<Result<File>?>(null, file.id, offlinePath, url, attempt) {
+    val local by produceState<Result<File>?>(null, file.id, offlinePath, url, downloadsOff, attempt) {
         value = null
         value = withContext(Dispatchers.IO) {
             offlinePath?.let { File(it) }?.takeIf { it.exists() }?.let { return@withContext Result.success(it) }
@@ -532,8 +555,8 @@ fun PdfStage(
                 target.setLastModified(System.currentTimeMillis())
                 return@withContext Result.success(target)
             }
+            if (downloadsOff) return@withContext Result.failure(PdfDownloadsDisabledException())
             // No link yet (still the listing's copy): wait for the full file, which restarts this.
-            // Still none after a while (downloads turned off on the project): give up.
             val link = url ?: run {
                 kotlinx.coroutines.delay(15_000)
                 return@withContext Result.failure(IllegalStateException("No original link"))
@@ -558,6 +581,10 @@ fun PdfStage(
     }
     val result = local
     if (result == null || result.isFailure) {
+        if (result?.exceptionOrNull() is PdfDownloadsDisabledException) {
+            OtherStage(file, modifier, downloadsDisabled = true, onOpenOnFrameio = onOpenOnFrameio)
+            return
+        }
         Box(modifier, contentAlignment = Alignment.Center) {
             if (result == null) CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp)
             else dev.finalish.ui.components.ErrorState(
@@ -927,6 +954,8 @@ fun OtherStage(
     onDownload: (() -> Unit)? = null,
     /** Downloads are off (file or role): say so instead of offering to download. */
     downloadsDisabled: Boolean = false,
+    /** Optional fallback to open the file on Frame.io web when downloads are off. */
+    onOpenOnFrameio: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val isZip = file.name.endsWith(".zip", ignoreCase = true) || file.media.mediaType == "application/zip"
@@ -955,6 +984,11 @@ fun OtherStage(
         Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             onOpenWith?.let { SecondaryButton(stringResource(R.string.viewer_open_with), icon = Icons.AutoMirrored.Rounded.OpenInNew, onClick = it) }
             onDownload?.let { SecondaryButton(stringResource(R.string.viewer_action_download), icon = Icons.Rounded.Download, onClick = it) }
+            if (downloadsDisabled && onOpenWith == null && onDownload == null) {
+                onOpenOnFrameio?.let {
+                    SecondaryButton(stringResource(R.string.viewer_open_on_frameio), icon = Icons.AutoMirrored.Rounded.OpenInNew, onClick = it)
+                }
+            }
         }
         // Interactive HTML (a zip with index.html) plays on Frame.io's web viewer.
         if (isZip && entries?.any { it.name.substringAfterLast('/') == "index.html" } == true) file.viewUrl?.let { url ->

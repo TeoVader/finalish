@@ -13,6 +13,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -226,12 +228,23 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
                         remote.data.isNullOrEmpty() -> item(key = "empty", contentType = "empty") {
                             EmptyState(Icons.Rounded.Link, stringResource(R.string.shares_empty_title), stringResource(R.string.shares_empty_body))
                         }
+                        filteredShares.isEmpty() -> item(key = "filtered-empty", contentType = "empty") {
+                            EmptyState(
+                                Icons.Rounded.Link,
+                                stringResource(if (filter == 1) R.string.shares_empty_off_title else R.string.shares_empty_active_title),
+                            )
+                        }
                         else -> items(filteredShares, key = { it.id }, contentType = { "share" }) { s ->
                             ShareCard(
                                 s, accountId,
                                 canManage = canShare,
                                 onOpen = { if (canShare) editing = s },
-                                onCopy = { s.shortUrl?.let { copyToClipboard(context, it) } },
+                                onCopy = {
+                                    s.shortUrl?.let {
+                                        copyToClipboard(context, it)
+                                        vm.onEvent(SharesEvent.ShowMessage(res.getString(R.string.shares_link_copied)))
+                                    }
+                                },
                                 onShare = { s.shortUrl?.let { shareText(context, it, s.name) } },
                                 onToggle = { vm.onEvent(SharesEvent.SetEnabled(s, it)) },
                                 onDelete = { confirm = s },
@@ -335,7 +348,12 @@ private fun ShareCard(
                 )
             }
         }
-        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        @OptIn(ExperimentalLayoutApi::class)
+        FlowRow(
+            Modifier.padding(top = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
             if (!s.enabled) Pill(stringResource(R.string.shares_status_turned_off), Palette.TextSecondary, Palette.Surface3)
             else if (s.access == "public") Pill(stringResource(R.string.shares_access_public), Palette.Green, Palette.Green.copy(alpha = 0.16f))
             else Pill(stringResource(R.string.shares_invited_only), Palette.AccentBright, Palette.AccentContainer)

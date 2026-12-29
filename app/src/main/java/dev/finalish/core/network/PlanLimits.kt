@@ -17,8 +17,9 @@ import kotlinx.serialization.json.jsonPrimitive
  * plan: …" answer is remembered. Screens grey out what would fail.
  */
 object PlanLimits {
-    /** Free's storage limit; Pro starts at 2 TB. */
-    private const val FREE_STORAGE = 2_000_000_000L
+    /** Free's storage limit (2 GiB binary, with tolerance for minor rounding); Pro starts at 2 TB. */
+    private const val FREE_STORAGE = 2_147_483_648L
+    private const val FREE_STORAGE_TOLERANCE = 64L * 1024 * 1024
 
     /** What frame.io/pricing lists as missing on Free (keys as the API names them where known). */
     val FREE_MISSING = setOf(
@@ -63,7 +64,7 @@ object PlanLimits {
     }
 
     /** Free plan, told by its storage limit. */
-    fun isFree(storageLimit: Long?): Boolean = storageLimit != null && storageLimit in 1..FREE_STORAGE
+    fun isFree(storageLimit: Long?): Boolean = storageLimit != null && storageLimit in 1..(FREE_STORAGE + FREE_STORAGE_TOLERANCE)
 
     /** Called with each account as it loads: a Free one gets Free's gaps up front. */
     fun seed(accountId: String, storageLimit: Long?) {

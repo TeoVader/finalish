@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 
 private val Context.dataStore by preferencesDataStore("settings")
 
@@ -119,6 +121,8 @@ data class AppSettings(
     val pureBlack: Boolean = false,
     /** Where "Share to Final(ish)" uploaded last time; offered first next time. */
     val lastUpload: UploadDestination? = null,
+    /** Recent queries from Search, newest first; cleared on sign-out. */
+    val recentSearches: List<String> = emptyList(),
     /** First-run intro slides were shown. */
     val introSeen: Boolean = false,
     /** The post-sign-in permissions step was shown (answered or skipped). */
@@ -140,9 +144,13 @@ data class UploadDestination(
 
 private val settingsJson = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
 
-class SettingsStore(private val context: Context, scope: CoroutineScope) {
+class SettingsStore(
+    context: Context,
+    scope: CoroutineScope,
+    private val dataStore: androidx.datastore.core.DataStore<Preferences> = context.dataStore,
+) {
 
-    val settings: StateFlow<AppSettings> = context.dataStore.data
+    val settings: StateFlow<AppSettings> = dataStore.data
         .map { it.toSettings() }
         .stateIn(scope, SharingStarted.Eagerly, AppSettings())
 
@@ -152,7 +160,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
      * The saved settings, waiting for them to load. [settings] starts from the defaults, which
      * a background worker in a freshly started process would otherwise read.
      */
-    suspend fun current(): AppSettings = context.dataStore.data.first().toSettings()
+    suspend fun current(): AppSettings = dataStore.data.first().toSettings()
 
     fun update(block: (AppSettings) -> AppSettings) {
         launchScope.launch { updateNow(block) }
@@ -160,7 +168,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
 
     /** Applies [transform] and suspends until DataStore has persisted the change. */
     suspend fun updateNow(transform: (AppSettings) -> AppSettings) {
-        context.dataStore.edit { prefs ->
+        dataStore.edit { prefs ->
             val next = transform(prefs.toSettings())
             next.accountId?.let { prefs[K_ACCOUNT] = it } ?: prefs.remove(K_ACCOUNT)
             prefs[K_QUALITY] = next.quality.name
@@ -197,6 +205,11 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
             prefs[K_PERMS] = next.permissionsAsked
             next.lastUpload?.let { prefs[K_LAST_UPLOAD] = settingsJson.encodeToString(UploadDestination.serializer(), it) }
                 ?: prefs.remove(K_LAST_UPLOAD)
+            if (next.recentSearches.isEmpty()) prefs.remove(K_RECENT_SEARCHES)
+            else prefs[K_RECENT_SEARCHES] = settingsJson.encodeToString(
+                ListSerializer(String.serializer()),
+                next.recentSearches,
+            )
         }
     }
 
@@ -235,6 +248,11 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         introSeen = this[K_INTRO] ?: false,
         permissionsAsked = this[K_PERMS] ?: false,
         lastUpload = this[K_LAST_UPLOAD]?.let { runCatching { settingsJson.decodeFromString(UploadDestination.serializer(), it) }.getOrNull() },
+        recentSearches = this[K_RECENT_SEARCHES]?.let {
+            runCatching {
+                settingsJson.decodeFromString(ListSerializer(String.serializer()), it)
+            }.getOrNull()
+        }.orEmpty(),
     )
 
     private inline fun <reified E : Enum<E>> enumOr(name: String?, default: E): E =
@@ -263,6 +281,7 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
         val K_ACCENT = stringPreferencesKey("accent")
         val K_MATCH_ICON = booleanPreferencesKey("match_icon")
         val K_LAST_UPLOAD = stringPreferencesKey("last_upload")
+        val K_RECENT_SEARCHES = stringPreferencesKey("recent_searches")
         val K_DYNAMIC = booleanPreferencesKey("dynamic_accent")
         val K_BLACK = booleanPreferencesKey("pure_black")
         val K_INTRO = booleanPreferencesKey("intro_seen")

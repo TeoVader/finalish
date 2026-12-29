@@ -106,6 +106,11 @@ class FolderViewModel(
     fun addFilter(f: FieldFilter) { _filters.update { it + f } }
     fun removeFilter(f: FieldFilter) { _filters.update { it - f } }
     fun clearFilters() { _filters.value = emptyList() }
+    fun clearAllFilters() {
+        _filter.value = ""
+        _filters.value = emptyList()
+        _kind.value = KindFilter.All
+    }
 
     /** Subfolders' files for "Flatten folders" (null until loaded or when off). */
     private val _flat = MutableStateFlow<List<Asset>?>(null)
@@ -412,11 +417,29 @@ class FolderViewModel(
         val ids = assets.map { it.id }.toSet()
         _remote.update { r -> r.copy(data = r.data?.filterNot { it.id in ids }) }
         _flat.update { list -> list?.filterNot { it.id in ids } }
-        op(if (assets.size == 1) str(R.string.browser_msg_deleted) else plural(R.plurals.browser_msg_deleted_many, assets.size)) {
+        clearSelection()
+        viewModelScope.launch {
             val gate = Semaphore(4)
-            coroutineScope {
-                assets.map { a -> async { gate.withPermit { repo.delete(account, a) } } }.awaitAll()
+            val results = coroutineScope {
+                assets.map { a ->
+                    async {
+                        gate.withPermit {
+                            dev.finalish.core.util.runCatchingCancellable { repo.delete(account, a) }
+                        }
+                    }
+                }.awaitAll()
             }
+            val succeeded = results.count { it.isSuccess }
+            val failures = results.mapNotNull { it.exceptionOrNull() }
+            val message = when {
+                failures.isEmpty() -> if (succeeded == 1) str(R.string.browser_msg_deleted) else plural(R.plurals.browser_msg_deleted_many, succeeded)
+                succeeded == 0 -> if (failures.size == 1) failures.first().userMessage() else plural(R.plurals.browser_msg_delete_failed, failures.size)
+                else -> str(R.string.browser_msg_delete_partial, succeeded, failures.size)
+            }
+            _messages.emit(message)
+            repo.invalidateFolder(account, folderId)
+            refresh(force = true)
+            if (settings.value.flattenFolders) loadFlat()
         }
     }
 
@@ -539,24 +562,42 @@ class FolderViewModel(
     }
 
     fun download(assets: List<Asset>) {
+        val skippedFolders = assets.count { it.isFolder }
+        val files = assets.filterNot { it.isFolder }
+        clearSelection()
+        if (files.isEmpty()) {
+            if (skippedFolders > 0) _messages.tryEmit(str(R.string.browser_bulk_no_files))
+            return
+        }
         viewModelScope.launch {
-            assets.filterNot { it.isFolder }.forEach { asset ->
+            var started = 0
+            var failed = 0
+            var lastError: String? = null
+            files.forEach { asset ->
                 dev.finalish.core.util.runCatchingCancellable {
-                    val fresh = repo.fileNow(account, asset.media.id)
+                    val target = dev.finalish.core.transfer.resolveDownloadAsset(getApplication(), repo, account, asset)
+                    val fresh = repo.fileNow(account, target.id)
                     if (fresh.mediaLinks?.original?.downloadUrl == null) error(str(R.string.viewer_msg_downloads_disabled))
                     transferManager.download(account, fresh)
-                }.onSuccess { _messages.emit(plural(R.plurals.browser_msg_saving_offline, 1)) }
-                    .onFailure { _messages.emit(it.message ?: it.userMessage()) }
+                }.onSuccess { started++ }
+                    .onFailure { failed++; lastError = it.message ?: it.userMessage() }
             }
+            val msg = buildList {
+                if (started > 0) add(plural(R.plurals.browser_msg_saving_offline, started))
+                if (failed > 0) {
+                    add(if (started == 0 && failed == 1 && lastError != null) lastError else plural(R.plurals.browser_msg_failed_items, failed))
+                }
+                if (skippedFolders > 0) add(plural(R.plurals.browser_msg_folders_skipped, skippedFolders))
+            }.joinToString(" · ")
+            if (msg.isNotEmpty()) _messages.emit(msg)
         }
-        clearSelection()
     }
 
     /** "Download": the original into Download/Finalish, as in the viewer's menu. */
     fun saveToDevice(asset: Asset) {
         viewModelScope.launch {
             dev.finalish.core.util.runCatchingCancellable { dev.finalish.core.transfer.saveToDevice(getApplication(), repo, account, asset) }
-                .onSuccess { _messages.emit(res.getString(R.string.viewer_msg_downloading, asset.name)) }
+                .onSuccess { _messages.emit(res.getString(R.string.viewer_msg_downloading, asset.media.name.ifBlank { asset.name })) }
                 .onFailure { _messages.emit(it.message ?: it.userMessage()) }
         }
     }

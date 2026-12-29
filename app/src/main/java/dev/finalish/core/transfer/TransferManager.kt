@@ -131,17 +131,30 @@ class TransferManager(
                 workId = PENDING_WORK,
             ),
         )
+        enqueueDownload(media.id, accountId)
+    }
+
+    /** Retries a failed or cancelled offline download. */
+    fun retryDownload(fileId: String) {
+        val d = store.download(fileId) ?: return
+        if (d.state != TransferState.Failed && d.state != TransferState.Cancelled) return
+        askForNotificationsIfNeeded()
+        store.updateDownload(fileId) { it.copy(state = TransferState.Queued, error = null, workId = PENDING_WORK) }
+        enqueueDownload(fileId, d.accountId)
+    }
+
+    private fun enqueueDownload(fileId: String, accountId: String) {
         scope.launch {
             val req = OneTimeWorkRequestBuilder<DownloadWorker>()
-                .setInputData(workDataOf(DownloadWorker.KEY_FILE to media.id, DownloadWorker.KEY_ACCOUNT to accountId))
+                .setInputData(workDataOf(DownloadWorker.KEY_FILE to fileId, DownloadWorker.KEY_ACCOUNT to accountId))
                 .setConstraints(constraints())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, dev.finalish.core.network.SERVER_ERROR_BACKOFF_S, TimeUnit.SECONDS)
                 .addTag(TAG_DOWNLOAD)
                 .build()
             // Cancelled while the settings loaded: nothing to start.
-            if (store.download(media.id) == null) return@launch
-            store.updateDownload(media.id) { it.copy(workId = req.id.toString()) }
-            wm.enqueueUniqueWork("dl:${media.id}", ExistingWorkPolicy.REPLACE, req)
+            if (store.download(fileId) == null) return@launch
+            store.updateDownload(fileId) { it.copy(workId = req.id.toString()) }
+            wm.enqueueUniqueWork("dl:$fileId", ExistingWorkPolicy.REPLACE, req)
         }
     }
 

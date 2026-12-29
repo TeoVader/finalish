@@ -370,4 +370,6 @@
     <string name="settings_language">Idioma</string>
     <string name="settings_language_device">Idioma del dispositivo</string>
     <string name="settings_account_people">Personas de la cuenta</string>
+    <string name="home_share_in_upload_started">Subida iniciada</string>
+    <string name="home_share_in_view_transfers">Ver</string>
 </resources>

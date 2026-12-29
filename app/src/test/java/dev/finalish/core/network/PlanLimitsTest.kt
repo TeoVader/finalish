@@ -28,9 +28,11 @@ class PlanLimitsTest {
 
     @Test fun freeToldByStorage() {
         assertTrue(PlanLimits.isFree(2_000_000_000))
+        assertTrue(PlanLimits.isFree(2_147_483_648)) // 2 GiB binary
+        assertTrue(!PlanLimits.isFree(5_000_000_000))
         assertTrue(!PlanLimits.isFree(2_000_000_000_000))
         assertTrue(!PlanLimits.isFree(null))
-        PlanLimits.seed("free-acc", 2_000_000_000)
+        PlanLimits.seed("free-acc", 2_147_483_648)
         assertTrue(PlanLimits.lacks("free-acc", "share_link_expiration"))
         PlanLimits.seed("pro-acc", 2_000_000_000_000)
         assertTrue(!PlanLimits.lacks("pro-acc", "share_link_expiration"))
