@@ -13,6 +13,9 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -22,14 +25,19 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -144,6 +152,8 @@ fun FolderScreen(
     onOpenAsset: (Asset) -> Unit,
     isProjectRoot: Boolean = false,
     projectName: String = "",
+    breadcrumbs: List<dev.finalish.ui.navigation.FolderCrumb> = emptyList(),
+    onNavigateToCrumb: (dev.finalish.ui.navigation.FolderCrumb) -> Unit = {},
     onOpenShares: (projectName: String) -> Unit = {},
     onOpenMembers: (projectName: String) -> Unit = {},
     onOpenTrash: (projectName: String) -> Unit = {},
@@ -381,7 +391,10 @@ fun FolderScreen(
         PullToRefreshBox(
             isRefreshing = userRefreshing,
             onRefresh = { vm.refresh(user = true) },
-            modifier = Modifier.fillMaxSize().padding(top = padding.calculateTopPadding()),
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(top = padding.calculateTopPadding())
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
         ) {
             // The list goes two columns when wide (landscape), so rows don't stretch under the Upload button.
             LaunchedEffect(focusId) {
@@ -413,8 +426,22 @@ fun FolderScreen(
             ) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "title", contentType = "header") {
                     Column {
-                        if (!isProjectRoot && project.isNotBlank()) {
-                            Text(project, style = MaterialTheme.typography.bodyMedium, color = Palette.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val effectiveTrail = remember(breadcrumbs, isProjectRoot, project, rootFolderId, folderId, title) {
+                            when {
+                                breadcrumbs.size > 1 -> breadcrumbs
+                                !isProjectRoot && project.isNotBlank() -> listOf(
+                                    dev.finalish.ui.navigation.FolderCrumb(rootFolderId, project),
+                                    dev.finalish.ui.navigation.FolderCrumb(folderId, title),
+                                )
+                                else -> emptyList()
+                            }
+                        }
+                        if (!isProjectRoot && effectiveTrail.size > 1) {
+                            FolderBreadcrumbRow(
+                                trail = effectiveTrail,
+                                onSelect = onNavigateToCrumb,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
                         }
                         Row(verticalAlignment = Alignment.Bottom) {
                             Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
@@ -863,6 +890,7 @@ private fun BrowserTopBar(
             .fillMaxWidth()
             .background(Palette.Ink)
             .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .height(56.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -907,6 +935,7 @@ private fun SelectionTopBar(count: Int, onClose: () -> Unit, onSelectAll: () -> 
             .fillMaxWidth()
             .background(Palette.Surface1)
             .statusBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .height(56.dp)
             .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -937,19 +966,25 @@ private fun SelectionActions(
 ) {
     var more by remember { mutableStateOf(false) }
     val files = selected.filter { it.isFile }
-    // Floating pill (mockup): count, the three most used actions, ⋯ for the rest, Done.
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp), contentAlignment = Alignment.Center) {
+    // Floating pill: the main actions, ⋯ for the rest, Done (selection count stays in SelectionTopBar).
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
     Row(
         Modifier
             .shadow(24.dp, RoundedCornerShape(22.dp))
             .clip(RoundedCornerShape(22.dp))
             .background(Palette.Surface3.copy(alpha = 0.97f))
             .border(1.dp, Palette.Hairline, RoundedCornerShape(22.dp))
-            .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 6.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(pluralStringResource(R.plurals.browser_selected_count, selected.size, selected.size), style = MaterialTheme.typography.titleSmall, maxLines = 1)
-        Spacer(Modifier.width(6.dp))
         // Only what the user's role on the project allows (the server would refuse the rest).
         if (access.share) BarIcon(Icons.Rounded.Link, stringResource(R.string.browser_share), onShare)
         if (access.manage) {
@@ -1238,13 +1273,59 @@ private fun AddSheet(
                     }
                 }
             }
-            Row(Modifier.padding(top = 12.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .toggleable(value = cellular, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onCellular)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(stringResource(R.string.browser_use_mobile_data), style = MaterialTheme.typography.bodyMedium, color = Palette.TextTertiary, modifier = Modifier.weight(1f))
                 androidx.compose.material3.Switch(
-                    cellular, onCellular,
+                    cellular, onCheckedChange = null,
                     colors = androidx.compose.material3.SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
                 )
             }
+        }
+    }
+}
+
+/** Compact horizontally scrollable breadcrumb above a subfolder title (`Project › Shoot › Day 2`). */
+@Composable
+private fun FolderBreadcrumbRow(
+    trail: List<dev.finalish.ui.navigation.FolderCrumb>,
+    onSelect: (dev.finalish.ui.navigation.FolderCrumb) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scroll = rememberScrollState()
+    LaunchedEffect(trail) { scroll.scrollTo(scroll.maxValue) }
+    Row(
+        modifier.fillMaxWidth().horizontalScroll(scroll),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        trail.forEachIndexed { index, crumb ->
+            val current = index == trail.lastIndex
+            if (index > 0) {
+                Icon(
+                    Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = Palette.TextTertiary,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+            Text(
+                crumb.name,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (current) Palette.TextSecondary else Palette.AccentBright,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(if (!current) Modifier.pressable({ onSelect(crumb) }, scaleTo = 0.95f) else Modifier)
+                    .padding(horizontal = 4.dp, vertical = 4.dp),
+            )
         }
     }
 }

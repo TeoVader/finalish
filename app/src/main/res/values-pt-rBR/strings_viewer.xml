@@ -207,23 +207,15 @@
     <string name="viewer_zoom_fill">Preencher</string>
     <string name="viewer_zoom_actual" formatted="false">100%</string>
     <string name="viewer_guide_off">Desativado</string>
-    <string name="viewer_guide_safe">Área segura</string>
     <string name="viewer_quality_original">Original</string>
     <string name="viewer_quality_auto">Automática</string>
     <string name="viewer_quality_currently">Atual: %1$s</string>
     <string name="viewer_quality_source_file">Arquivo de origem</string>
-    <string name="viewer_opt_comment_markers">Marcadores de comentário</string>
     <string name="viewer_opt_quality">Qualidade</string>
     <string name="viewer_opt_guides">Guias</string>
     <string name="viewer_opt_zoom">Zoom</string>
-    <string name="viewer_opt_view_on_asset">Guias e sobreposições</string>
-    <string name="viewer_opt_download_still">Baixar still</string>
     <string name="viewer_opt_loop">Repetir</string>
     <string name="viewer_opt_mute">Silenciar</string>
-    <string name="viewer_opt_title_safe_80" formatted="false">Área segura de título (80%)</string>
-    <string name="viewer_opt_action_safe_90" formatted="false">Área segura de ação (90%)</string>
-    <string name="viewer_opt_rule_of_thirds">Regra dos terços</string>
-    <string name="viewer_opt_annotations">Anotações</string>
     <string name="viewer_tools">Ferramentas</string>
     <string name="viewer_opt_speed">Velocidade</string>
     <string name="viewer_opt_pip">PiP</string>
@@ -352,4 +344,15 @@
 
     <string name="viewer_audio_channels">%1$d can.</string>
     <string name="viewer_audio_bit_depth">%1$d bits</string>
+
+    <string name="viewer_timeline_scrubber">Linha do tempo de reprodução</string>
+    <string name="viewer_compare_wipe_handle">Divisor de comparação</string>
+    <string name="viewer_previous_comment">Comentário anterior</string>
+    <string name="viewer_next_comment">Próximo comentário</string>
+    <string name="viewer_color_red">Vermelho</string>
+    <string name="viewer_color_yellow">Amarelo</string>
+    <string name="viewer_color_green">Verde</string>
+    <string name="viewer_color_blue">Azul</string>
+    <string name="viewer_color_purple">Roxo</string>
+    <string name="viewer_color_white">Branco</string>
 </resources>

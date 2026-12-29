@@ -3,6 +3,8 @@ package dev.finalish.ui.shares
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -59,6 +61,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
@@ -226,10 +232,12 @@ fun ShareEditorSheet(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        Icon(
-                            Icons.Rounded.Edit, stringResource(R.string.shares_rename), tint = Palette.TextSecondary,
-                            modifier = Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).pressable({ rename = true }).padding(8.dp),
-                        )
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)).pressable({ rename = true }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Edit, stringResource(R.string.shares_rename), tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                        }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -283,27 +291,26 @@ fun ShareEditorSheet(
                 }
                 share.shortUrl?.let { url ->
                     HorizontalDivider(color = Palette.Hairline)
-                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Text(url, color = Palette.AccentBright, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
+                    Row(Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(url, color = Palette.AccentBright, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         val linkCopied = stringResource(R.string.shares_link_copied)
-                        Icon(
-                            Icons.Rounded.ContentCopy, stringResource(R.string.shares_copy), tint = Palette.TextSecondary,
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).pressable({ copyToClipboard(context, url); notify(linkCopied) }).padding(7.dp),
-                        )
-                        Icon(
-                            Icons.Rounded.IosShare, stringResource(R.string.shares_share), tint = Palette.TextSecondary,
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).pressable({ shareText(context, url, share.name) }).padding(7.dp),
-                        )
-                        Icon(
-                            Icons.Rounded.QrCode2, stringResource(R.string.shares_qr_code), tint = Palette.TextSecondary,
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).pressable({ qr = true }).padding(7.dp),
-                        )
-                        Icon(
-                            Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.shares_open), tint = Palette.TextSecondary,
-                            modifier = Modifier.size(34.dp).clip(RoundedCornerShape(8.dp)).pressable({
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ copyToClipboard(context, url); notify(linkCopied) }), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.ContentCopy, stringResource(R.string.shares_copy), tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                        }
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ shareText(context, url, share.name) }), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.IosShare, stringResource(R.string.shares_share), tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                        }
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ qr = true }), contentAlignment = Alignment.Center) {
+                            Icon(Icons.Rounded.QrCode2, stringResource(R.string.shares_qr_code), tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                        }
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({
                                 runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, url.toUri())) }
-                            }).padding(7.dp),
-                        )
+                            }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.AutoMirrored.Rounded.OpenInNew, stringResource(R.string.shares_open), tint = Palette.TextSecondary, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
             }
@@ -338,10 +345,12 @@ fun ShareEditorSheet(
                             Text(u.displayName, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (u.email != u.displayName) Text(u.email.orEmpty(), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
                         }
-                        Icon(
-                            Icons.Rounded.Close, stringResource(R.string.shares_remove_reviewer), tint = Palette.TextTertiary,
-                            modifier = Modifier.size(30.dp).clip(RoundedCornerShape(8.dp)).pressable({ confirmRemoveReviewer = u }).padding(6.dp),
-                        )
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ confirmRemoveReviewer = u }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, stringResource(R.string.shares_remove_reviewer), tint = Palette.TextTertiary, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -377,19 +386,35 @@ fun ShareEditorSheet(
                     Chip(stringResource(label), (share.theme ?: "dark".takeUnless { settingsUnread }) == key) { patch(share.copy(theme = key), "theme", JsonPrimitive(key)) }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.shares_accent), style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary)
-                listOf("#7C6CFF", "#4DA3FF", "#3DD68C", "#F5B83D", "#FF5A6A", "#FF6BC1", "#FFFFFF").forEach { hex ->
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(stringResource(R.string.shares_accent), style = MaterialTheme.typography.bodyMedium, color = Palette.TextSecondary, modifier = Modifier.padding(end = 6.dp))
+                SHARE_ACCENT_COLORS.forEach { (hex, labelRes) ->
                     val c = Color(hex.toColorInt())
                     val sel = share.accentColor.equals(hex, ignoreCase = true)
+                    val colorName = stringResource(labelRes)
                     Box(
                         Modifier
-                            .size(if (sel) 28.dp else 24.dp)
+                            .size(44.dp)
                             .clip(androidx.compose.foundation.shape.CircleShape)
-                            .background(c)
-                            .then(if (sel) Modifier.border(2.dp, Palette.Text, androidx.compose.foundation.shape.CircleShape) else Modifier)
+                            .semantics {
+                                contentDescription = colorName
+                                selectedSemantic = sel
+                            }
                             .pressable({ patch(share.copy(accentColor = hex), "accent_color", JsonPrimitive(hex)) }, scaleTo = 0.85f),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Box(
+                            Modifier
+                                .size(if (sel) 28.dp else 24.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(c)
+                                .then(if (sel) Modifier.border(2.dp, Palette.Text, androidx.compose.foundation.shape.CircleShape) else Modifier),
+                        )
+                    }
                 }
             }
             Card {
@@ -531,10 +556,12 @@ fun ShareEditorSheet(
                         }
                         Spacer(Modifier.width(12.dp))
                         Text(a.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Icon(
-                            Icons.Rounded.Close, stringResource(R.string.shares_remove), tint = Palette.TextTertiary,
-                            modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)).pressable({ confirmRemoveAsset = a }).padding(6.dp),
-                        )
+                        Box(
+                            Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ confirmRemoveAsset = a }),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(Icons.Rounded.Close, stringResource(R.string.shares_remove), tint = Palette.TextTertiary, modifier = Modifier.size(20.dp))
+                        }
                     }
                 }
                 if (assetsLoading && list.isNotEmpty()) {
@@ -764,10 +791,12 @@ internal fun WatermarkTemplateList(
                 if (detail.isNotBlank()) Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
             }
             if (selected) Icon(Icons.Rounded.Check, stringResource(R.string.shares_selected_cd), tint = Palette.AccentBright)
-            if (onEditRow != null) Icon(
-                Icons.Rounded.Edit, stringResource(R.string.shares_edit_template), tint = Palette.TextTertiary,
-                modifier = Modifier.padding(start = 8.dp).size(36.dp).clip(RoundedCornerShape(10.dp)).pressable(onEditRow, scaleTo = 0.9f).padding(8.dp),
-            )
+            if (onEditRow != null) Box(
+                Modifier.padding(start = 4.dp).size(44.dp).clip(RoundedCornerShape(10.dp)).pressable(onEditRow, scaleTo = 0.9f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.Edit, stringResource(R.string.shares_edit_template), tint = Palette.TextTertiary, modifier = Modifier.size(20.dp))
+            }
         }
         val untitled = stringResource(R.string.shares_untitled_template)
         row(stringResource(R.string.shares_default), stringResource(R.string.shares_watermark_default_template), selectedId == null) { onPick(null) }
@@ -933,25 +962,38 @@ private fun Label(text: String) {
 @Composable
 private fun Divider() = HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(start = 16.dp))
 
+private val SHARE_ACCENT_COLORS = listOf(
+    "#7C6CFF" to R.string.shares_color_purple,
+    "#4DA3FF" to R.string.shares_color_blue,
+    "#3DD68C" to R.string.shares_color_green,
+    "#F5B83D" to R.string.shares_color_amber,
+    "#FF5A6A" to R.string.shares_color_red,
+    "#FF6BC1" to R.string.shares_color_pink,
+    "#FFFFFF" to R.string.shares_color_white,
+)
+
 @Composable
 private fun ToggleLine(label: String, checked: Boolean, note: String? = null, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+        Modifier
+            .fillMaxWidth()
+            .then(if (note == null) Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onChange) else Modifier)
+            .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, color = if (note != null) Palette.TextTertiary else Palette.Text, modifier = Modifier.weight(1f))
         // A note (e.g. "Not on your plan") replaces the switch: nothing to toggle.
         if (note != null) Text(note, color = Palette.TextTertiary, modifier = Modifier.padding(end = 10.dp, top = 12.dp, bottom = 12.dp))
-        else AppSwitch(checked, onChange)
+        else AppSwitch(checked, onChange = null)
     }
 }
 
 @Composable
-private fun AppSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun AppSwitch(checked: Boolean, onChange: ((Boolean) -> Unit)?) {
     val track by animateColorAsState(if (checked) Palette.Accent else Palette.Surface4, label = "track")
     Switch(
         checked = checked, onCheckedChange = onChange,
-        colors = SwitchDefaults.colors(checkedTrackColor = track, checkedThumbColor = Color.White),
+        colors = SwitchDefaults.colors(checkedTrackColor = track, checkedThumbColor = Palette.OnAccent),
         modifier = Modifier.padding(end = 6.dp),
     )
 }

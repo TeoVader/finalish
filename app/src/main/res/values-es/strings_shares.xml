@@ -308,4 +308,21 @@
     <string name="members_make_admin">Hacer admin.</string>
     <string name="shares_empty_active_title">No hay enlaces compartidos activos</string>
     <string name="shares_empty_off_title">No hay enlaces compartidos desactivados</string>
+
+    <string name="shares_color_purple">Morado</string>
+    <string name="shares_color_blue">Azul</string>
+    <string name="shares_color_green">Verde</string>
+    <string name="shares_color_amber">Ámbar</string>
+    <string name="shares_color_red">Rojo</string>
+    <string name="shares_color_pink">Rosa</string>
+    <string name="shares_color_white">Blanco</string>
+    <string name="shares_pos_top_left">Arriba a la izquierda</string>
+    <string name="shares_pos_top_center">Arriba al centro</string>
+    <string name="shares_pos_top_right">Arriba a la derecha</string>
+    <string name="shares_pos_middle_left">Centro a la izquierda</string>
+    <string name="shares_pos_middle_center">Centro</string>
+    <string name="shares_pos_middle_right">Centro a la derecha</string>
+    <string name="shares_pos_bottom_left">Abajo a la izquierda</string>
+    <string name="shares_pos_bottom_center">Abajo al centro</string>
+    <string name="shares_pos_bottom_right">Abajo a la derecha</string>
 </resources>

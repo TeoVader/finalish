@@ -43,9 +43,17 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import dev.finalish.R
 import dev.finalish.core.data.TimeFormat
 import dev.finalish.core.model.MediaLink
 import dev.finalish.core.util.Format
@@ -166,10 +174,24 @@ fun Timeline(
             }
         }
 
+        val timelineLabel = stringResource(R.string.viewer_timeline_scrubber)
         Box(
             Modifier
                 .fillMaxWidth()
                 .height(48.dp)
+                .semantics(mergeDescendants = true) {
+                    val frac = fraction().coerceIn(0f, 1f)
+                    contentDescription = timelineLabel
+                    progressBarRangeInfo = ProgressBarRangeInfo(frac, 0f..1f)
+                    if (durationMs > 0L) {
+                        stateDescription = "${timeLabel((frac * duration).toLong())} / ${timeLabel(durationMs)}"
+                    }
+                    setProgress { target ->
+                        val clamped = target.coerceIn(0f, 1f)
+                        currentOnScrub((clamped * duration).toLong(), true)
+                        true
+                    }
+                }
                 .pointerInput(duration) {
                     detectTapGestures { pos ->
                         // Tap near a marker selects its comment, otherwise seeks.

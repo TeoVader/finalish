@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
@@ -32,6 +33,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.offset
@@ -67,7 +70,11 @@ fun FolderGridCard(
     // without recomposing the card.
     val inset = animateDpAsState(if (selected) 5.dp else 0.dp, Motion.snappy(), label = "inset")
     val tabColor = if (selected) Palette.Accent else Palette.Surface3
-    Column(modifier.pressable(onClick, onLongClick)) {
+    Column(
+        modifier
+            .then(if (selecting) Modifier.semantics { selectedSemantic = selected } else Modifier)
+            .pressable(onClick, onLongClick),
+    ) {
         // Folder tab
         Box(
             Modifier
@@ -122,11 +129,14 @@ fun FolderGridCard(
                         Modifier
                             .align(Alignment.TopEnd)
                             .padding(9.dp)
-                            .size(22.dp)
+                            .size(24.dp)
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) Palette.Accent else Color(0x66000000))
                             .border(1.5.dp, Color.White, RoundedCornerShape(50)),
-                    )
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (selected) Icon(Icons.Rounded.Check, null, tint = Palette.OnAccent, modifier = Modifier.size(16.dp))
+                    }
                 }
             }
         }

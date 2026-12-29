@@ -45,6 +45,9 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -102,7 +105,8 @@ internal fun SidePanel(
                     Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .testTag("viewer_tab_${t.name.lowercase()}")
-                        .pressable({ vm.setTab(t) }, scaleTo = 0.95f)
+                        .semantics { selectedSemantic = sel }
+                        .pressable({ vm.setTab(t) }, scaleTo = 0.95f, role = Role.Tab)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {

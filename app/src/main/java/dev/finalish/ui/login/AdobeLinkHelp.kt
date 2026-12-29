@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,9 +87,10 @@ fun AdobeLinkHelpRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
 @Composable
 fun AdobeLinkHelpSheet(onDismiss: () -> Unit, email: String? = null, onSignInAgain: (() -> Unit)? = null) {
     ModalBottomSheet(
+        modifier = Modifier.offset(x = dev.finalish.ui.components.LocalSideBarWidth.current / 2),
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         AdobeLinkHelpContent(email, onSignInAgain, Modifier.verticalScroll(rememberScrollState()).navigationBarsPadding())
     }
@@ -119,7 +121,7 @@ fun AdobeLinkHelpContent(email: String?, onSignInAgain: (() -> Unit)?, modifier:
 
         Spacer(Modifier.height(22.dp))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface1).padding(16.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface2).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Step(1, stringResource(R.string.login_link_help_step1))
@@ -140,7 +142,7 @@ fun AdobeLinkHelpContent(email: String?, onSignInAgain: (() -> Unit)?, modifier:
 
         Spacer(Modifier.height(12.dp))
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface1).padding(16.dp),
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Palette.Surface2).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Text(stringResource(R.string.login_v4_title), style = MaterialTheme.typography.titleSmall, color = Palette.Text)

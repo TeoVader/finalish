@@ -2,6 +2,7 @@ package dev.finalish.ui.browser
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.finalish.R
 import dev.finalish.core.data.AppSettings
@@ -62,7 +66,7 @@ fun AppearanceSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
     ) {
         androidx.activity.compose.BackHandler(page != ViewPage.Main) { page = ViewPage.Main }
         androidx.compose.animation.AnimatedContent(
@@ -93,12 +97,8 @@ fun AppearanceSheet(
                         )
                         fileFields.forEach { f ->
                             val on = f.name in settings.cardFields
-                            OptionRow(f.name) {
-                                Switch(
-                                    checked = on,
-                                    onCheckedChange = { v -> onChange { s -> s.copy(cardFields = if (v) s.cardFields + f.name else s.cardFields - f.name) } },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
-                                )
+                            SwitchOptionRow(f.name, checked = on) { v ->
+                                onChange { s -> s.copy(cardFields = if (v) s.cardFields + f.name else s.cardFields - f.name) }
                             }
                         }
                     }
@@ -158,12 +158,8 @@ private fun MainPage(
         val twoLines = pluralStringResource(R.plurals.browser_title_lines, 2, 2)
         Segmented(listOf(1, 2), settings.titleLines, { if (it > 1) twoLines else oneLine }) { v -> onChange { it.copy(titleLines = v) } }
     }
-    OptionRow(stringResource(R.string.browser_show_card_info)) {
-        Switch(
-            checked = settings.showCardInfo,
-            onCheckedChange = { v -> onChange { it.copy(showCardInfo = v) } },
-            colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
-        )
+    SwitchOptionRow(stringResource(R.string.browser_show_card_info), checked = settings.showCardInfo) { v ->
+        onChange { it.copy(showCardInfo = v) }
     }
     if (hasFields || settings.cardFields.isNotEmpty()) {
         Row(
@@ -178,21 +174,24 @@ private fun MainPage(
             androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Rounded.ChevronRight, null, tint = Palette.TextTertiary)
         }
     }
-    OptionRow(stringResource(R.string.browser_group_sections)) {
-        Switch(
-            checked = settings.groupSections,
-            onCheckedChange = { v -> onChange { it.copy(groupSections = v) } },
-            colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
-        )
+    SwitchOptionRow(stringResource(R.string.browser_group_sections), checked = settings.groupSections) { v ->
+        onChange { it.copy(groupSections = v) }
     }
-    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(value = settings.flattenFolders, role = Role.Switch, onValueChange = { v -> onChange { it.copy(flattenFolders = v) } })
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         Column(Modifier.weight(1f)) {
             Text(stringResource(R.string.browser_flatten_folders), style = MaterialTheme.typography.bodyLarge)
             Text(stringResource(R.string.browser_flatten_folders_hint), style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
         }
         Switch(
             checked = settings.flattenFolders,
-            onCheckedChange = { v -> onChange { it.copy(flattenFolders = v) } },
+            onCheckedChange = null,
             colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
         )
     }
@@ -215,6 +214,7 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
         modifier = Modifier
             .clip(RoundedCornerShape(50))
             .background(if (on) Palette.Accent else Palette.Surface3)
+            .semantics { selectedSemantic = on }
             .pressable(onClick, scaleTo = 0.94f)
             .padding(horizontal = 14.dp, vertical = 8.dp),
     )
@@ -250,6 +250,25 @@ private fun OptionRow(label: String, control: @Composable () -> Unit) {
     ) {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         control()
+    }
+}
+
+@Composable
+private fun SwitchOptionRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
+        )
     }
 }
 

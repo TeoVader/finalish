@@ -206,23 +206,15 @@
     <string name="viewer_zoom_fill">Rellenar</string>
     <string name="viewer_zoom_actual" formatted="false">100%</string>
     <string name="viewer_guide_off">No</string>
-    <string name="viewer_guide_safe">Seguras</string>
     <string name="viewer_quality_original">Original</string>
     <string name="viewer_quality_auto">Automática</string>
     <string name="viewer_quality_currently">Actualmente %1$s</string>
     <string name="viewer_quality_source_file">Archivo de origen</string>
-    <string name="viewer_opt_comment_markers">Marcadores de comentarios</string>
     <string name="viewer_opt_quality">Calidad</string>
     <string name="viewer_opt_guides">Guías</string>
     <string name="viewer_opt_zoom">Zoom</string>
-    <string name="viewer_opt_view_on_asset">Guías y superposiciones</string>
-    <string name="viewer_opt_download_still">Descargar fotograma</string>
     <string name="viewer_opt_loop">Bucle</string>
     <string name="viewer_opt_mute">Silenciar</string>
-    <string name="viewer_opt_title_safe_80" formatted="false">Zona segura de títulos (80%)</string>
-    <string name="viewer_opt_action_safe_90" formatted="false">Zona segura de acción (90%)</string>
-    <string name="viewer_opt_rule_of_thirds">Regla de los tercios</string>
-    <string name="viewer_opt_annotations">Anotaciones</string>
     <string name="viewer_tools">Herramientas</string>
     <string name="viewer_opt_speed">Velocidad</string>
     <string name="viewer_opt_pip">PiP</string>
@@ -350,4 +342,15 @@
 
     <string name="viewer_audio_channels">%1$d can.</string>
     <string name="viewer_audio_bit_depth">%1$d bits</string>
+
+    <string name="viewer_timeline_scrubber">Línea de tiempo de reproducción</string>
+    <string name="viewer_compare_wipe_handle">Divisor de comparación</string>
+    <string name="viewer_previous_comment">Comentario anterior</string>
+    <string name="viewer_next_comment">Siguiente comentario</string>
+    <string name="viewer_color_red">Rojo</string>
+    <string name="viewer_color_yellow">Amarillo</string>
+    <string name="viewer_color_green">Verde</string>
+    <string name="viewer_color_blue">Azul</string>
+    <string name="viewer_color_purple">Morado</string>
+    <string name="viewer_color_white">Blanco</string>
 </resources>

@@ -12,6 +12,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -30,15 +32,11 @@ import androidx.compose.material.icons.automirrored.rounded.CompareArrows
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material.icons.rounded.CropFree
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayCircleOutline
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.PictureInPictureAlt
-import androidx.compose.material.icons.automirrored.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.ZoomIn
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -64,7 +62,11 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.res.stringResource
@@ -134,7 +136,10 @@ fun qualityLadder(renditions: List<Rendition>): List<Rendition> =
             .sortedByDescending { it.height }
             .distinctBy { it.height }
 
-private enum class Page { Main, Legacy, Quality, Guides, Zoom, View }
+private enum class Page { Main, Quality, Zoom }
+
+/** Shared playback speed ladder used by both [TransportBar] and [PlaybackOptionsSheet]. */
+internal val PLAYBACK_SPEEDS = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 /** Live player controls the Tools sheet drives directly. */
 @Immutable
@@ -179,7 +184,7 @@ fun PlaybackOptionsSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        containerColor = Palette.Surface2,
+        containerColor = Palette.Surface1,
         dragHandle = null,
     ) {
         // The sheet never shrinks while paging: a shorter sub-page would make it jump down
@@ -212,28 +217,6 @@ fun PlaybackOptionsSheet(
                         onPage = { page = it },
                         onStill = { onDownloadStill(); onDismiss() },
                     )
-                    Page.Legacy -> if (file.kind != dev.finalish.core.model.MediaKind.Video) {
-                        ToggleRow(stringResource(R.string.viewer_opt_comment_markers), options.showMarkers, Icons.Rounded.Visibility) { onOptions(options.copy(showMarkers = it)) }
-                    } else {
-                        if (!offline) {
-                            MenuRow(
-                                Icons.Rounded.PlayCircleOutline, stringResource(R.string.viewer_opt_quality),
-                                value = qualityValue(quality, playing),
-                                chevron = true,
-                            ) { page = Page.Quality }
-                            HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 4.dp))
-                        }
-                        MenuRow(Icons.Rounded.CropFree, stringResource(R.string.viewer_opt_guides), value = guideValue(options), chevron = true) { page = Page.Guides }
-                        MenuRow(Icons.Rounded.ZoomIn, stringResource(R.string.viewer_opt_zoom), value = stringResource(options.zoom.labelRes), chevron = true) { page = Page.Zoom }
-                        MenuRow(Icons.Rounded.Visibility, stringResource(R.string.viewer_opt_view_on_asset), chevron = true) { page = Page.View }
-                        HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 4.dp))
-                        if (canDownload) MenuRow(Icons.Rounded.Image, stringResource(R.string.viewer_opt_download_still)) { onDownloadStill(); onDismiss() }
-                        extraToggles?.let { t ->
-                            HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 4.dp))
-                            ToggleRow(stringResource(R.string.viewer_opt_loop), t.loop, Icons.Rounded.Repeat, t.onLoop)
-                            ToggleRow(stringResource(R.string.viewer_opt_mute), t.muted, Icons.AutoMirrored.Rounded.VolumeOff, t.onMute)
-                        }
-                    }
                     Page.Quality -> {
                         SubHeader(stringResource(R.string.viewer_opt_quality)) { page = Page.Main }
                         CheckRow(
@@ -249,26 +232,11 @@ fun PlaybackOptionsSheet(
                             ) { onQuality(r.quality); page = Page.Main }
                         }
                     }
-                    Page.Guides -> {
-                        SubHeader(stringResource(R.string.viewer_opt_guides)) { page = Page.Main }
-                        Guide.entries.forEach { g ->
-                            CheckRow(g.displayLabel(), checked = options.guide == g) { onOptions(options.copy(guide = g)) }
-                        }
-                        HorizontalDivider(color = Palette.Hairline, modifier = Modifier.padding(vertical = 4.dp))
-                        ToggleRow(stringResource(R.string.viewer_opt_title_safe_80), options.titleSafe) { onOptions(options.copy(titleSafe = it)) }
-                        ToggleRow(stringResource(R.string.viewer_opt_action_safe_90), options.actionSafe) { onOptions(options.copy(actionSafe = it)) }
-                        ToggleRow(stringResource(R.string.viewer_opt_rule_of_thirds), options.thirds) { onOptions(options.copy(thirds = it)) }
-                    }
                     Page.Zoom -> {
                         SubHeader(stringResource(R.string.viewer_opt_zoom)) { page = Page.Main }
                         ZoomMode.entries.forEach { z ->
                             CheckRow(stringResource(z.labelRes), checked = options.zoom == z) { onOptions(options.copy(zoom = z)); page = Page.Main }
                         }
-                    }
-                    Page.View -> {
-                        SubHeader(stringResource(R.string.viewer_opt_view_on_asset)) { page = Page.Main }
-                        ToggleRow(stringResource(R.string.viewer_opt_annotations), options.showAnnotations) { onOptions(options.copy(showAnnotations = it)) }
-                        ToggleRow(stringResource(R.string.viewer_opt_comment_markers), options.showMarkers) { onOptions(options.copy(showMarkers = it)) }
                     }
                 }
             }
@@ -304,30 +272,39 @@ private fun ToolsMain(
         }
         if (controls != null) {
             SectionLabel(stringResource(R.string.viewer_opt_speed))
-            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface3).padding(4.dp)) {
-                listOf(0.25f, 0.5f, 1f, 1.5f, 2f).forEach { sp ->
-                    val on = controls.speed == sp
-                    Box(
-                        Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp))
-                            .background(if (on) Palette.Text else Color.Transparent)
-                            .pressable({ controls.onSpeed(sp) }, scaleTo = 0.94f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Text(
-                            (if (sp % 1f == 0f) "${sp.toInt()}" else "$sp") + "\u00d7",
-                            style = dev.finalish.ui.theme.TimecodeStyle.copy(fontWeight = FontWeight.SemiBold),
-                            color = if (on) Palette.Ink else Palette.TextSecondary,
-                        )
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Palette.Surface3).padding(4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                PLAYBACK_SPEEDS.chunked(4).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        row.forEach { sp ->
+                            val on = controls.speed == sp
+                            Box(
+                                Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp))
+                                    .background(if (on) Palette.Text else Color.Transparent)
+                                    .semantics { selected = on }
+                                    .pressable({ controls.onSpeed(sp) }, scaleTo = 0.94f),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    (if (sp % 1f == 0f) "${sp.toInt()}" else "$sp") + "\u00d7",
+                                    style = dev.finalish.ui.theme.TimecodeStyle.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (on) Palette.Ink else Palette.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
         if (video && !canDownload) {
-            Text(stringResource(R.string.viewer_msg_downloads_disabled))
+            DownloadsDisabledNote(containerColor = Palette.Surface2)
         }
         val tiles = buildList {
             if (video) {
-                add(Tile(stringResource(R.string.viewer_opt_guides), Icons.Rounded.CropFree, options.anyGuide) { onPage(Page.Guides) })
                 add(Tile(stringResource(R.string.viewer_opt_zoom), Icons.Rounded.ZoomIn, options.zoom != ZoomMode.Fit) { onPage(Page.Zoom) })
             }
             controls?.let { c ->
@@ -381,7 +358,9 @@ private fun GuideChip(label: String, on: Boolean, modifier: Modifier = Modifier,
         color = if (on) Palette.OnAccent else Palette.TextSecondary,
         textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         modifier = modifier.clip(RoundedCornerShape(50)).background(if (on) Palette.Accent else Palette.Surface3)
+            .semantics { selected = on }
             .pressable(onClick, scaleTo = 0.94f).padding(horizontal = 8.dp, vertical = 9.dp),
     )
 }
@@ -395,12 +374,19 @@ private fun ToolTile(t: Tile, modifier: Modifier) {
             .height(84.dp)
             .clip(RoundedCornerShape(18.dp))
             .background(if (t.active) Palette.Accent else Palette.Surface3)
+            .semantics { selected = t.active }
             .pressable(t.onClick, scaleTo = 0.95f)
             .padding(12.dp),
-        verticalArrangement = androidx.compose.foundation.layout.Arrangement.SpaceBetween,
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Icon(t.icon, null, tint = if (t.active) Palette.OnAccent else Palette.TextSecondary, modifier = Modifier.size(20.dp))
-        Text(t.label, style = MaterialTheme.typography.labelLarge, color = if (t.active) Palette.OnAccent else Palette.Text, maxLines = 1)
+        Text(
+            t.label,
+            style = MaterialTheme.typography.labelLarge,
+            color = if (t.active) Palette.OnAccent else Palette.Text,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -414,13 +400,6 @@ private fun qualityValue(q: PlaybackQuality, playing: String?): String = when (q
     PlaybackQuality.Auto -> listOfNotNull(stringResource(R.string.viewer_quality_auto), playing).joinToString(" · ")
     PlaybackQuality.Original -> listOfNotNull(stringResource(R.string.viewer_quality_original), playing).joinToString(" · ")
     else -> playing ?: q.label
-}
-
-@Composable
-private fun guideValue(o: ViewOptions): String = when {
-    o.guide == Guide.Off && (o.titleSafe || o.actionSafe) -> stringResource(R.string.viewer_guide_safe)
-    o.guide == Guide.Off && o.thirds -> stringResource(R.string.viewer_opt_thirds)
-    else -> o.guide.displayLabel()
 }
 
 @Composable
@@ -485,7 +464,10 @@ private fun CheckRow(label: String, checked: Boolean, badge: String? = null, det
 @Composable
 private fun ToggleRow(label: String, checked: Boolean, icon: ImageVector? = null, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .toggleable(value = checked, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 20.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
@@ -494,7 +476,7 @@ private fun ToggleRow(label: String, checked: Boolean, icon: ImageVector? = null
         }
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
         Switch(
-            checked = checked, onCheckedChange = onChange,
+            checked = checked, onCheckedChange = null,
             colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
         )
     }
@@ -507,7 +489,7 @@ fun ResolutionBadge(text: String, modifier: Modifier = Modifier) {
         text,
         fontSize = 9.sp,
         fontWeight = FontWeight.Bold,
-        color = Color.White,
+        color = Palette.OnAccent,
         modifier = modifier
             .clip(RoundedCornerShape(50))
             .background(Palette.Accent)

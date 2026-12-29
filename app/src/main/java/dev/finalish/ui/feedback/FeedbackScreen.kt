@@ -47,6 +47,8 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
@@ -111,6 +113,7 @@ fun FeedbackScreen(initialKind: FeedbackKind, accountId: String?, onBack: () -> 
     val store = container.feedback
     val reports by store.reports.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val snackbar = remember { SnackbarHostState() }
 
     var kind by rememberSaveable { mutableStateOf(initialKind) }
     var viewLogs by remember { mutableStateOf(false) }
@@ -183,7 +186,8 @@ fun FeedbackScreen(initialKind: FeedbackKind, accountId: String?, onBack: () -> 
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 // Saving failed (e.g. storage full): keep what was written and say so.
-                android.widget.Toast.makeText(context, res.getString(R.string.feedback_save_failed, e.userMessage(context)), android.widget.Toast.LENGTH_LONG).show()
+                snackbar.currentSnackbarData?.dismiss()
+                snackbar.showSnackbar(res.getString(R.string.feedback_save_failed, e.userMessage(context)))
             } finally {
                 sending = false
             }
@@ -219,13 +223,15 @@ fun FeedbackScreen(initialKind: FeedbackKind, accountId: String?, onBack: () -> 
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Palette.Ink)) {
+    Box(Modifier.fillMaxSize().background(Palette.Ink)) {
+    Column(Modifier.fillMaxSize()) {
         val viaShake = remember { dev.finalish.core.feedback.FeedbackLauncher.viaShake }
         SimpleTopBar(stringResource(R.string.feedback_title), if (viaShake) stringResource(R.string.feedback_subtitle_shake) else stringResource(R.string.feedback_subtitle), onBack)
         Column(
             Modifier
                 .weight(1f)
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
@@ -399,6 +405,8 @@ fun FeedbackScreen(initialKind: FeedbackKind, accountId: String?, onBack: () -> 
                 }
             }
         }
+    }
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().imePadding())
     }
 }
 

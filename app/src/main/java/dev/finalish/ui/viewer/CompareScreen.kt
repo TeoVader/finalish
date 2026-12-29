@@ -18,17 +18,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -81,6 +86,12 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -726,7 +737,12 @@ fun CompareScreen(
             .onKeyEvent(onKey),
     ) {
         Row(
-            Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
+            Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .height(56.dp)
+                .padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.viewer_back)) }
@@ -849,7 +865,7 @@ fun CompareScreen(
                             clipRect(right = size.width * split) { this@drawWithContent.drawContent() }
                         },
                     )
-                    WipeHandle { split }
+                    WipeHandle(fraction = { split }, onSplit = { split = it })
                     Label(numbers.first, a, Modifier.align(Alignment.TopStart).padding(12.dp), fallback = "A")
                     Label(numbers.second, b, Modifier.align(Alignment.TopEnd).padding(12.dp), fallback = "B", end = true)
                     if (zoomScale > 1.01f) {
@@ -931,7 +947,12 @@ fun CompareScreen(
 
         val maxDuration = vm.maxDurationMs()
         if (isAudio) {
-            Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Column(
+                Modifier
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
                 SyncOffsetBar(
                     isVideo = false,
                     offsetFrames = state.offsetFrames,
@@ -969,7 +990,12 @@ fun CompareScreen(
             }
         }
         if (isVideo) {
-            Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Column(
+                Modifier
+                    .navigationBarsPadding()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
                 SyncOffsetBar(
                     isVideo = true,
                     offsetFrames = state.offsetFrames,
@@ -1155,10 +1181,13 @@ private fun AudioTakes(
             val (version, offlinePath) = meta
             val on = listening == i
             val waveState = rememberWaveformState(file, offlinePath = offlinePath)
+            val reducedMotion = dev.finalish.ui.theme.LocalReducedMotion.current
             var phase by remember { mutableFloatStateOf(0f) }
             val loading = waveState is WaveformState.Loading
-            LaunchedEffect(loading) {
-                while (loading) { withFrameMillis { phase = it / 300f } }
+            LaunchedEffect(loading, reducedMotion) {
+                if (loading && !reducedMotion) {
+                    while (true) { withFrameMillis { phase = it / 300f } }
+                }
             }
             Column(
                 Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))
@@ -1209,8 +1238,22 @@ private fun AudioTakes(
 }
 
 @Composable
-private fun WipeHandle(fraction: () -> Float) {
-    Box(Modifier.fillMaxSize()) {
+private fun WipeHandle(fraction: () -> Float, onSplit: (Float) -> Unit) {
+    val handleDesc = stringResource(R.string.viewer_compare_wipe_handle)
+    Box(
+        Modifier
+            .fillMaxSize()
+            .semantics {
+                val f = fraction().coerceIn(0f, 1f)
+                contentDescription = handleDesc
+                progressBarRangeInfo = ProgressBarRangeInfo(f, 0f..1f)
+                stateDescription = "${(f * 100).roundToInt()}%"
+                setProgress { target ->
+                    onSplit(target.coerceIn(0f, 1f))
+                    true
+                }
+            },
+    ) {
         Canvas(Modifier.fillMaxSize()) {
             val x = size.width * fraction()
             drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())

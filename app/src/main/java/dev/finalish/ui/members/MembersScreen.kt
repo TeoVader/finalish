@@ -17,10 +17,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -349,7 +353,9 @@ fun MembersScreen(
                         repeat(5) { Box(Modifier.fillMaxWidth().height(52.dp).shimmer(RoundedCornerShape(14.dp))) }
                     }
                     2 -> EmptyState(Icons.Rounded.PersonAdd, stringResource(R.string.members_no_members_title), if (canManage) stringResource(R.string.members_group_empty_body) else null)
-                    else -> LazyColumn(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
+                    else -> {
+                        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp + navBottom)) {
                         if (groups.isNotEmpty()) {
                             item(key = "groups-h") {
                                 Text(
@@ -382,6 +388,7 @@ fun MembersScreen(
                                 style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                             )
+                        }
                         }
                     }
             
@@ -533,7 +540,7 @@ private fun AddMemberSheet(scope: String, state: MembersUiState, onEvent: (Membe
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Surface1,
     ) {
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(Modifier.navigationBarsPadding().imePadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
             Text(stringResource(R.string.members_add_member), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
             OutlinedTextField(
                 value = query, onValueChange = { query = it },

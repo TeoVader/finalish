@@ -14,16 +14,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +37,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -195,7 +201,7 @@ internal fun WatermarkTemplateEditorContent(
         }
 
         Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-            Section(stringResource(R.string.shares_template_position), Modifier.width(132.dp)) {
+            Section(stringResource(R.string.shares_template_position), Modifier.width(152.dp)) {
                 PositionGrid(draft.position) { onChange(draft.copy(position = it)) }
             }
             Section(stringResource(R.string.shares_template_size), Modifier.weight(1f)) {
@@ -258,20 +264,36 @@ private fun Chip(label: String, on: Boolean, onClick: () -> Unit) {
     )
 }
 
+@Composable
+private fun positionLabel(position: String): String = stringResource(
+    when (position) {
+        "top_left" -> R.string.shares_pos_top_left
+        "top_center" -> R.string.shares_pos_top_center
+        "top_right" -> R.string.shares_pos_top_right
+        "middle_left" -> R.string.shares_pos_middle_left
+        "middle_center" -> R.string.shares_pos_middle_center
+        "middle_right" -> R.string.shares_pos_middle_right
+        "bottom_left" -> R.string.shares_pos_bottom_left
+        "bottom_center" -> R.string.shares_pos_bottom_center
+        "bottom_right" -> R.string.shares_pos_bottom_right
+        else -> R.string.shares_pos_middle_center
+    },
+)
+
 /** The frame as a 3×3 grid: tap where the text goes. */
 @Composable
 private fun PositionGrid(selected: String?, onPick: (String) -> Unit) {
     Column(
-        Modifier.fillMaxWidth().aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp)).background(Palette.Surface3).padding(4.dp),
+        Modifier.fillMaxWidth().height(144.dp).clip(RoundedCornerShape(10.dp)).background(Palette.Surface3).padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         WatermarkDraft.POSITIONS.chunked(3).forEach { row ->
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 row.forEach { p ->
                     val on = p == selected
-                    val label = p.replace('_', ' ')
+                    val label = positionLabel(p)
                     Box(
-                        Modifier.weight(1f).fillMaxWidth().aspectRatio(1.6f, matchHeightConstraintsFirst = true)
+                        Modifier.weight(1f).height(44.dp)
                             .clip(RoundedCornerShape(6.dp))
                             .background(if (on) Palette.Accent else Palette.Surface2)
                             .border(1.dp, if (on) Palette.AccentBright else Palette.Hairline, RoundedCornerShape(6.dp))
@@ -283,4 +305,118 @@ private fun PositionGrid(selected: String?, onPick: (String) -> Unit) {
         }
     }
     Spacer(Modifier.height(2.dp))
+}
+
+/**
+ * Direct manager for the account's session watermark templates (opened from Settings › Account).
+ * Lists existing templates for editing and lets the user create a new template.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun WatermarkTemplatesManagerSheet(
+    accountId: String,
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val res = androidx.compose.ui.platform.LocalResources.current
+    val repo = remember { dev.finalish.FinalishApp.container(context).repository }
+    var templates by remember { mutableStateOf<List<WatermarkTemplate>?>(null) }
+    var editing by remember { mutableStateOf<WatermarkTemplate?>(null) }
+    var creating by remember { mutableStateOf(false) }
+
+    LaunchedEffect(accountId) {
+        templates = runCatching { repo.watermarkTemplates(accountId) }.getOrDefault(emptyList())
+    }
+
+    ModalBottomSheet(
+        modifier = Modifier.offset(x = dev.finalish.ui.components.LocalSideBarWidth.current / 2),
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Palette.Surface1,
+    ) {
+        Column(
+            Modifier
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(bottom = 16.dp),
+        ) {
+            Text(
+                stringResource(R.string.settings_watermark_templates),
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+            )
+            Text(
+                stringResource(R.string.shares_watermark_template_intro),
+                style = MaterialTheme.typography.bodySmall,
+                color = Palette.TextTertiary,
+                modifier = Modifier.padding(horizontal = 20.dp).padding(bottom = 8.dp),
+            )
+            val untitled = stringResource(R.string.shares_untitled_template)
+            when (val list = templates) {
+                null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
+                }
+                else -> {
+                    if (list.isEmpty()) {
+                        Text(
+                            stringResource(R.string.shares_no_templates),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Palette.TextTertiary,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp),
+                        )
+                    } else {
+                        list.forEach { t ->
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .pressable({ editing = t }, scaleTo = 0.99f)
+                                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(t.name.ifBlank { untitled }, style = MaterialTheme.typography.bodyLarge)
+                                    val detail = t.summary(context)
+                                    if (detail.isNotBlank()) {
+                                        Text(detail, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
+                                    }
+                                }
+                                Box(
+                                    Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).pressable({ editing = t }, scaleTo = 0.9f),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(Icons.Rounded.Edit, stringResource(R.string.shares_edit_template), tint = Palette.TextTertiary, modifier = Modifier.size(20.dp))
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .pressable({ creating = true }, scaleTo = 0.99f)
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Rounded.Add, null, tint = Palette.AccentBright, modifier = Modifier.size(20.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(stringResource(R.string.shares_new_template), style = MaterialTheme.typography.bodyLarge, color = Palette.AccentBright)
+                    }
+                }
+            }
+        }
+    }
+
+    if (creating || editing != null) {
+        WatermarkTemplateEditorSheet(
+            accountId = accountId,
+            template = editing,
+            onSaved = { saved ->
+                editing = null
+                creating = false
+                templates = templates.orEmpty().filterNot { it.id == saved.id }.plus(saved).sortedBy { it.name.lowercase() }
+                onMessage(res.getString(R.string.shares_template_saved, saved.name))
+            },
+            onDismiss = { editing = null; creating = false },
+        )
+    }
 }

@@ -139,15 +139,44 @@ fun AppNav(
 
     val account = state.accountId.orEmpty()
     val appContainer = dev.finalish.FinalishApp.container(androidx.compose.ui.platform.LocalContext.current)
-    fun openAsset(a: Asset, projectId: String = a.projectId, root: String = "", projectName: String = "") {
-        if (a.isFolder) nav.navigate(FolderRoute(projectId, root.ifBlank { a.id }, a.id, a.name, projectName = projectName))
-        else {
+    fun openAsset(
+        a: Asset,
+        projectId: String = a.projectId,
+        root: String = "",
+        projectName: String = "",
+        trail: List<FolderCrumb> = emptyList(),
+    ) {
+        if (a.isFolder) {
+            val nextTrail = if (trail.isNotEmpty()) {
+                if (trail.lastOrNull()?.id == a.id) trail else trail + FolderCrumb(a.id, a.name)
+            } else emptyList()
+            nav.navigate(
+                FolderRoute(
+                    projectId = projectId,
+                    rootFolderId = root.ifBlank { a.id },
+                    folderId = a.id,
+                    title = a.name,
+                    projectName = projectName,
+                    trail = encodeFolderTrail(nextTrail),
+                ),
+            )
+        } else {
             // The viewer starts from the card's data, so its stage exists on the first frame.
             appContainer.repository.stash(a)
             nav.navigate(ViewerRoute(a.id, a.type, folderId = a.parentId))
         }
     }
-    fun openProject(p: Project) = nav.navigate(FolderRoute(p.id, p.rootFolderId, p.rootFolderId, p.name, isProjectRoot = true, projectName = p.name))
+    fun openProject(p: Project) = nav.navigate(
+        FolderRoute(
+            projectId = p.id,
+            rootFolderId = p.rootFolderId,
+            folderId = p.rootFolderId,
+            title = p.name,
+            isProjectRoot = true,
+            projectName = p.name,
+            trail = encodeFolderTrail(listOf(FolderCrumb(p.rootFolderId, p.name))),
+        ),
+    )
 
     // Feedback can be requested from anywhere (shake, menus): open the reporter.
     LaunchedEffect(nav) {
@@ -228,6 +257,16 @@ fun AppNav(
         }
         composable<FolderRoute> { entry ->
             val r = entry.toRoute<FolderRoute>()
+            val resolvedProjectName = r.projectName.ifBlank { if (r.isProjectRoot) r.title else "" }
+            val breadcrumbs = remember(r.trail, r.rootFolderId, r.folderId, r.title, resolvedProjectName, r.isProjectRoot) {
+                val decoded = decodeFolderTrail(r.trail)
+                when {
+                    decoded.isNotEmpty() -> decoded
+                    r.isProjectRoot -> listOf(FolderCrumb(r.rootFolderId, r.title))
+                    resolvedProjectName.isNotBlank() -> listOf(FolderCrumb(r.rootFolderId, resolvedProjectName), FolderCrumb(r.folderId, r.title))
+                    else -> emptyList()
+                }
+            }
             androidx.compose.runtime.CompositionLocalProvider(LocalNavAnimatedScope provides this) {
             FolderScreen(
                 accountId = account,
@@ -236,11 +275,31 @@ fun AppNav(
                 folderId = r.folderId,
                 title = r.title,
                 onBack = { nav.popBackStack() },
-                onOpenFolder = { openAsset(it, r.projectId, r.rootFolderId, projectName = r.projectName.ifBlank { if (r.isProjectRoot) r.title else "" }) },
+                onOpenFolder = { openAsset(it, r.projectId, r.rootFolderId, projectName = resolvedProjectName, trail = breadcrumbs) },
                 onOpenAsset = { openAsset(it, r.projectId, r.rootFolderId) },
                 isProjectRoot = r.isProjectRoot,
                 focusId = r.focusId,
-                projectName = r.projectName.ifBlank { if (r.isProjectRoot) r.title else "" },
+                projectName = resolvedProjectName,
+                breadcrumbs = breadcrumbs,
+                onNavigateToCrumb = { crumb ->
+                    if (crumb.id != r.folderId) {
+                        val idx = breadcrumbs.indexOfFirst { it.id == crumb.id }
+                        val targetTrail = if (idx >= 0) breadcrumbs.take(idx + 1) else listOf(crumb)
+                        val isRoot = crumb.id == r.rootFolderId
+                        val targetRoute = FolderRoute(
+                            projectId = r.projectId,
+                            rootFolderId = r.rootFolderId,
+                            folderId = crumb.id,
+                            title = crumb.name,
+                            isProjectRoot = isRoot,
+                            projectName = resolvedProjectName.ifBlank { if (isRoot) crumb.name else "" },
+                            trail = encodeFolderTrail(targetTrail),
+                        )
+                        if (!nav.popBackStack(targetRoute, inclusive = false)) {
+                            nav.navigate(targetRoute)
+                        }
+                    }
+                },
                 onOpenShares = { name -> nav.navigate(SharesRoute(r.projectId, name)) },
                 onOpenMembers = { name -> nav.navigate(MembersRoute("projects", r.projectId, name)) },
                 onOpenTrash = { name -> nav.navigate(TrashRoute(r.projectId, name)) },

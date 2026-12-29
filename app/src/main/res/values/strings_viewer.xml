@@ -203,23 +203,15 @@
     <string name="viewer_zoom_fill">Fill</string>
     <string name="viewer_zoom_actual" formatted="false">100%</string>
     <string name="viewer_guide_off">Off</string>
-    <string name="viewer_guide_safe">Safe</string>
     <string name="viewer_quality_original">Original</string>
     <string name="viewer_quality_auto">Auto</string>
     <string name="viewer_quality_currently">Currently %1$s</string>
     <string name="viewer_quality_source_file">Source file</string>
-    <string name="viewer_opt_comment_markers">Comment markers</string>
     <string name="viewer_opt_quality">Quality</string>
     <string name="viewer_opt_guides">Guides</string>
     <string name="viewer_opt_zoom">Zoom</string>
-    <string name="viewer_opt_view_on_asset">Overlays &amp; guides</string>
-    <string name="viewer_opt_download_still">Download Still</string>
     <string name="viewer_opt_loop">Loop</string>
     <string name="viewer_opt_mute">Mute</string>
-    <string name="viewer_opt_title_safe_80" formatted="false">Title safe (80%)</string>
-    <string name="viewer_opt_action_safe_90" formatted="false">Action safe (90%)</string>
-    <string name="viewer_opt_rule_of_thirds">Rule of thirds</string>
-    <string name="viewer_opt_annotations">Annotations</string>
     <string name="viewer_tools">Tools</string>
     <string name="viewer_opt_speed">Speed</string>
     <string name="viewer_opt_pip">PiP</string>
@@ -342,4 +334,15 @@
 
     <string name="viewer_audio_channels">%1$d ch</string>
     <string name="viewer_audio_bit_depth">%1$d-bit</string>
+
+    <string name="viewer_timeline_scrubber">Playback timeline</string>
+    <string name="viewer_compare_wipe_handle">Comparison wipe divider</string>
+    <string name="viewer_previous_comment">Previous comment</string>
+    <string name="viewer_next_comment">Next comment</string>
+    <string name="viewer_color_red">Red</string>
+    <string name="viewer_color_yellow">Yellow</string>
+    <string name="viewer_color_green">Green</string>
+    <string name="viewer_color_blue">Blue</string>
+    <string name="viewer_color_purple">Purple</string>
+    <string name="viewer_color_white">White</string>
 </resources>

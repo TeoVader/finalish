@@ -479,4 +479,7 @@
     </plurals>
     <string name="notifications_mention_multi">%1$s mentioned you on %2$s</string>
     <string name="notifications_link_opened_by_multi">%1$s opened your link %2$s</string>
+
+    <string name="notifications_state_unread">Unread</string>
+    <string name="notifications_state_read">Read</string>
 </resources>

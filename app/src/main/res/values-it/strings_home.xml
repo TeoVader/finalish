@@ -390,4 +390,10 @@
     <string name="feedback_device_net_cellular">Rete mobile</string>
     <string name="feedback_device_net_other">Altro</string>
     <string name="feedback_device_value_unknown">Sconosciuta</string>
+
+    <string name="settings_cache_cleared">Cache svuotata</string>
+    <string name="settings_watermark_templates">Modelli filigrana</string>
+    <string name="home_switch_account">Cambia account</string>
+    <string name="common_rate_star">Valuta %1$d su %2$d</string>
+    <string name="common_clear_rating">Rimuovi valutazione</string>
 </resources>

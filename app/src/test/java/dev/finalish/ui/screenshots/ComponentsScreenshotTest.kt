@@ -32,8 +32,12 @@ import dev.finalish.ui.components.TransferProgress
 import dev.finalish.ui.login.AdobeLinkHelpContent
 import dev.finalish.ui.login.AdobeLinkHelpRow
 import dev.finalish.ui.onboarding.BrandLockup
+import dev.finalish.ui.theme.AccentTheme
+import dev.finalish.ui.theme.ApplyThemeSettings
 import dev.finalish.ui.theme.FinalishTheme
 import dev.finalish.ui.theme.Palette
+import dev.finalish.ui.theme.ThemeState
+import org.junit.After
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +56,15 @@ import org.robolectric.annotation.GraphicsMode
 class ComponentsScreenshotTest {
 
     @get:Rule val compose = createComposeRule()
+
+    @After
+    fun resetThemeState() {
+        ThemeState.accent = AccentTheme.Glicine.color
+        ThemeState.accentLight = AccentTheme.Glicine.light
+        ThemeState.accentTint = AccentTheme.Glicine.tint
+        ThemeState.onAccent = androidx.compose.ui.graphics.Color(0xFF0B0A0E)
+        ThemeState.pureBlack = false
+    }
 
     private fun snap(name: String, content: @androidx.compose.runtime.Composable () -> Unit) {
         compose.mainClock.autoAdvance = false // freeze infinite animations (wave, shimmer)
@@ -127,7 +140,7 @@ class ComponentsScreenshotTest {
 
     @Test fun adobeLinkHelp() = snap("adobe_link_help") {
         AdobeLinkHelpRow(onClick = {})
-        Column(Modifier.padding(top = 16.dp).background(Palette.Surface2).padding(top = 20.dp)) {
+        Column(Modifier.padding(top = 16.dp).background(Palette.Surface1).padding(top = 20.dp)) {
             AdobeLinkHelpContent(email = "noa@example.com", onSignInAgain = {})
         }
     }
@@ -712,5 +725,82 @@ class ComponentsScreenshotTest {
                 lastUsed = "p1", readOnly = setOf("p2"), checking = null, onPick = {},
             )
         }
+    }
+
+    /** DrawToolbar in a narrow 340 dp landscape side panel: tools, colors, undo/redo/clear stay scrollable beside Done. */
+    @Test fun drawToolbarNarrow() = snap("draw_toolbar_narrow") {
+        androidx.compose.foundation.layout.Box(Modifier.width(340.dp)) {
+            dev.finalish.ui.viewer.DrawToolbar(
+                composer = dev.finalish.ui.viewer.ComposerState(
+                    drawing = true,
+                    tool = dev.finalish.ui.viewer.DrawTool.Arrow,
+                    color = Palette.Annotation[1],
+                ),
+                onTool = {},
+                onColor = {},
+                onUndo = {},
+                onRedo = {},
+                onClearShapes = {},
+                onDone = {},
+            )
+        }
+    }
+
+    /** Mono accent + OLED Pure Black: verifies Palette.OnAccent contrast across badges, VersionsPanel and FloatingNav. */
+    @Test fun monoOledContrast() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            ApplyThemeSettings(accent = AccentTheme.Mono.name, dynamic = false, pureBlack = true)
+            FinalishTheme {
+                Column(
+                    Modifier.fillMaxSize().background(Palette.Ink).statusBarsPadding().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        dev.finalish.ui.browser.VersionBadge(count = 3)
+                        dev.finalish.ui.viewer.ResolutionBadge("4K")
+                        dev.finalish.ui.home.AccountBadge(dev.finalish.core.model.Account(id = "a1", displayName = "Mosswood Pictures"), 32.dp)
+                    }
+                    val me = User(id = "u", name = "Noa Lindqvist")
+                    val versions = listOf(
+                        dev.finalish.core.model.Asset("v1", name = "Spot - Offline.mp4", mediaType = "video/mp4", creator = me),
+                        dev.finalish.core.model.Asset("v2", name = "Spot - Graded.mp4", mediaType = "video/mp4", creator = me),
+                    )
+                    androidx.compose.foundation.layout.Box(Modifier.height(260.dp)) {
+                        dev.finalish.ui.viewer.VersionsPanel(versions, "v2", {}, { _, _ -> })
+                    }
+                    dev.finalish.ui.home.FloatingNav(current = 0, badge = 2, onSelect = {})
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("src/test/screenshots/mono_oled_contrast.png")
+    }
+
+    /** FloatingNav at 200% font scale on a 360 dp phone: active pill caps responsively without clipping right-hand tabs. */
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-night-xxhdpi")
+    fun floatingNavLargeFont() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            val base = androidx.compose.ui.platform.LocalDensity.current
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(base.density, fontScale = 2.0f),
+            ) {
+                FinalishTheme {
+                    Column(
+                        Modifier.fillMaxSize().background(Palette.Ink).statusBarsPadding().padding(horizontal = 8.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+                    ) {
+                        dev.finalish.ui.home.FloatingNav(current = 0, badge = 0, onSelect = {})
+                        dev.finalish.ui.home.FloatingNav(current = 2, badge = 1, onSelect = {})
+                        dev.finalish.ui.home.FloatingNav(current = 3, badge = 0, onSelect = {})
+                    }
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("src/test/screenshots/floating_nav_large_font.png")
     }
 }

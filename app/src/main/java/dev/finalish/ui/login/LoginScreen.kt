@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
@@ -159,11 +160,12 @@ class LoginViewModel(app: Application, private val auth: AuthManager) : AndroidV
         val authorizeUri = auth.buildAuthorizeUri()
         val expectedState = authorizeUri.getQueryParameter("state").orEmpty()
         fun launchTab() {
+            val ink = Palette.Ink.toArgb()
             val tab = CustomTabsIntent.Builder()
                 .setDefaultColorSchemeParams(
                     CustomTabColorSchemeParams.Builder()
-                        .setToolbarColor(0xFF0A0A0E.toInt())
-                        .setNavigationBarColor(0xFF0A0A0E.toInt())
+                        .setToolbarColor(ink)
+                        .setNavigationBarColor(ink)
                         .build(),
                 )
                 .setColorScheme(CustomTabsIntent.COLOR_SCHEME_DARK)
@@ -463,6 +465,7 @@ private fun AuroraBackground(modifier: Modifier) {
         infiniteRepeatable(tween(18_000, easing = LinearEasing), RepeatMode.Restart),
         label = "phase",
     )
+    val accentGlow = Palette.Accent.copy(alpha = 0.6f)
     Canvas(modifier.blur(90.dp)) {
         // Read while drawing only: the blurred canvas redraws, nothing recomposes.
         val phase = if (still) 0.8f else drift.value
@@ -470,7 +473,7 @@ private fun AuroraBackground(modifier: Modifier) {
         val h = size.height
         fun blob(color: Color, cx: Float, cy: Float, r: Float) =
             drawCircle(Brush.radialGradient(listOf(color, Color.Transparent), Offset(cx, cy), r), r, Offset(cx, cy))
-        blob(Color(0x997C6CFF), w * (0.25f + 0.12f * cos(phase)), h * (0.18f + 0.05f * sin(phase)), w * 0.7f)
+        blob(accentGlow, w * (0.25f + 0.12f * cos(phase)), h * (0.18f + 0.05f * sin(phase)), w * 0.7f)
         blob(Color(0x664DA3FF), w * (0.85f + 0.1f * sin(phase * 1.3f)), h * (0.08f + 0.06f * cos(phase)), w * 0.55f)
         blob(Color(0x55FF6BC1), w * (0.6f + 0.15f * cos(phase * 0.7f)), h * (0.42f + 0.05f * sin(phase * 1.1f)), w * 0.45f)
     }

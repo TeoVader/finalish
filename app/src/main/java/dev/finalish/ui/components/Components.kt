@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +76,9 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -479,22 +483,44 @@ fun RatingStars(
     onChange: ((Int) -> Unit)? = null,
 ) {
     val haptics = LocalHapticFeedback.current
-    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(if (onChange != null) 0.dp else 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         for (i in 1..max) {
             val filled = i <= value
-            Icon(
-                if (filled) Icons.Rounded.Star else Icons.Rounded.StarOutline,
-                contentDescription = null,
-                tint = if (filled) Palette.Amber else Palette.TextTertiary,
-                modifier = Modifier
-                    .size(size)
-                    .then(
-                        if (onChange != null) Modifier.clickable {
+            if (onChange != null) {
+                val starDesc = if (value == i) stringResource(R.string.common_clear_rating)
+                else stringResource(R.string.common_rate_star, i, max)
+                Box(
+                    Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .clip(CircleShape)
+                        .clickable(role = Role.Button) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onChange(if (value == i) 0 else i)
-                        } else Modifier,
-                    ),
-            )
+                        }
+                        .semantics {
+                            contentDescription = starDesc
+                            selected = filled
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        if (filled) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                        contentDescription = null,
+                        tint = if (filled) Palette.Amber else Palette.TextTertiary,
+                        modifier = Modifier.size(size),
+                    )
+                }
+            } else {
+                Icon(
+                    if (filled) Icons.Rounded.Star else Icons.Rounded.StarOutline,
+                    contentDescription = null,
+                    tint = if (filled) Palette.Amber else Palette.TextTertiary,
+                    modifier = Modifier.size(size),
+                )
+            }
         }
     }
 }
@@ -750,19 +776,27 @@ fun GlassIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
-    tint: Color = Color.White,
+    tint: Color = Color.Unspecified,
     active: Boolean = false,
 ) {
+    val iconTint = if (tint != Color.Unspecified) tint else if (active) Palette.OnAccent else Color.White
     Box(
         modifier
-            .size(size)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .clip(CircleShape)
-            .background(if (active) Palette.Accent else Color(0x66000000))
-            .border(1.dp, Color(0x1FFFFFFF), CircleShape)
             .pressable(onClick, scaleTo = 0.9f),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, contentDescription, tint = tint, modifier = Modifier.size(size * 0.5f))
+        Box(
+            Modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(if (active) Palette.Accent else Color(0x66000000))
+                .border(1.dp, Color(0x1FFFFFFF), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(icon, contentDescription, tint = iconTint, modifier = Modifier.size(size * 0.5f))
+        }
     }
 }
 

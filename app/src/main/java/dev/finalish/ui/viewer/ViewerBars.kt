@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -20,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
@@ -74,6 +76,8 @@ internal fun ViewerTopBar(
     onMore: () -> Unit,
     onVersions: () -> Unit,
     onStatus: (dev.finalish.core.model.SelectOption?) -> Unit,
+    timedCommentCount: Int = 0,
+    onStepComment: ((Int) -> Unit)? = null,
 ) {
     var statusMenu by remember { mutableStateOf(false) }
     val status = file.statusField
@@ -150,6 +154,32 @@ internal fun ViewerTopBar(
                 }
                 if (state.offlinePath != null) {
                     Text("  " + stringResource(R.string.viewer_action_offline), style = MaterialTheme.typography.labelMedium, color = Palette.Green)
+                }
+            }
+        }
+        if (timedCommentCount > 0 && onStepComment != null) {
+            Row(
+                Modifier
+                    .padding(end = 2.dp)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(Palette.Surface2),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(34.dp, 40.dp).pressable({ onStepComment(-1) }, scaleTo = 0.85f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.viewer_previous_comment), tint = Palette.TextSecondary, modifier = Modifier.size(18.dp))
+                }
+                Icon(Icons.Rounded.ChatBubbleOutline, null, tint = Palette.TextTertiary, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(3.dp))
+                Text("$timedCommentCount", style = MaterialTheme.typography.labelMedium, color = Palette.TextSecondary)
+                Box(
+                    Modifier.size(34.dp, 40.dp).pressable({ onStepComment(1) }, scaleTo = 0.85f),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(Icons.Rounded.ChevronRight, stringResource(R.string.viewer_next_comment), tint = Palette.TextSecondary, modifier = Modifier.size(18.dp))
                 }
             }
         }
@@ -248,7 +278,7 @@ fun TransportBar(
                                 .padding(horizontal = 6.dp, vertical = 8.dp),
                         )
                         DropdownMenu(speedMenu, onDismissRequest = { speedMenu = false }, shape = dev.finalish.ui.theme.MenuShape, containerColor = Palette.Surface3) {
-                            listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f).forEach { sp ->
+                            PLAYBACK_SPEEDS.forEach { sp ->
                                 DropdownMenuItem(
                                     text = { Text(speedLabel(sp)) },
                                     trailingIcon = { if (controller.speed == sp) Icon(Icons.Rounded.Check, null, tint = Palette.Accent) },
@@ -274,16 +304,24 @@ fun TransportBar(
                 ) {
                     // Audio has no frames: skip 5 s instead (mockup).
                     val audio = state.kind == MediaKind.Audio
-                    Icon(
-                        if (audio) Icons.Rounded.Replay5 else Icons.Rounded.ChevronLeft,
-                        if (audio) stringResource(R.string.viewer_back_5_seconds) else stringResource(R.string.viewer_previous_frame), tint = Palette.TextSecondary,
-                        modifier = Modifier.size(32.dp).pressable({
-                            if (audio) controller.seekTo(controller.positionMs - 5_000) else controller.stepFrames(-1, fps)
-                        }, scaleTo = 0.85f).padding(6.dp),
-                    )
+                    Box(
+                        Modifier
+                            .size(width = 40.dp, height = 44.dp)
+                            .pressable({
+                                if (audio) controller.seekTo(controller.positionMs - 5_000) else controller.stepFrames(-1, fps)
+                            }, scaleTo = 0.85f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (audio) Icons.Rounded.Replay5 else Icons.Rounded.ChevronLeft,
+                            if (audio) stringResource(R.string.viewer_back_5_seconds) else stringResource(R.string.viewer_previous_frame),
+                            tint = Palette.TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                     Box {
                         Row(
-                            Modifier.pressable({ timeMenu = true }, scaleTo = 0.96f).padding(vertical = 6.dp),
+                            Modifier.pressable({ timeMenu = true }, scaleTo = 0.96f).padding(vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             LiveText({ timeLabel(controller.positionMs) }, style = TimecodeStyle, color = Palette.Text)
@@ -314,13 +352,21 @@ fun TransportBar(
                             }
                         }
                     }
-                    Icon(
-                        if (audio) Icons.Rounded.Forward5 else Icons.Rounded.ChevronRight,
-                        if (audio) stringResource(R.string.viewer_forward_5_seconds) else stringResource(R.string.viewer_next_frame), tint = Palette.TextSecondary,
-                        modifier = Modifier.size(32.dp).pressable({
-                            if (audio) controller.seekTo(controller.positionMs + 5_000) else controller.stepFrames(1, fps)
-                        }, scaleTo = 0.85f).padding(6.dp),
-                    )
+                    Box(
+                        Modifier
+                            .size(width = 40.dp, height = 44.dp)
+                            .pressable({
+                                if (audio) controller.seekTo(controller.positionMs + 5_000) else controller.stepFrames(1, fps)
+                            }, scaleTo = 0.85f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            if (audio) Icons.Rounded.Forward5 else Icons.Rounded.ChevronRight,
+                            if (audio) stringResource(R.string.viewer_forward_5_seconds) else stringResource(R.string.viewer_next_frame),
+                            tint = Palette.TextSecondary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
                 }
 
                 // Right cluster: settings gear with resolution badge, fullscreen.
@@ -450,7 +496,7 @@ private fun SmallIcon(
 ) {
     Box(
         Modifier
-            .size(36.dp)
+            .sizeIn(minWidth = 42.dp, minHeight = 48.dp)
             .clip(RoundedCornerShape(10.dp))
             .pressable(onClick, scaleTo = 0.85f),
         contentAlignment = Alignment.Center,

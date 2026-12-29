@@ -54,6 +54,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.selected as selectedSemantic
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -542,6 +546,10 @@ fun SearchTab(
                     .clip(RoundedCornerShape(14.dp))
                     .background(if (ui.smart) Palette.AccentContainer else Palette.Surface2)
                     .border(1.dp, if (ui.smart) Palette.Accent else Palette.Hairline, RoundedCornerShape(14.dp))
+                    .semantics {
+                        selectedSemantic = ui.smart
+                        toggleableState = ToggleableState(ui.smart)
+                    }
                     .pressable({ vm.onEvent(SearchEvent.ToggleSmart) }, scaleTo = 0.9f),
                 contentAlignment = Alignment.Center,
             ) {

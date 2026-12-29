@@ -379,4 +379,10 @@
     <string name="feedback_device_net_cellular">Mobilfunk</string>
     <string name="feedback_device_net_other">Sonstige</string>
     <string name="feedback_device_value_unknown">Unbekannt</string>
+
+    <string name="settings_cache_cleared">Cache geleert</string>
+    <string name="settings_watermark_templates">Wasserzeichen-Vorlagen</string>
+    <string name="home_switch_account">Konto wechseln</string>
+    <string name="common_rate_star">Mit %1$d von %2$d bewerten</string>
+    <string name="common_clear_rating">Bewertung entfernen</string>
 </resources>

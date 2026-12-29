@@ -55,6 +55,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.material.icons.rounded.ChatBubbleOutline
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -92,6 +94,7 @@ internal fun MediaArea(
     commentsOpen: Boolean = false,
     onToggleComments: () -> Unit = {},
     onCommentHere: () -> Unit = {},
+    onStepComment: (Int) -> Unit = {},
     onDownloadStill: () -> Unit = vm::downloadStill,
     siblings: List<Asset>? = null,
 ) {
@@ -271,7 +274,11 @@ internal fun MediaArea(
                     Box(Modifier.fillMaxWidth().height(110.dp).background(Palette.ScrimTop))
                     val commentable = file.kind == MediaKind.Video || file.kind == MediaKind.Image
                     Row(
-                        Modifier.fillMaxWidth().statusBarsPadding().padding(12.dp),
+                        Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                            .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         GlassIconButton(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.viewer_back), { if (fullscreen) onToggleFullscreen() else onBack() })
@@ -297,7 +304,14 @@ internal fun MediaArea(
                         }
                         if (commentable) {
                             Spacer(Modifier.width(6.dp))
-                            CommentsToggle(state.comments.count { !it.isCompleted }, commentsOpen, onToggleComments)
+                            val hasTimedComments = file.kind == MediaKind.Video && state.visibleComments.any { vm.commentMs(it) != null }
+                            CommentsToggle(
+                                open = state.comments.count { !it.isCompleted },
+                                active = commentsOpen,
+                                onClick = onToggleComments,
+                                onPrev = if (hasTimedComments) ({ onStepComment(-1) }) else null,
+                                onNext = if (hasTimedComments) ({ onStepComment(1) }) else null,
+                            )
                         }
                         // Share, rename, versions, status: the file menu stays reachable in fullscreen.
                         Spacer(Modifier.width(6.dp))
@@ -397,22 +411,50 @@ internal fun formatLine(file: Asset, res: android.content.res.Resources): String
 }
 
 @Composable
-private fun CommentsToggle(open: Int, active: Boolean, onClick: () -> Unit) {
+private fun CommentsToggle(
+    open: Int,
+    active: Boolean,
+    onClick: () -> Unit,
+    onPrev: (() -> Unit)? = null,
+    onNext: (() -> Unit)? = null,
+) {
     val toggleLabel = if (active) stringResource(R.string.viewer_hide_comments) else stringResource(R.string.viewer_show_comments)
     Row(
         Modifier
-            .height(40.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (active) Color.White.copy(alpha = 0.92f) else Color(0x800A0A0C))
-            .pressable(onClick, scaleTo = 0.94f)
-            .padding(horizontal = 12.dp)
-            .semantics { contentDescription = toggleLabel },
+            .background(if (active) Color.White.copy(alpha = 0.92f) else Palette.Ink.copy(alpha = 0.5f)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val fg = if (active) Palette.Ink else Color.White
-        Icon(Icons.Rounded.ChatBubbleOutline, null, tint = fg, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(6.dp))
-        Text("$open", style = MaterialTheme.typography.labelLarge, color = fg)
+        if (onPrev != null) {
+            Box(
+                Modifier.size(34.dp, 44.dp).pressable(onPrev, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.viewer_previous_comment), tint = fg, modifier = Modifier.size(18.dp))
+            }
+        }
+        Row(
+            Modifier
+                .height(44.dp)
+                .pressable(onClick, scaleTo = 0.94f)
+                .padding(horizontal = if (onPrev != null) 6.dp else 12.dp)
+                .semantics { contentDescription = toggleLabel },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Rounded.ChatBubbleOutline, null, tint = fg, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text("$open", style = MaterialTheme.typography.labelLarge, color = fg)
+        }
+        if (onNext != null) {
+            Box(
+                Modifier.size(34.dp, 44.dp).pressable(onNext, scaleTo = 0.85f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(Icons.Rounded.ChevronRight, stringResource(R.string.viewer_next_comment), tint = fg, modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }
 

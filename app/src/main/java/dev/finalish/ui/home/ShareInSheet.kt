@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -118,8 +119,10 @@ internal fun ShareInFlow(
         }
     }
 
+    val sheetModifier = Modifier.offset(x = dev.finalish.ui.components.LocalSideBarWidth.current / 2)
     when (val s = step) {
         Step.Main -> ModalBottomSheet(
+            modifier = sheetModifier,
             onDismissRequest = onDone,
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Palette.Surface1,
@@ -141,6 +144,7 @@ internal fun ShareInFlow(
             )
         }
         Step.Project -> ModalBottomSheet(
+            modifier = sheetModifier,
             onDismissRequest = { step = Step.Main },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = Palette.Surface1,

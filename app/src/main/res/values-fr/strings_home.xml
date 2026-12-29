@@ -390,4 +390,10 @@
     <string name="feedback_device_net_cellular">Données mobiles</string>
     <string name="feedback_device_net_other">Autre</string>
     <string name="feedback_device_value_unknown">Inconnu</string>
+
+    <string name="settings_cache_cleared">Cache vidé</string>
+    <string name="settings_watermark_templates">Modèles de filigrane</string>
+    <string name="home_switch_account">Changer de compte</string>
+    <string name="common_rate_star">Noter %1$d sur %2$d</string>
+    <string name="common_clear_rating">Effacer la note</string>
 </resources>

@@ -8,10 +8,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -166,7 +169,9 @@ fun TrashScreen(accountId: String, projectId: String, projectName: String, onBac
                         repeat(5) { Box(Modifier.fillMaxWidth().height(64.dp).shimmer(RoundedCornerShape(14.dp))) }
                     }
                     2 -> EmptyState(Icons.Rounded.DeleteSweep, stringResource(R.string.browser_trash_empty_title), stringResource(R.string.browser_trash_empty_message))
-                    else -> LazyColumn(contentPadding = PaddingValues(12.dp)) {
+                    else -> {
+                        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                        LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + navBottom)) {
                         if (unavailable) item {
                             Column(
                                 Modifier.fillMaxWidth().padding(4.dp).clip(RoundedCornerShape(14.dp)).background(Palette.Surface2).padding(14.dp),
@@ -227,6 +232,7 @@ fun TrashScreen(accountId: String, projectId: String, projectName: String, onBac
                                 style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp),
                             )
+                        }
                         }
                     }
             

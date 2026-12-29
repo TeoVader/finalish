@@ -3,11 +3,12 @@ package dev.finalish.ui.viewer
 import androidx.compose.ui.input.key.Key
 
 /** What a hardware key does in the viewer (tablets, Chromebooks, a phone with a keyboard). */
-enum class PlayerKey { TogglePlay, Pause, Forward, Back, StepBack, StepForward, JumpBack, JumpForward, Fullscreen, ExitFullscreen }
+enum class PlayerKey { TogglePlay, Pause, Forward, Back, StepBack, StepForward, JumpBack, JumpForward, PrevComment, NextComment, Fullscreen, ExitFullscreen }
 
 /**
  * Keys as in the Frame.io web player: Space plays and pauses, J/K/L shuttle, the arrows step a frame
- * (a second with Shift), F toggles full screen. Null for any other key, which stays with the app.
+ * (a second with Shift), [ and ] jump between timed comments, F toggles full screen.
+ * Null for any other key, which stays with the app.
  */
 fun playerKeyFor(key: Key, shift: Boolean): PlayerKey? = when (key) {
     Key.Spacebar -> PlayerKey.TogglePlay
@@ -16,6 +17,8 @@ fun playerKeyFor(key: Key, shift: Boolean): PlayerKey? = when (key) {
     Key.J -> PlayerKey.Back
     Key.DirectionLeft -> if (shift) PlayerKey.JumpBack else PlayerKey.StepBack
     Key.DirectionRight -> if (shift) PlayerKey.JumpForward else PlayerKey.StepForward
+    Key.LeftBracket -> PlayerKey.PrevComment
+    Key.RightBracket -> PlayerKey.NextComment
     Key.F -> PlayerKey.Fullscreen
     Key.Escape -> PlayerKey.ExitFullscreen
     else -> null

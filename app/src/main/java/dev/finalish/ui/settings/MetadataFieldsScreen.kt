@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -373,7 +374,14 @@ internal fun NewFieldForm(
         if (o.isNotEmpty() && o !in options) options += o
         option = ""
     }
-    Column(Modifier.navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+    Column(
+        Modifier
+            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+            .navigationBarsPadding()
+            .imePadding()
+            .padding(horizontal = 16.dp)
+            .padding(bottom = 16.dp),
+    ) {
         Text(stringResource(R.string.settings_metadata_new_field), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp, bottom = 12.dp))
         OutlinedTextField(
             value = name, onValueChange = { name = it },
@@ -452,7 +460,14 @@ private fun EditFieldSheet(field: FieldDefinition, onDismiss: () -> Unit, onRena
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = Palette.Surface1,
     ) {
-        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).navigationBarsPadding().padding(horizontal = 16.dp).padding(bottom = 16.dp)) {
+        Column(
+            Modifier
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 16.dp),
+        ) {
             Row(Modifier.padding(start = 4.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(fieldTypeIcon(field.type), null, tint = Palette.AccentBright, modifier = Modifier.size(22.dp))
                 Spacer(Modifier.width(10.dp))

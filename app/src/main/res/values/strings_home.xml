@@ -381,4 +381,10 @@
     <string name="feedback_device_net_cellular">Mobile data</string>
     <string name="feedback_device_net_other">Other</string>
     <string name="feedback_device_value_unknown">Unknown</string>
+
+    <string name="settings_cache_cleared">Cache cleared</string>
+    <string name="settings_watermark_templates">Watermark templates</string>
+    <string name="home_switch_account">Switch account</string>
+    <string name="common_rate_star">Rate %1$d of %2$d</string>
+    <string name="common_clear_rating">Clear rating</string>
 </resources>

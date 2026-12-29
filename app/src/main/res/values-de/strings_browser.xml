@@ -474,4 +474,7 @@
     </plurals>
     <string name="notifications_mention_multi">%1$s haben dich in %2$s erwähnt</string>
     <string name="notifications_link_opened_by_multi">%1$s haben deinen Link %2$s geöffnet</string>
+
+    <string name="notifications_state_unread">Ungelesen</string>
+    <string name="notifications_state_read">Gelesen</string>
 </resources>

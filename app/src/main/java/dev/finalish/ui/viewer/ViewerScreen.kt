@@ -21,19 +21,22 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -72,6 +75,9 @@ import dev.finalish.ui.components.GlassIconButton
 import dev.finalish.ui.shares.CreateShareSheet
 import dev.finalish.ui.theme.Palette
 import kotlinx.coroutines.launch
+
+/** Tracks whether any text field inside the viewer currently owns keyboard focus. */
+internal val LocalViewerTextFocus = androidx.compose.runtime.compositionLocalOf<(Any, Boolean) -> Unit> { { _, _ -> } }
 
 @Composable
 fun ViewerScreen(
@@ -122,8 +128,10 @@ fun ViewerScreen(
     var landscapeSplit by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(landscape) { if (!landscape) landscapeSplit = false }
     // Tablets have room for the comments beside the video, like images: no automatic fullscreen.
+    // Landscape phones (height < 480 dp, e.g. Pixel Pro XL 997×448 dp) still enter fullscreen.
     val roomy = with(androidx.compose.ui.platform.LocalDensity.current) {
-        androidx.compose.ui.platform.LocalWindowInfo.current.containerSize.width.toDp() >= 840.dp
+        val sz = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
+        sz.width.toDp() >= 840.dp && sz.height.toDp() >= 480.dp
     }
     val immersive = fullscreen || (landscape && state.kind == MediaKind.Video && !landscapeSplit && !roomy)
     val toggleFullscreen = {
@@ -195,45 +203,75 @@ fun ViewerScreen(
         }
         return
     }
-    // Hardware keyboard (tablets, Chromebooks): Space, J/K/L, arrows, F. A focused text field
-    // keeps its keys, since these only see what nothing below handled.
+    // Hardware keyboard (tablets, Chromebooks): Space, J/K/L, arrows, [/], F, Escape.
+    // Ignored whenever a text input (composer, comment/field search) or a modal dialog/sheet is active.
     val keyFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val focusedInputs = remember { androidx.compose.runtime.mutableStateMapOf<Any, Boolean>() }
+    val onTextInputFocus: (Any, Boolean) -> Unit = remember {
+        { token, isFocused ->
+            if (isFocused) focusedInputs[token] = true else focusedInputs.remove(token)
+        }
+    }
+    val textFieldFocused = focusedInputs.isNotEmpty()
+    val overlayOpen = renaming || deleting || stillDialog || actions || shareTarget != null || moveRoot != null || takeFolder != null
     val shuttle = remember { Shuttle() }
     LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
     val media = state.kind == MediaKind.Video || state.kind == MediaKind.Audio
     val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = onKey@{ e ->
         if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onKey false
         val action = playerKeyFor(e.key, e.isShiftPressed) ?: return@onKey false
+        if (action == PlayerKey.ExitFullscreen) {
+            return@onKey when {
+                textFieldFocused -> { focusManager.clearFocus(); true }
+                fsComments -> { fsComments = false; true }
+                fullscreen -> { fullscreen = false; true }
+                else -> false
+            }
+        }
+        if (textFieldFocused || overlayOpen) return@onKey false
         val jumpMs = if (state.kind == MediaKind.Audio) 5_000L else 1_000L
         when (action) {
             PlayerKey.Fullscreen -> fullscreen = !fullscreen
-            PlayerKey.ExitFullscreen -> if (fullscreen) fullscreen = false else return@onKey false
-            else -> {
+            PlayerKey.ExitFullscreen -> return@onKey false
+            PlayerKey.PrevComment -> if (media) vm.stepComment(-1) else return@onKey false
+            PlayerKey.NextComment -> if (media) vm.stepComment(1) else return@onKey false
+            PlayerKey.TogglePlay -> {
                 if (!media) return@onKey false
-                when (action) {
-                    PlayerKey.TogglePlay -> {
-                        if (controller.player.playWhenReady) shuttle.stop()?.let(controller::setPlaybackSpeed)
-                        controller.toggle()
-                    }
-                    PlayerKey.Pause -> {
-                        controller.pause()
-                        shuttle.stop()?.let(controller::setPlaybackSpeed)
-                    }
-                    PlayerKey.Forward -> {
-                        // playWhenReady, not isPlaying: a speed change can rebuffer, and that is still playing.
-                        controller.setPlaybackSpeed(shuttle.forward(controller.player.playWhenReady, controller.speed))
-                        controller.play()
-                    }
-                    PlayerKey.Back, PlayerKey.JumpBack -> controller.seekTo(controller.positionMs - jumpMs)
-                    PlayerKey.JumpForward -> controller.seekTo(controller.positionMs + jumpMs)
-                    PlayerKey.StepBack -> if (state.kind == MediaKind.Audio) controller.seekTo(controller.positionMs - jumpMs) else controller.stepFrames(-1, fps)
-                    PlayerKey.StepForward -> if (state.kind == MediaKind.Audio) controller.seekTo(controller.positionMs + jumpMs) else controller.stepFrames(1, fps)
-                    else -> {}
-                }
+                if (controller.player.playWhenReady) shuttle.stop()?.let(controller::setPlaybackSpeed)
+                controller.toggle()
+            }
+            PlayerKey.Pause -> {
+                if (!media) return@onKey false
+                controller.pause()
+                shuttle.stop()?.let(controller::setPlaybackSpeed)
+            }
+            PlayerKey.Forward -> {
+                if (!media) return@onKey false
+                // playWhenReady, not isPlaying: a speed change can rebuffer, and that is still playing.
+                controller.setPlaybackSpeed(shuttle.forward(controller.player.playWhenReady, controller.speed))
+                controller.play()
+            }
+            PlayerKey.Back, PlayerKey.JumpBack -> {
+                if (!media) return@onKey false
+                controller.seekTo(controller.positionMs - jumpMs)
+            }
+            PlayerKey.JumpForward -> {
+                if (!media) return@onKey false
+                controller.seekTo(controller.positionMs + jumpMs)
+            }
+            PlayerKey.StepBack -> {
+                if (!media) return@onKey false
+                if (state.kind == MediaKind.Audio) controller.seekTo(controller.positionMs - jumpMs) else controller.stepFrames(-1, fps)
+            }
+            PlayerKey.StepForward -> {
+                if (!media) return@onKey false
+                if (state.kind == MediaKind.Audio) controller.seekTo(controller.positionMs + jumpMs) else controller.stepFrames(1, fps)
             }
         }
         true
     }
+    androidx.compose.runtime.CompositionLocalProvider(LocalViewerTextFocus provides onTextInputFocus) {
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
             .focusRequester(keyFocus)
@@ -266,8 +304,15 @@ fun ViewerScreen(
                 commentsOpen = fsComments,
                 onToggleComments = { fsComments = !fsComments },
                 onCommentHere = { fsComments = true; vm.requestComposerFocus() },
+                onStepComment = vm::stepComment,
                 onDownloadStill = requestDownloadStill,
             )
+        }
+
+        val timedCommentCount = remember(state.visibleComments, state.kind) {
+            if (state.kind == MediaKind.Video || state.kind == MediaKind.Audio) {
+                state.visibleComments.count { vm.commentMs(it) != null }
+            } else 0
         }
 
         val openDefaultShare: () -> Unit = {
@@ -287,7 +332,14 @@ fun ViewerScreen(
                             panelVisible,
                             enter = androidx.compose.animation.expandHorizontally() + fadeIn(),
                             exit = androidx.compose.animation.shrinkHorizontally() + fadeOut(),
-                        ) { panel(Modifier.width(340.dp).fillMaxHeight()) }
+                        ) {
+                            panel(
+                                Modifier
+                                    .width(340.dp)
+                                    .fillMaxHeight()
+                                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.End)),
+                            )
+                        }
                     }
                 } else {
                     // Portrait (images keep the device orientation): comments below.
@@ -301,10 +353,19 @@ fun ViewerScreen(
                     }
                 }
             }
-            wide -> Row(Modifier.fillMaxSize()) {
+            wide -> Row(
+                Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)),
+            ) {
                 // Landscape phones: keep the transport bar above the gesture bar.
                 Column(Modifier.weight(1f).fillMaxHeight().navigationBarsPadding()) {
-                    ViewerTopBar(file, state, onBack, onMore = { actions = true }, onVersions = { vm.setTab(PanelTab.Versions) }, onStatus = { opt -> file.statusField?.let { vm.setSelect(it, opt) } })
+                    ViewerTopBar(
+                        file, state, onBack, onMore = { actions = true }, onVersions = { vm.setTab(PanelTab.Versions) },
+                        onStatus = { opt -> file.statusField?.let { vm.setSelect(it, opt) } },
+                        timedCommentCount = timedCommentCount,
+                        onStepComment = vm::stepComment,
+                    )
                     stage(Modifier.weight(1f).fillMaxWidth())
                     if (file.kind == MediaKind.Video || file.kind == MediaKind.Audio) {
                         TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen, onDownloadStill = requestDownloadStill)
@@ -313,7 +374,12 @@ fun ViewerScreen(
                 SidePanel(state, composer, vm, fps, timeLabel, onShare = openDefaultShare, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.width(400.dp).fillMaxHeight().statusBarsPadding())
             }
             else -> Column(Modifier.fillMaxSize().background(Palette.Ink)) {
-                ViewerTopBar(file, state, onBack, onMore = { actions = true }, onVersions = { vm.setTab(PanelTab.Versions) }, onStatus = { opt -> file.statusField?.let { vm.setSelect(it, opt) } })
+                ViewerTopBar(
+                    file, state, onBack, onMore = { actions = true }, onVersions = { vm.setTab(PanelTab.Versions) },
+                    onStatus = { opt -> file.statusField?.let { vm.setSelect(it, opt) } },
+                    timedCommentCount = timedCommentCount,
+                    onStepComment = vm::stepComment,
+                )
                 // While typing, the media shrinks so the composer (emoji, tools, field) fits above the keyboard.
                 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
                 val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
@@ -349,6 +415,7 @@ fun ViewerScreen(
         }
 
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 120.dp))
+    }
     }
 
     takeFolder?.let { folder ->

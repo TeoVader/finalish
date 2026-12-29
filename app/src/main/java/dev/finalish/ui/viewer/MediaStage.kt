@@ -139,23 +139,30 @@ fun BoxScope.FrameOverlays(
         BoxWithConstraints(Modifier.matchParentSize()) {
             val w = constraints.maxWidth
             val h = constraints.maxHeight
+            val target = 48.dp
             val d = 26.dp
-            val half = with(androidx.compose.ui.platform.LocalDensity.current) { (d / 2).roundToPx() }
+            val half = with(androidx.compose.ui.platform.LocalDensity.current) { (target / 2).roundToPx() }
             pins.forEach { pin ->
                 val on = pin.commentId in selected
                 val pinLabel = stringResource(R.string.viewer_pin_comment, pin.number)
                 Box(
                     Modifier
                         .offset { IntOffset((pin.at.x * w).roundToInt() - half, (pin.at.y * h).roundToInt() - half) }
-                        .size(d)
-                        .clip(CircleShape)
-                        .background(if (on) Palette.Amber else Palette.Accent)
-                        .border(2.dp, Color.White, CircleShape)
+                        .size(target)
                         .pointerInput(pin.commentId) { detectTapGestures { onPin(pin.commentId) } }
                         .semantics { contentDescription = pinLabel },
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text("${pin.number}", style = MaterialTheme.typography.labelMedium, color = Palette.OnAccent)
+                    Box(
+                        Modifier
+                            .size(d)
+                            .clip(CircleShape)
+                            .background(if (on) Palette.Amber else Palette.Accent)
+                            .border(2.dp, Color.White, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("${pin.number}", style = MaterialTheme.typography.labelMedium, color = Palette.OnAccent)
+                    }
                 }
             }
         }
@@ -407,10 +414,13 @@ private fun AudioVisual(
     offlinePath: String? = null,
 ) {
     val waveState = rememberWaveformState(file, offlinePath = offlinePath)
+    val reducedMotion = dev.finalish.ui.theme.LocalReducedMotion.current
     var phase by remember { mutableFloatStateOf(0f) }
     val loading = waveState is WaveformState.Loading
-    LaunchedEffect(loading) {
-        while (loading) { androidx.compose.runtime.withFrameMillis { phase = it / 300f } }
+    LaunchedEffect(loading, reducedMotion) {
+        if (loading && !reducedMotion) {
+            while (true) { androidx.compose.runtime.withFrameMillis { phase = it / 300f } }
+        }
     }
     var scrubbing by remember { mutableStateOf(false) }
     var scrubFraction by remember { mutableFloatStateOf(0f) }
