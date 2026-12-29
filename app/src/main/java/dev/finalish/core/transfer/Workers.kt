@@ -719,6 +719,10 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
 
     override suspend fun doWork(): Result {
         val session = c.transferManager.session()
+        return c.transferManager.sessionWork { run(session) }
+    }
+
+    private suspend fun run(session: Int): Result {
         var failed = false
         for (p in c.transfers.pendingComments.value) {
             if (!c.transferManager.isSession(session)) return Result.success()
@@ -730,12 +734,14 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
                 // disk); when a pending comment was already sent once, look for it on the file (same
                 // text, created since that attempt) before sending it again.
                 if (p.attemptedAt != null && alreadyPosted(p, p.attemptedAt)) return@runCatchingCancellable null
+                if (!c.transferManager.isSession(session)) return@runCatchingCancellable null
                 withContext(Dispatchers.IO) { c.transfers.markPendingAttempted(p.localId, System.currentTimeMillis()) }
+                if (!c.transferManager.isSession(session)) return@runCatchingCancellable null
                 c.repository.createComment(p.accountId, p.fileId, p.draft)
             }
                 .onSuccess { created ->
+                    if (!c.transferManager.isSession(session)) return Result.success()
                     if (created != null &&
-                        c.transferManager.isSession(session) &&
                         c.transfers.pendingComments.value.none { it.localId == p.localId }
                     ) {
                         // Deleted by the user while the POST was in flight: undo best-effort.

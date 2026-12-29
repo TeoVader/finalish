@@ -142,8 +142,10 @@ internal data class FolderDownloadJob(
     val failed: Int = 0,
     /** Its [DeviceDownload] in Transfers. */
     val entryId: String = "",
-    /** DownloadManager ids currently in flight for this job (survives retries/restarts). */
+    /** DownloadManager ids currently in flight (backwards-compatible fallback for older saved jobs). */
     val systemIds: List<Long> = emptyList(),
+    /** In-flight DownloadManager id → item mapping, so retries keep exact item details for failures/bytes. */
+    val inFlight: Map<Long, PlannedDownload> = emptyMap(),
 )
 
 internal val folderJobJson = Json { ignoreUnknownKeys = true }
@@ -186,17 +188,26 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         var job = runCatching { folderJobJson.decodeFromString(FolderDownloadJob.serializer(), file.readText()) }.getOrNull()
             ?: return Result.failure()
         fun current() = c.transferManager.isSession(session) && file.exists()
+        // Carry over any DownloadManager IDs still in flight from an earlier retried attempt so
+        // sign-out can cancel them and we don't duplicate or lose track of failed items.
+        val inFlight = LinkedHashMap<Long, PlannedDownload?>()
+        job.inFlight.forEach { (dmId, item) -> inFlight[dmId] = item }
+        job.systemIds.forEach { dmId -> inFlight.putIfAbsent(dmId, null) }
+        fun syncJob(base: FolderDownloadJob = job): FolderDownloadJob = base.copy(
+            failed = base.failed + failedCount,
+            systemIds = inFlight.keys.toList(),
+            inFlight = inFlight.mapNotNull { (k, v) -> v?.let { k to it } }.toMap(),
+        ).also {
+            failedCount = 0
+            job = it
+        }
         fun save() {
-            if (current()) runCatching { writeFolderJobAtomically(file, job) }
+            if (current()) runCatching { writeFolderJobAtomically(file, syncJob()) }
         }
         entryId = job.entryId.takeIf { it.isNotEmpty() && c.transfers.deviceDownload(it) != null }
         c.transfers.deviceDownload(entryId.orEmpty())?.let { e ->
             saved = e.saved; failedItems = e.failedItems.toMutableList(); savedBytes = e.savedBytes
         }
-        // Carry over any DownloadManager IDs still in flight from an earlier retried attempt so
-        // sign-out can cancel them and we don't duplicate or lose track of them.
-        val inFlight = LinkedHashMap<Long, PlannedDownload?>()
-        job.systemIds.forEach { inFlight[it] = null }
         track(session, inFlight, persist = true) { it.copy(state = TransferState.Running, error = null) }
         var lastNotify = 0L
         suspend fun progress(force: Boolean = false) {
@@ -220,11 +231,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                     return Result.failure()
                 }
-                if (waitForRoom(inFlight, session, current = ::current, onInFlightChanged = {
-                        job = job.copy(systemIds = inFlight.keys.toList())
-                        save()
-                    })
-                ) {
+                if (waitForRoom(inFlight, session, current = ::current, onInFlightChanged = ::save)) {
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                     return Result.failure()
                 }
@@ -235,9 +242,8 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                             if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                             return Result.failure()
                         }
-                        // Offline: persist current progress & in-flight IDs and let WorkManager retry later.
+                        // Offline: persist current progress, failed count & in-flight items and let WorkManager retry later.
                         if (err is IOException) {
-                            job = job.copy(systemIds = inFlight.keys.toList())
                             save()
                             track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
                             return Result.retry()
@@ -250,7 +256,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                 }
                 job = if (url == null) {
                     skippedNow++
-                    job.copy(next = job.next + 1, skipped = job.skipped + 1, systemIds = inFlight.keys.toList())
+                    syncJob(job.copy(next = job.next + 1, skipped = job.skipped + 1))
                 } else {
                     val dmId = try {
                         dm.enqueue(
@@ -260,18 +266,35 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
                                 .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "Finalish/${item.path}"),
                         )
+                    } catch (err: CancellationException) {
+                        throw err
                     } catch (err: IOException) {
-                        job = job.copy(systemIds = inFlight.keys.toList())
                         save()
                         track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
                         return Result.retry()
+                    } catch (err: RuntimeException) {
+                        // DownloadManager can fail with IllegalStateException / SecurityException /
+                        // IllegalArgumentException: stop in-flight downloads and fail cleanly.
+                        if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                        inFlight.clear()
+                        if (c.transferManager.isSession(session)) {
+                            file.delete()
+                            track(session, inFlight, persist = true) {
+                                it.copy(
+                                    state = TransferState.Failed,
+                                    error = err.message ?: applicationContext.getString(R.string.core_error_generic),
+                                    systemIds = emptyList(),
+                                )
+                            }
+                        }
+                        return Result.failure()
                     }
                     if (!current()) {
                         cancelSystemDownloads(applicationContext, inFlight.keys.toList() + dmId)
                         return Result.failure()
                     }
                     inFlight[dmId] = item
-                    job.copy(next = job.next + 1, systemIds = inFlight.keys.toList())
+                    syncJob(job.copy(next = job.next + 1))
                 }
                 save()
                 track(session, inFlight, persist = true) { it }
@@ -279,11 +302,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             }
             // Wait for the last ones too, to count failures in the summary.
             while (inFlight.isNotEmpty()) {
-                if (waitForRoom(inFlight, session, room = 1, current = ::current, onInFlightChanged = {
-                        job = job.copy(systemIds = inFlight.keys.toList())
-                        save()
-                    })
-                ) {
+                if (waitForRoom(inFlight, session, room = 1, current = ::current, onInFlightChanged = ::save)) {
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                     return Result.failure()
                 }
@@ -299,9 +318,10 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
             throw e
         }
         if (!current()) return Result.failure()
+        val finalJob = syncJob()
         file.delete()
         track(session, inFlight, persist = true) { it.copy(state = TransferState.Done, doneBytes = savedBytes, systemIds = emptyList()) }
-        notifyDone(job.copy(failed = job.failed + failedCount))
+        notifyDone(finalJob)
         return Result.success()
     }
 

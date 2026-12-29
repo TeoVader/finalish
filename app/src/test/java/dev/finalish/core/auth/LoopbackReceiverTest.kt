@@ -5,6 +5,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
@@ -106,6 +107,20 @@ class LoopbackReceiverTest {
         val html = LoopbackReceiver.successHtml("dev.finalish.debug")
         assertTrue("dev.finalish.debug://auth-done" in html)
         assertFalse("finalish://auth-done" in html)
+    }
+
+    @Test fun `awaitRedirect closes server socket even when coroutine is already cancelled`() = runBlocking {
+        val port = ServerSocket(0).use { it.localPort }
+        val uri = "http://127.0.0.1:$port/callback"
+        val server = LoopbackReceiver.open(uri)
+        var caught: Throwable? = null
+        val job = kotlinx.coroutines.CoroutineScope(Dispatchers.Unconfined).launch {
+            kotlin.coroutines.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+            caught = runCatching { LoopbackReceiver.awaitRedirect(server, uri, "s1") }.exceptionOrNull()
+        }
+        job.join()
+        assertTrue(caught is kotlinx.coroutines.CancellationException)
+        assertTrue(server.isClosed)
     }
 
     /** Sends a GET for [path] to the listener (retrying until it is bound) and returns the status line. */

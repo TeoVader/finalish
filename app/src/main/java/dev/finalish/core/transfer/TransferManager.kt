@@ -151,6 +151,7 @@ class TransferManager(
     fun downloadFolder(accountId: String, folderName: String, items: List<PlannedDownload>, retryOf: String? = null) {
         if (items.isEmpty()) return
         askForNotificationsIfNeeded()
+        val session = session()
         val name = "${UUID.randomUUID()}.json"
         val entryId = retryOf ?: name
         if (retryOf != null) {
@@ -165,11 +166,21 @@ class TransferManager(
             )
         }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val job = FolderDownloadJob(accountId, folderName, items, allowMetered = settings.current().cellularTransfers, entryId = entryId)
-            writeFolderJobAtomically(File(folderJobDir(context), name), job)
+            val allowMetered = settings.current().cellularTransfers
+            val workConstraints = constraints()
+            fun stillActive() = isSession(session) &&
+                store.deviceDownload(entryId)?.state in setOf(TransferState.Queued, TransferState.Running)
+            if (!stillActive()) return@launch
+            val jobFile = File(folderJobDir(context), name)
+            val job = FolderDownloadJob(accountId, folderName, items, allowMetered = allowMetered, entryId = entryId)
+            writeFolderJobAtomically(jobFile, job)
+            if (!stillActive()) {
+                jobFile.delete()
+                return@launch
+            }
             val req = OneTimeWorkRequestBuilder<FolderDownloadWorker>()
                 .setInputData(workDataOf(FolderDownloadWorker.KEY_JOB to name, FolderDownloadWorker.KEY_TITLE to folderName))
-                .setConstraints(constraints())
+                .setConstraints(workConstraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, dev.finalish.core.network.SERVER_ERROR_BACKOFF_S, TimeUnit.SECONDS)
                 .addTag(TAG_DOWNLOAD)
                 .build()

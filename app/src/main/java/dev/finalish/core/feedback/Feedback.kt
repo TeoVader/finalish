@@ -122,8 +122,8 @@ object Sanitizer {
         // Bare JWTs (id tokens, signed claims) wherever they show up.
         Regex("""eyJ[\w-]+\.[\w-]+\.[\w-]+""") to "[jwt]",
         // Presigned/signed URLs and custom-scheme redirects: keep the path, drop the query.
-        Regex("""([a-zA-Z][a-zA-Z0-9+.-]*://[^\s?"']+)\?[^\s"']+""") to "$1?[…]",
-        Regex("""[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}""") to "[email]",
+        Regex("""(?<![a-zA-Z0-9+.-])([a-zA-Z][a-zA-Z0-9+.-]*+://[^\s?"']+)\?[^\s"']+""") to "$1?[…]",
+        Regex("""(?<![A-Za-z0-9._%+\-])[A-Za-z0-9._%+\-]++@[A-Za-z0-9\-]++(?:\.[A-Za-z0-9\-]++)*\.[A-Za-z]{2,}""") to "[email]",
     )
 
     fun clean(text: String): String = rules.fold(text) { acc, (re, rep) -> re.replace(acc, rep) }
@@ -204,6 +204,7 @@ class FeedbackStore(context: Context) {
         _reports.value = (listOf(r) + _reports.value.filterNot { it.id == r.id }).sortedByDescending { it.createdAt }
     }
 
+    @Synchronized
     fun update(id: String, block: (FeedbackReport) -> FeedbackReport) {
         _reports.value.firstOrNull { it.id == id }?.let { save(block(it)) }
     }

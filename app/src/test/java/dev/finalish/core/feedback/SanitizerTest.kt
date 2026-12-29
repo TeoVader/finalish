@@ -52,4 +52,13 @@ class SanitizerTest {
         assertFalse("my secret phrase" in pass)
         assertTrue("[redacted]" in pass)
     }
+
+    @Test fun longAlphanumericInputRunsInLinearTimeWithoutBacktracking() {
+        val payload = "A".repeat(50_000)
+        val started = System.nanoTime()
+        val cleaned = Sanitizer.clean(payload)
+        val elapsedMs = (System.nanoTime() - started) / 1_000_000
+        assertEquals(payload, cleaned)
+        assertTrue("Expected linear-time sanitisation, took ${elapsedMs}ms", elapsedMs < 1_000)
+    }
 }

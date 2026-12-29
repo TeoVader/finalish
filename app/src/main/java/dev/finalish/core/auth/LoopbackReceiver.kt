@@ -59,16 +59,16 @@ object LoopbackReceiver {
         expectedState: String,
         timeoutMs: Long = 5 * 60_000L,
         returnScheme: String = BuildConfig.APPLICATION_ID,
-    ): Uri = withContext(Dispatchers.IO) {
-        val port = server.localPort
-        val successPage = successHtml(returnScheme)
-        server.use { bound ->
-            bound.soTimeout = 1_000
+    ): Uri = try {
+        withContext(Dispatchers.IO) {
+            val port = server.localPort
+            val successPage = successHtml(returnScheme)
+            server.soTimeout = 1_000
             withTimeout(timeoutMs) {
                 while (true) {
                     coroutineContext.ensureActive()
                     val socket = try {
-                        bound.accept()
+                        server.accept()
                     } catch (_: java.net.SocketTimeoutException) {
                         continue
                     }
@@ -106,6 +106,8 @@ object LoopbackReceiver {
                 error("unreachable")
             }
         }
+    } finally {
+        runCatching { server.close() }
     }
 
     /**

@@ -126,4 +126,80 @@ class SecureStoreTest {
         assertNotNull(prefs)
         assertTrue(prefs.all.isEmpty())
     }
+
+    @Test fun `transient keystore and generic runtime errors do not wipe tokens or poison the cache`() {
+        val goodKey = newKey()
+        val writer = SecureStore(app, keyFor = { goodKey })
+        writer.put("access", "valid-token")
+
+        val deleted = AtomicInteger()
+        var mode = "busy"
+        val reader = SecureStore(
+            app,
+            deleteKey = { deleted.incrementAndGet() },
+            keyFor = {
+                when (mode) {
+                    "busy" -> throw android.security.keystore.BackendBusyException(1000L)
+                    "runtime" -> throw IllegalStateException("unexpected runtime glitch")
+                    else -> goodKey
+                }
+            },
+        )
+
+        // BackendBusyException (transient ProviderException): returns null, no wipe, no cache poison.
+        assertNull(reader.get("access"))
+        assertEquals(0, deleted.get())
+        assertTrue(app.getSharedPreferences("secure_store", Context.MODE_PRIVATE).contains("access"))
+
+        // Generic RuntimeException: also non-destructive and does not cache NULL.
+        mode = "runtime"
+        assertNull(reader.get("access"))
+        assertEquals(0, deleted.get())
+        assertTrue(app.getSharedPreferences("secure_store", Context.MODE_PRIVATE).contains("access"))
+
+        // Once the transient glitch clears, the next get() succeeds with the original token!
+        mode = "ok"
+        assertEquals("valid-token", reader.get("access"))
+        assertEquals(0, deleted.get())
+
+        // Direct classification checks.
+        assertFalse(SecureStore.isPermanentKeyError(android.security.keystore.BackendBusyException(500L)))
+        assertFalse(SecureStore.isPermanentKeyError(RuntimeException("transient", android.security.keystore.BackendBusyException(500L))))
+        assertFalse(SecureStore.isPermanentKeyError(IllegalStateException("not a keystore error")))
+        assertTrue(SecureStore.isPermanentKeyError(ProviderException("permanent provider failure")))
+        assertTrue(SecureStore.isPermanentKeyError(java.security.InvalidKeyException("key invalidated")))
+        assertTrue(SecureStore.isPermanentKeyError(java.security.UnrecoverableKeyException("unrecoverable")))
+        assertTrue(SecureStore.isPermanentKeyError(java.security.KeyStoreException("keystore broken")))
+    }
+
+    @Test fun `keystore recovery wipes encrypted entries but preserves plain cleanup_pending flag`() {
+        val prefs = app.getSharedPreferences("secure_store", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("access", "stale-ciphertext")
+            .putString("cleanup_pending", "plain:1")
+            .putString("session_expired", "plain:1")
+            .commit()
+
+        val goodKey = newKey()
+        val attempts = AtomicInteger()
+        val deleted = AtomicInteger()
+        val store = SecureStore(
+            app,
+            deleteKey = { deleted.incrementAndGet() },
+            keyFor = {
+                if (attempts.incrementAndGet() == 1) throw ProviderException("permanent key corruption")
+                goodKey
+            },
+        )
+
+        // Trigger permanent key error recovery via get() on an encrypted key.
+        assertNull(store.get("access"))
+        assertEquals(1, deleted.get())
+        assertFalse(prefs.contains("access"))
+        // Plain fallback lifecycle flags survive recovery on disk and in the in-memory cache.
+        assertEquals("plain:1", prefs.getString("cleanup_pending", null))
+        assertEquals("plain:1", prefs.getString("session_expired", null))
+        assertEquals("1", store.get("cleanup_pending"))
+        assertEquals("1", store.get("session_expired"))
+    }
 }

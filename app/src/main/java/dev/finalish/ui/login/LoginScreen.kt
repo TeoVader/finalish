@@ -176,31 +176,24 @@ class LoginViewModel(app: Application, private val auth: AuthManager) : AndroidV
             loopbackJob = viewModelScope.launch {
                 // A second "Sign in": the old listener must let go of the port before this one binds it.
                 previous?.cancelAndJoin()
-                // Bind before launching the browser so a busy port fails immediately and the
-                // socket is already listening when Adobe redirects back.
-                val server = try {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                        LoopbackReceiver.open(cfg.redirectUri)
+                var server: java.net.ServerSocket? = null
+                try {
+                    // Bind before launching the browser so a busy port fails immediately and the
+                    // socket is already listening when Adobe redirects back.
+                    val opened = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        LoopbackReceiver.open(cfg.redirectUri).also { server = it }
                     }
+                    server = opened
+                    launchTab()
+                    val redirect = LoopbackReceiver.awaitRedirect(opened, cfg.redirectUri, expectedState)
+                    complete(redirect)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
                 } catch (e: Throwable) {
                     _state.value = _state.value.copy(busy = false, error = e.message)
-                    return@launch
+                } finally {
+                    runCatching { server?.close() }
                 }
-                try {
-                    launchTab()
-                } catch (e: Throwable) {
-                    runCatching { server.close() }
-                    _state.value = _state.value.copy(busy = false, error = e.message)
-                    return@launch
-                }
-                runCatching { LoopbackReceiver.awaitRedirect(server, cfg.redirectUri, expectedState) }
-                    .onSuccess { complete(it) }
-                    .onFailure {
-                        if (it is kotlinx.coroutines.CancellationException) throw it
-                        _state.value = _state.value.copy(busy = false, error = it.message)
-                    }
             }
         } else {
             launchTab()
