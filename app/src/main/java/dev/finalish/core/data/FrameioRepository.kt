@@ -64,6 +64,9 @@ class FrameioRepository(
     private val inFlight = ConcurrentHashMap<String, Deferred<Any?>>()
     private val flightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** Test hook fired after a caller registers with [singleFlight] and before it awaits. */
+    @Volatile internal var onSingleFlightEnter: ((String) -> Unit)? = null
+
     /** Coalesces concurrent identical in-flight fetches into a single network call. */
     @Suppress("UNCHECKED_CAST")
     private suspend fun <T> singleFlight(key: String, block: suspend () -> T): T {
@@ -80,6 +83,7 @@ class FrameioRepository(
                 created.cancel()
                 existing
             } as Deferred<T>
+            onSingleFlightEnter?.invoke(key)
             try {
                 return target.await()
             } catch (e: CancellationException) {
