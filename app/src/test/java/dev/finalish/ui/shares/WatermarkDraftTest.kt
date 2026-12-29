@@ -75,4 +75,24 @@ class WatermarkDraftTest : ViewModelTest() {
         }
         assertFalse("nulls are left out: $patch", "null" in patch)
     }
+
+    @Test fun `summary(context) localizes known watermark positions and falls back on unknown ones`() {
+        val itConfig = android.content.res.Configuration(app.resources.configuration).apply {
+            setLocale(java.util.Locale.ITALIAN)
+        }
+        val itContext = app.createConfigurationContext(itConfig)
+        val t = WatermarkTemplate(
+            id = "t3",
+            name = "Client",
+            blocks = listOf(
+                WatermarkBlock("bottom_right", listOf(WatermarkDataPoint("email", order = 1.0))),
+                WatermarkBlock("middle_center", listOf(WatermarkDataPoint("custom_text", "DRAFT", 1.0))),
+                WatermarkBlock("custom_corner"),
+            ),
+        )
+        assertEquals(
+            "Email · “DRAFT” · In basso a destra, Al centro, custom corner",
+            t.summary(itContext),
+        )
+    }
 }

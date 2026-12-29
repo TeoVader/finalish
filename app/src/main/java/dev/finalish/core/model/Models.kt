@@ -578,11 +578,24 @@ data class WatermarkTemplate(
             return listOf(lines.joinToString(" · "), where).filter { it.isNotBlank() }.joinToString(" · ")
         }
 
-    /** [summary] with the data points named in the app's language (positions stay as the API names them). */
+    /** [summary] with both data points and known grid positions localized in the app's language. */
     fun summary(context: Context): String {
         val lines = blocks.flatMap { b -> b.dataPoints.sortedBy { it.order ?: 0.0 } }.map { it.label(context) }.distinct()
-        val where = blocks.mapNotNull { it.position?.replace('_', ' ') }.distinct().joinToString(", ")
+        val where = blocks.mapNotNull { b -> b.position?.let { localizePosition(context, it) } }.distinct().joinToString(", ")
         return listOf(lines.joinToString(" · "), where).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+
+    private fun localizePosition(context: Context, pos: String): String = when (pos) {
+        "top_left" -> context.getString(dev.finalish.R.string.shares_pos_top_left)
+        "top_center" -> context.getString(dev.finalish.R.string.shares_pos_top_center)
+        "top_right" -> context.getString(dev.finalish.R.string.shares_pos_top_right)
+        "middle_left" -> context.getString(dev.finalish.R.string.shares_pos_middle_left)
+        "middle_center" -> context.getString(dev.finalish.R.string.shares_pos_middle_center)
+        "middle_right" -> context.getString(dev.finalish.R.string.shares_pos_middle_right)
+        "bottom_left" -> context.getString(dev.finalish.R.string.shares_pos_bottom_left)
+        "bottom_center" -> context.getString(dev.finalish.R.string.shares_pos_bottom_center)
+        "bottom_right" -> context.getString(dev.finalish.R.string.shares_pos_bottom_right)
+        else -> pos.replace('_', ' ')
     }
 }
 

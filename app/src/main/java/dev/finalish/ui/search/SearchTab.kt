@@ -8,6 +8,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -574,52 +576,54 @@ fun SearchTab(
             }
         }
         if (ui.filter == SearchFilter.All || ui.filter == SearchFilter.Files || projectNames.isNotEmpty() || ui.projectId != null) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (projectNames.isNotEmpty() || ui.projectId != null) {
-                    item(key = "project-scope") {
-                        Box {
-                            val selectedName = ui.projectId?.let { projectNames[it] ?: stringResource(R.string.search_project) }
-                            Row(
-                                Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (ui.projectId != null) Palette.AccentContainer else Palette.Surface2)
-                                    .border(1.dp, if (ui.projectId != null) Palette.Accent else Palette.Hairline, RoundedCornerShape(50))
-                                    .pressable({ projectMenu = true }, scaleTo = 0.94f)
-                                    .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Icon(Icons.Rounded.Folder, null, tint = if (ui.projectId != null) Palette.AccentBright else Palette.TextSecondary, modifier = Modifier.size(15.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    selectedName ?: stringResource(R.string.search_all_projects),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = if (ui.projectId != null) Palette.AccentBright else Palette.TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Icon(Icons.Rounded.KeyboardArrowDown, null, tint = if (ui.projectId != null) Palette.AccentBright else Palette.TextTertiary, modifier = Modifier.size(16.dp))
-                            }
-                            DropdownMenu(projectMenu, onDismissRequest = { projectMenu = false }, shape = dev.finalish.ui.theme.MenuShape) {
+                    Box {
+                        val selectedName = ui.projectId?.let { projectNames[it] ?: stringResource(R.string.search_project) }
+                        Row(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (ui.projectId != null) Palette.AccentContainer else Palette.Surface2)
+                                .border(1.dp, if (ui.projectId != null) Palette.Accent else Palette.Hairline, RoundedCornerShape(50))
+                                .pressable({ projectMenu = true }, scaleTo = 0.94f)
+                                .padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Icon(Icons.Rounded.Folder, null, tint = if (ui.projectId != null) Palette.AccentBright else Palette.TextSecondary, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                selectedName ?: stringResource(R.string.search_all_projects),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (ui.projectId != null) Palette.AccentBright else Palette.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = if (ui.projectId != null) Palette.AccentBright else Palette.TextTertiary, modifier = Modifier.size(16.dp))
+                        }
+                        DropdownMenu(projectMenu, onDismissRequest = { projectMenu = false }, shape = dev.finalish.ui.theme.MenuShape) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.search_all_projects)) },
+                                onClick = { projectMenu = false; vm.onEvent(SearchEvent.SetProject(null)) },
+                            )
+                            projectNames.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
                                 DropdownMenuItem(
-                                    text = { Text(stringResource(R.string.search_all_projects)) },
-                                    onClick = { projectMenu = false; vm.onEvent(SearchEvent.SetProject(null)) },
+                                    text = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    onClick = { projectMenu = false; vm.onEvent(SearchEvent.SetProject(id)) },
                                 )
-                                projectNames.entries.sortedBy { it.value.lowercase() }.forEach { (id, name) ->
-                                    DropdownMenuItem(
-                                        text = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                        onClick = { projectMenu = false; vm.onEvent(SearchEvent.SetProject(id)) },
-                                    )
-                                }
                             }
                         }
                     }
                 }
                 if (ui.filter == SearchFilter.All || ui.filter == SearchFilter.Files) {
-                    items(SEARCH_MEDIA_KINDS, key = { "mk-${it.name}" }) { mk ->
+                    SEARCH_MEDIA_KINDS.forEach { mk ->
                         dev.finalish.ui.home.Chip(stringResource(kindLabel(mk)), ui.mediaKind == mk) {
                             vm.onEvent(SearchEvent.SetMediaKind(mk))
                         }
