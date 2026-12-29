@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Errors shown on screen (core/network userMessage) -->
-    <string name="core_error_no_api_route">Frame.io ne propose pas encore cette fonctionnalité via son API pour votre compte.</string>
+    <string name="core_error_no_api_route">Cette action n\'est pas encore disponible pour votre compte Frame.io dans les applications tierces.</string>
     <string name="core_error_session_expired">Votre session a expiré. Veuillez vous reconnecter.</string>
     <string name="core_error_forbidden">Vous n\'êtes pas autorisé à effectuer cette action.</string>
     <string name="core_error_not_found">Cet élément n\'existe plus.</string>
@@ -10,12 +10,12 @@
     <string name="core_error_offline">Vous semblez être hors connexion.</string>
     <string name="core_error_storage_full">Espace libre insuffisant sur cet appareil.</string>
     <string name="core_error_file">Impossible de lire ou d\'écrire le fichier sur cet appareil.</string>
-    <string name="core_error_listing_too_long">Un dossier contient trop d\'éléments pour tous les lister : l\'opération a été arrêtée pour ne pas omettre de fichiers.</string>
+    <string name="core_error_listing_too_long">Ce dossier contient trop d\'éléments pour tout charger d\'un coup : l\'action a été interrompue pour ne manquer aucun fichier.</string>
     <string name="core_error_network">La connexion à Frame.io a échoué. Réessayez.</string>
     <string name="core_error_generic">Une erreur s\'est produite.</string>
 
     <!-- Plan limits (core/network PlanLimits) -->
-    <string name="core_plan_limit">Votre forfait Frame.io n\'inclut pas les %1$s.</string>
+    <string name="core_plan_limit">Votre forfait Frame.io n\'inclut pas : %1$s.</string>
     <string name="core_plan_list_or">%1$s ou %2$s</string>
     <string name="core_plan_feature_share_link_expiration">liens de partage avec expiration</string>
     <string name="core_plan_feature_password_protected_shares">liens de partage protégés par phrase secrète</string>
@@ -45,7 +45,6 @@
     <string name="core_transfer_import_timeout">Toujours pas importé après une journée</string>
     <string name="core_transfer_read_failed">Impossible de lire le fichier partagé</string>
     <string name="core_transfer_progress">%1$s sur %2$s</string>
-    <string name="core_transfer_speed">%1$s/s</string>
     <string name="core_transfer_eta_seconds">%1$d s restantes</string>
     <string name="core_transfer_eta_minutes">%1$d min %2$d s restantes</string>
     <string name="core_transfer_eta_hours">%1$d h %2$d min restantes</string>
@@ -80,13 +79,6 @@
     <!-- Playback quality (core/data Settings) -->
     <string name="core_quality_auto">Auto</string>
     <string name="core_quality_original">Original</string>
-    <string name="core_quality_2160">2160p (4K)</string>
-    <string name="core_quality_1080">1080p (HD)</string>
-    <string name="core_quality_720">720p (HD)</string>
-    <string name="core_quality_540">540p</string>
-    <string name="core_quality_360">360p</string>
-    <string name="core_quality_180">180p</string>
-    <string name="core_quality_height">%1$dp</string>
 
     <!-- Time format -->
     <string name="core_time_format_timecode">Timecode</string>
@@ -205,7 +197,7 @@
         <item quantity="other">%d en échec</item>
     </plurals>
     <string name="core_folder_upload_creating">Création des dossiers sur Frame.io…</string>
-    <string name="core_folder_upload_failed">Impossible d’importer « %1$s »</string>
+    <string name="core_folder_upload_failed">Impossible d\'importer « %1$s »</string>
     <string name="core_notify_public_activity">Nouvelle activité dans Final(ish)</string>
     <string name="core_notify_public_transfer">Transfert dans Final(ish)</string>
     <string name="core_notify_new_version_one">Nouvelle version importée (V%1$d)</string>
@@ -214,4 +206,27 @@
         <item quantity="many">%1$d nouvelles versions importées (V%2$d)</item>
         <item quantity="other">%1$d nouvelles versions importées (V%2$d)</item>
     </plurals>
+
+    <!-- Short remaining durations (Format.remaining) -->
+    <string name="core_time_minutes_short">%1$d min</string>
+    <string name="core_time_hours_short">%1$d h</string>
+    <string name="core_time_days_short">%1$d j</string>
+
+    <!-- OAuth & loopback sign-in -->
+    <string name="core_oauth_expired">La connexion a expiré, veuillez réessayer.</string>
+    <string name="core_oauth_mismatch">L\'état OAuth ne correspond pas : veuillez réessayer.</string>
+    <string name="core_oauth_missing_code">Code d\'autorisation manquant.</string>
+    <string name="core_oauth_adobe_failed">La connexion à Adobe n\'a pas abouti (erreur %1$d). Veuillez réessayer.</string>
+    <string name="core_oauth_loopback_title">Connecté</string>
+    <string name="core_oauth_loopback_body">Vous pouvez revenir dans Final(ish).</string>
+    <string name="core_oauth_loopback_button">Retour à Final(ish)</string>
+
+    <!-- Additional plan limit features -->
+    <string name="core_plan_feature_share_disable_downloads">désactivation des téléchargements sur les liens de partage</string>
+    <string name="core_plan_feature_share_disable_comments">désactivation des commentaires sur les liens de partage</string>
+    <string name="core_plan_feature_share_hide_versions">masquage des versions sur les liens de partage</string>
+    <string name="core_plan_feature_custom_branding">personnalisation de marque</string>
+    <string name="core_plan_feature_restricted_projects">projets restreints</string>
+    <string name="core_plan_feature_internal_comments">commentaires internes</string>
+    <string name="core_plan_feature_multiple_workspaces">plusieurs espaces de travail</string>
 </resources>

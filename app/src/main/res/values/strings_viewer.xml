@@ -18,7 +18,7 @@
     <string name="viewer_action_rename">Rename</string>
     <string name="viewer_action_delete">Delete</string>
     <string name="viewer_action_report_problem">Report a problem</string>
-    <string name="viewer_version_short">V%1$d</string>
+    <string name="viewer_version_short" translatable="false">V%1$d</string>
     <string name="viewer_uploaded_by">Uploaded by %1$s</string>
     <string name="viewer_back">Back</string>
     <string name="viewer_add_to_share_link">Add to share link</string>
@@ -26,7 +26,7 @@
     <string name="viewer_untitled_share">Untitled share</string>
 
     <!-- Office documents -->
-    <string name="viewer_page_counter">%1$d / %2$d</string>
+    <string name="viewer_page_counter" translatable="false">%1$d / %2$d</string>
     <plurals name="viewer_more_sheets">
         <item quantity="one">+%1$d more sheet in the file</item>
         <item quantity="other">+%1$d more sheets in the file</item>
@@ -212,7 +212,7 @@
     <string name="viewer_opt_quality">Quality</string>
     <string name="viewer_opt_guides">Guides</string>
     <string name="viewer_opt_zoom">Zoom</string>
-    <string name="viewer_opt_view_on_asset">View on Asset</string>
+    <string name="viewer_opt_view_on_asset">Overlays &amp; guides</string>
     <string name="viewer_opt_download_still">Download Still</string>
     <string name="viewer_opt_loop">Loop</string>
     <string name="viewer_opt_mute">Mute</string>
@@ -260,13 +260,13 @@
     <string name="viewer_preparing_video">Frame.io is preparing the video</string>
     <string name="viewer_preparing_body">It starts on its own as soon as it\'s ready</string>
     <string name="viewer_media_unavailable_title">Preview not available in Final(ish)</string>
-    <string name="viewer_media_unavailable_body">Frame.io doesn\'t share this file\'s media with apps for your account, for example with the Viewer role or when it must be watermarked. You can view it on Frame.io.</string>
+    <string name="viewer_media_unavailable_body">Frame.io doesn\'t share this file\'s media with third-party apps for your account, for example with the Viewer role or when a watermark is required. You can open it on Frame.io.</string>
     <string name="viewer_open_on_frameio">Open on Frame.io</string>
 
     <!-- Viewer messages (snackbars) -->
     <string name="viewer_msg_offline_comment_queued">You\'re offline — comment will be sent when you reconnect</string>
     <string name="viewer_msg_offline_comment_retry">You\'re offline — tap Retry to send the comment with its attachments</string>
-    <string name="viewer_msg_upload_failed">Upload failed (%1$d)</string>
+    <string name="viewer_msg_upload_failed">upload failed (error %1$d)</string>
     <string name="viewer_msg_attach_failed">Couldn\'t attach %1$s: %2$s</string>
     <string name="viewer_msg_attach_no_size">its size can\'t be read</string>
     <plurals name="viewer_msg_attachments_uploaded">
@@ -339,4 +339,7 @@
     <string name="viewer_action_copy_stack_to">Copy stack to…</string>
     <string name="viewer_action_duplicate_stack">Duplicate stack</string>
     <string name="viewer_action_rename_stack">Rename stack</string>
+
+    <string name="viewer_audio_channels">%1$d ch</string>
+    <string name="viewer_audio_bit_depth">%1$d-bit</string>
 </resources>

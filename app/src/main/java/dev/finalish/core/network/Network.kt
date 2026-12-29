@@ -179,27 +179,41 @@ private fun Throwable.describe(context: Context?): String {
             // "comment_attachments not included in plan" / "feature(s) not included in plan: secure_sharing",
             // possibly several errors at once (expiration and passphrase on a Free plan).
             val planLimits = PlanLimits.featuresIn(body)
+            val isAdobeLinkError = detail?.contains("linked to an Adobe ID", ignoreCase = true) == true
             when {
                 planLimits.isNotEmpty() -> context?.let { PlanLimits.message(it, planLimits) } ?: PlanLimits.message(planLimits)
                 detail?.startsWith("no route found") == true ->
-                    text(R.string.core_error_no_api_route, "Frame.io doesn't offer this through its API for your account yet.")
+                    text(R.string.core_error_no_api_route, "This action isn't available for your Frame.io account in third-party apps yet.")
                 else -> null
-            } ?: when (code()) {
-                401 -> detail ?: text(R.string.core_error_session_expired, "Your session has expired. Please sign in again.")
-                403 -> detail ?: text(R.string.core_error_forbidden, "You don't have permission to do that.")
-                404 -> detail ?: text(R.string.core_error_not_found, "This item no longer exists.")
+            } ?: when (val c = code()) {
+                401 -> if (isAdobeLinkError) detail else {
+                    detail?.let { dev.finalish.core.util.AppLog.w("HTTP 401 detail: ${dev.finalish.core.feedback.Sanitizer.clean(it.take(200))}") }
+                    text(R.string.core_error_session_expired, "Your session has expired. Please sign in again.")
+                }
+                403 -> {
+                    detail?.let { dev.finalish.core.util.AppLog.w("HTTP 403 detail: ${dev.finalish.core.feedback.Sanitizer.clean(it.take(200))}") }
+                    text(R.string.core_error_forbidden, "You don't have permission to do that.")
+                }
+                404 -> {
+                    detail?.let { dev.finalish.core.util.AppLog.w("HTTP 404 detail: ${dev.finalish.core.feedback.Sanitizer.clean(it.take(200))}") }
+                    text(R.string.core_error_not_found, "This item no longer exists.")
+                }
                 429 -> text(R.string.core_error_rate_limited, "Frame.io is rate limiting requests. Try again in a moment.")
-                else -> detail ?: text(R.string.core_error_http, "Frame.io returned an error (${code()}).", code())
+                in 500..599 -> {
+                    detail?.let { dev.finalish.core.util.AppLog.w("HTTP $c detail: ${dev.finalish.core.feedback.Sanitizer.clean(it.take(200))}") }
+                    text(R.string.core_error_http, "Frame.io returned an error ($c).", c)
+                }
+                else -> detail ?: text(R.string.core_error_http, "Frame.io returned an error ($c).", c)
             }
         }
         is PageCapException ->
-            text(R.string.core_error_listing_too_long, "A folder has too many items to list in full, so this was stopped rather than leave files out.")
+            text(R.string.core_error_listing_too_long, "This folder has too many items to load all at once, so the action was stopped to avoid missing files.")
         is IOException -> {
             val chain = generateSequence<Throwable>(this) { it.cause }.take(8).toList()
             when {
-                chain.any { it.isStorageFull() } -> text(R.string.core_error_storage_full, "Not enough free space on this phone.")
+                chain.any { it.isStorageFull() } -> text(R.string.core_error_storage_full, "Not enough free space on this device.")
                 chain.any { it.isConnectivity() } -> text(R.string.core_error_offline, "You appear to be offline.")
-                chain.any { it is java.io.FileNotFoundException } -> text(R.string.core_error_file, "Couldn't read or write the file on this phone.")
+                chain.any { it is java.io.FileNotFoundException } -> text(R.string.core_error_file, "Couldn't read or write the file on this device.")
                 else -> text(R.string.core_error_network, "The connection to Frame.io failed. Try again.")
             }
         }

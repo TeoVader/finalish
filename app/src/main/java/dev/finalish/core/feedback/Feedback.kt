@@ -163,6 +163,33 @@ object DeviceInfo {
             plan?.let { put("Frame.io plan", it) }
         }
     }
+
+    /** Localized label for a [collect] key in the UI ([collect] keeps English keys for the report payload). */
+    @StringRes
+    fun keyLabelRes(key: String): Int? = when (key) {
+        "App" -> R.string.feedback_device_key_app
+        "Android" -> R.string.feedback_device_key_android
+        "Device" -> R.string.feedback_device_key_device
+        "Screen" -> R.string.feedback_device_key_screen
+        "Locale" -> R.string.feedback_device_key_locale
+        "Network" -> R.string.feedback_device_key_network
+        "Screen at report" -> R.string.feedback_device_key_screen_at_report
+        "Account" -> R.string.feedback_device_key_account
+        "Frame.io plan" -> R.string.feedback_device_key_plan
+        else -> null
+    }
+
+    /** Localized value for well-known enum-like [collect] values in the UI. */
+    @StringRes
+    fun valueLabelRes(key: String, value: String): Int? = when {
+        key == "Network" && value == "offline" -> R.string.feedback_device_net_offline
+        key == "Network" && value == "wifi" -> R.string.feedback_device_net_wifi
+        key == "Network" && value == "cellular" -> R.string.feedback_device_net_cellular
+        key == "Network" && value == "other" -> R.string.feedback_device_net_other
+        key == "Screen at report" && value == "unknown" -> R.string.feedback_device_value_unknown
+        key == "Frame.io plan" && value == FramePlan.Unknown.label -> R.string.feedback_plan_unknown
+        else -> null
+    }
 }
 
 /** Grabs the current window (including video surfaces) before the report screen opens. */

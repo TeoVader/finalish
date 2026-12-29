@@ -173,9 +173,14 @@ private fun ConditionPage(field: FieldInfo, onBack: () -> Unit, onDone: (FieldFi
             field.valueOptions.isNotEmpty() -> {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     field.valueOptions.forEach { opt ->
-                        Pill(opt.label, opt.value == value) {
+                        val label = when {
+                            field.type == "toggle" && opt.value.equals("Yes", ignoreCase = true) -> stringResource(R.string.viewer_yes)
+                            field.type == "toggle" && opt.value.equals("No", ignoreCase = true) -> stringResource(R.string.viewer_no)
+                            else -> opt.label
+                        }
+                        Pill(label, opt.value == value) {
                             value = opt.value
-                            displayValue = opt.label.takeIf { it != opt.value }
+                            displayValue = label.takeIf { it != opt.value }
                         }
                     }
                 }

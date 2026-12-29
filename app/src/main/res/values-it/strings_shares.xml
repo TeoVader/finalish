@@ -242,7 +242,7 @@
     <string name="members_role_editor_desc">Carica e modifica, non può eliminare il lavoro altrui</string>
     <string name="members_role_edit_only_desc">Modifica solo le risorse esistenti</string>
     <string name="members_role_commenter_desc">Visualizza e commenta</string>
-    <string name="members_role_viewer_desc">Solo visualizzazione</string>
+    <string name="members_role_viewer_desc">Sola visualizzazione</string>
     <string name="members_is_now_role">%1$s ora è %2$s</string>
     <string name="members_members">Membri</string>
     <string name="members_no_members_title">Ancora nessun membro</string>
@@ -276,7 +276,7 @@
     <string name="shares_remove_reviewer_body">Non potrà più aprire questo link. La modifica è immediata.</string>
     <string name="shares_remove_file_body">I revisori non lo vedranno più tramite questo link. Il file resta nel progetto.</string>
     <string name="shares_opened_with_access_title">Aperto con il tuo accesso</string>
-    <string name="shares_opened_with_access_body">Questo link di condivisione è del tuo account, quindi si è aperto come file o cartella con i tuoi permessi. Scadenza, passphrase, impostazione dei download e filigrana del link qui non valgono.</string>
+    <string name="shares_opened_with_access_body">Questo link di condivisione appartiene al tuo account, quindi è stato aperto direttamente con i tuoi permessi. Scadenza, passphrase, impostazioni di download e filigrana del link qui non si applicano.</string>
     <string name="shares_open_link_in_browser">Apri il link di condivisione nel browser</string>
     <string name="shares_new_template">Nuovo modello</string>
     <string name="shares_edit_template">Modifica modello</string>

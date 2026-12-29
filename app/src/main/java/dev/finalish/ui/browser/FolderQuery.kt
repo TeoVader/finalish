@@ -56,7 +56,11 @@ data class FieldFilter(
     @Composable
     fun label(): String {
         val opLabel = stringResource(op.labelResFor(fieldType))
-        val shown = displayValue?.takeIf { it.isNotBlank() } ?: value
+        val shown = displayValue?.takeIf { it.isNotBlank() } ?: when {
+            fieldType == "toggle" && value.equals("Yes", ignoreCase = true) -> stringResource(R.string.viewer_yes)
+            fieldType == "toggle" && value.equals("No", ignoreCase = true) -> stringResource(R.string.viewer_no)
+            else -> value
+        }
         return if (op.needsValue) "$field $opLabel $shown" else "$field $opLabel"
     }
 }
@@ -153,13 +157,14 @@ fun Asset.fieldText(
     name: String,
     /** "3 people": the UI passes the translated plural; sorting only needs a stable text. */
     people: (Int) -> String = { "$it ${if (it == 1) "person" else "people"}" },
+    res: android.content.res.Resources? = null,
 ): String? =
     if (name == NAME_FIELD) this.name
     else field(name)?.let { f ->
         when {
             f.fieldType in USER_TYPES -> f.userIds().size.takeIf { it > 0 }?.let(people)
             f.isEmpty() -> null
-            else -> f.prettyValue()
+            else -> f.prettyValue(res)
         }
     }
 

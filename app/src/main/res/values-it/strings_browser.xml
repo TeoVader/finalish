@@ -56,8 +56,6 @@
     <string name="browser_dir_oldest">Meno recenti</string>
     <string name="browser_dir_largest">Più grandi</string>
     <string name="browser_dir_smallest">Più piccoli</string>
-    <string name="browser_dir_a_z">A → Z</string>
-    <string name="browser_dir_z_a">Z → A</string>
 
     <!-- ui/browser: cards -->
     <plurals name="browser_comment_count">
@@ -79,7 +77,6 @@
     <string name="browser_action_copy_to">Copia in…</string>
     <string name="browser_action_delete">Elimina</string>
     <string name="browser_processing">Elaborazione</string>
-    <string name="browser_version_badge">V%1$d</string>
     <string name="browser_versions">Versioni</string>
 
     <!-- ui/browser: pickers -->
@@ -248,8 +245,6 @@
         <item quantity="many">In corso · %1$d file</item>
         <item quantity="other">In corso · %1$d file</item>
     </plurals>
-    <string name="transfers_eta_min">%1$d min</string>
-    <string name="transfers_eta_sec">%1$d s</string>
     <string name="transfers_on_this_phone">%1$s su questo dispositivo</string>
     <string name="transfers_offline_empty_title">Ancora niente offline</string>
     <string name="transfers_offline_empty_message">Salva i file per la revisione offline dal visualizzatore o selezionandoli in una cartella. I commenti scritti offline si sincronizzano automaticamente.</string>
@@ -345,7 +340,7 @@
     <string name="notifications_share_views">Visualizzazioni dei link di condivisione</string>
     <string name="notifications_settings_footer">Disattiva le notifiche sul dispositivo di un progetto dal suo menu ⋯. Le notifiche email si impostano su frame.io.</string>
     <string name="notifications_background_title">Le notifiche potrebbero non arrivare</string>
-    <string name="notifications_background_body">Questo telefono limita Final(ish) in background, quindi i nuovi commenti compaiono solo quando apri l\'app. Consenti l\'attività in background (su Xiaomi e altri telefoni attiva anche l\'Avvio automatico).</string>
+    <string name="notifications_background_body">Questo dispositivo limita Final(ish) in background, quindi i nuovi commenti compaiono solo quando apri l\'app. Consenti l\'attività in background (su Xiaomi e altri dispositivi attiva anche l\'Avvio automatico).</string>
     <string name="notifications_background_action">Apri impostazioni</string>
     <plurals name="notifications_unread">
         <item quantity="one">%1$d non letta</item>
@@ -406,7 +401,7 @@
     <string name="browser_folder_upload_nothing_new">Tutti i file di “%1$s” sono già presenti</string>
     <string name="transfers_tab_downloads">Download · %1$d</string>
     <string name="transfers_downloads_empty_title">Ancora nessun download</string>
-    <string name="transfers_downloads_empty_message">I file e le cartelle che salvi con “Scarica” finiscono nella cartella Download del telefono e compaiono qui.</string>
+    <string name="transfers_downloads_empty_message">I file e le cartelle che salvi con “Scarica” finiscono nella cartella Download del dispositivo e compaiono qui.</string>
     <plurals name="transfers_saved_count">
         <item quantity="one">%1$d salvato</item>
         <item quantity="many">%1$d salvati</item>
@@ -497,4 +492,20 @@
         <item quantity="many">%1$d nuove versioni aggiunte a %2$s</item>
         <item quantity="other">%1$d nuove versioni aggiunte a %2$s</item>
     </plurals>
+
+    <!-- Plural-subject notification headlines (2+ actors) -->
+    <string name="notifications_comment_one_multi">%1$s hanno lasciato un commento su %2$s</string>
+    <plurals name="notifications_comments_many_multi">
+        <item quantity="one">%1$s hanno lasciato %2$d commento su %3$s</item>
+        <item quantity="many">%1$s hanno lasciato %2$d commenti su %3$s</item>
+        <item quantity="other">%1$s hanno lasciato %2$d commenti su %3$s</item>
+    </plurals>
+    <string name="notifications_reply_one_multi">%1$s ti hanno risposto su %2$s</string>
+    <plurals name="notifications_replies_many_multi">
+        <item quantity="one">%1$s ti hanno lasciato %2$d risposta su %3$s</item>
+        <item quantity="many">%1$s ti hanno lasciato %2$d risposte su %3$s</item>
+        <item quantity="other">%1$s ti hanno lasciato %2$d risposte su %3$s</item>
+    </plurals>
+    <string name="notifications_mention_multi">%1$s ti hanno menzionato su %2$s</string>
+    <string name="notifications_link_opened_by_multi">%1$s hanno aperto il tuo link %2$s</string>
 </resources>

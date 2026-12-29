@@ -59,27 +59,44 @@ object Format {
      * Decimal units (1 GB = 1000³ bytes), like Frame.io and Android: a Free plan reads "2.0 GB".
      * A negative size (an unknown length, -1) reads "0 B".
      */
-    fun bytes(size: Long): String {
+    fun bytes(size: Long, locale: Locale = Locale.getDefault()): String {
         if (size < 0) return "0 B"
         if (size < 1000) return "$size B"
         val units = arrayOf("KB", "MB", "GB", "TB")
         val exp = (ln(size.toDouble()) / ln(1000.0)).toInt().coerceIn(1, units.size)
         val v = size / 1000.0.pow(exp)
-        return String.format(Locale.US, if (v >= 100) "%.0f %s" else "%.1f %s", v, units[exp - 1])
+        return String.format(locale, if (v >= 100) "%.0f %s" else "%.1f %s", v, units[exp - 1])
     }
 
     /**
-     * Time left until [iso], rounded up: a link made "for 7 days" reads "7d", not "6d",
-     * a few seconds later. Null once it has passed.
+     * Time left until [iso], rounded up: a link made "for 7 days" reads "7d" (or the localized
+     * equivalent, e.g. "7 g", "7 T.", "7 j"), not "6d", a few seconds later. Null once it has passed.
      */
-    fun remaining(iso: String?, now: Instant = Instant.now()): String? {
+    fun remaining(iso: String?, now: Instant = Instant.now()): String? =
+        remaining(AppLocale.appContext?.resources, iso, now)
+
+    /** Localized [remaining] using [context]'s resources. */
+    fun remaining(context: android.content.Context, iso: String?, now: Instant = Instant.now()): String? =
+        remaining(context.resources, iso, now)
+
+    /** Localized [remaining] using [res] (falls back to English when [res] is null in plain unit tests). */
+    fun remaining(res: android.content.res.Resources?, iso: String?, now: Instant = Instant.now()): String? {
         val end = parseInstant(iso) ?: return null
         val mins = java.time.Duration.between(now, end).toMinutes()
         if (mins < 0) return null
         return when {
-            mins < 60 -> "${mins.coerceAtLeast(1)}m"
-            mins < 24 * 60 -> "${(mins + 59) / 60}h"
-            else -> "${(mins + 24 * 60 - 1) / (24 * 60)}d"
+            mins < 60 -> {
+                val n = mins.coerceAtLeast(1).toInt()
+                res?.getString(dev.finalish.R.string.core_time_minutes_short, n) ?: "${n}m"
+            }
+            mins < 24 * 60 -> {
+                val n = ((mins + 59) / 60).toInt()
+                res?.getString(dev.finalish.R.string.core_time_hours_short, n) ?: "${n}h"
+            }
+            else -> {
+                val n = ((mins + 24 * 60 - 1) / (24 * 60)).toInt()
+                res?.getString(dev.finalish.R.string.core_time_days_short, n) ?: "${n}d"
+            }
         }
     }
 

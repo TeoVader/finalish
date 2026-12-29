@@ -241,22 +241,35 @@ private fun kindIcon(k: Kind): ImageVector = when (k) {
 
 /** "Jordan and 1 other left 8 comments on Cut_v2.mp4", in the official inbox's words, from the string resources. */
 internal fun headline(e: ActivityEvent, res: Resources): String {
+    val plural = e.actors.size >= 2
     val who = when (e.actors.size) {
         0 -> res.getString(R.string.notifications_someone)
         1 -> e.actors[0]
         else -> res.getQuantityString(R.plurals.notifications_actors_others, e.actors.size - 1, e.actors.last(), e.actors.size - 1)
     }
     return when (e.kind) {
-        Kind.Comments -> if (e.count == 1) res.getString(R.string.notifications_comment_one, who, e.title)
-            else res.getQuantityString(R.plurals.notifications_comments_many, e.count, who, e.count, e.title)
-        Kind.Replies -> if (e.count == 1) res.getString(R.string.notifications_reply_one, who, e.title)
-            else res.getQuantityString(R.plurals.notifications_replies_many, e.count, who, e.count, e.title)
-        Kind.Mention -> res.getString(R.string.notifications_mention, who, e.title)
+        Kind.Comments -> if (e.count == 1) {
+            res.getString(if (plural) R.string.notifications_comment_one_multi else R.string.notifications_comment_one, who, e.title)
+        } else {
+            res.getQuantityString(
+                if (plural) R.plurals.notifications_comments_many_multi else R.plurals.notifications_comments_many,
+                e.count, who, e.count, e.title,
+            )
+        }
+        Kind.Replies -> if (e.count == 1) {
+            res.getString(if (plural) R.string.notifications_reply_one_multi else R.string.notifications_reply_one, who, e.title)
+        } else {
+            res.getQuantityString(
+                if (plural) R.plurals.notifications_replies_many_multi else R.plurals.notifications_replies_many,
+                e.count, who, e.count, e.title,
+            )
+        }
+        Kind.Mention -> res.getString(if (plural) R.string.notifications_mention_multi else R.string.notifications_mention, who, e.title)
         Kind.UploadReady -> res.getString(R.string.notifications_upload_ready, e.title)
         Kind.ShareViewed -> if (e.actors.isEmpty()) {
             if (e.count == 1) res.getString(R.string.notifications_link_opened_once, e.title)
             else res.getQuantityString(R.plurals.notifications_link_opened_times, e.count, e.title, e.count)
-        } else res.getString(R.string.notifications_link_opened_by, who, e.title)
+        } else res.getString(if (plural) R.string.notifications_link_opened_by_multi else R.string.notifications_link_opened_by, who, e.title)
         Kind.NewVersion -> if (e.count == 1) res.getString(R.string.notifications_new_version_one, e.title)
             else res.getQuantityString(R.plurals.notifications_new_versions_many, e.count, e.count, e.title)
     }

@@ -68,7 +68,7 @@ class TrashViewModelTest : ViewModelTest() {
         frameio.on("GET accounts/acc/projects/p1/recently_deleted", """{"errors":[{"detail":"Boom"}]}""", code = 500)
         vm.onEvent(TrashEvent.Bind("acc", "p1"))
         val state = awaitValue(vm.state) { it.error != null }
-        assertEquals("Boom", state.error)
+        assertEquals(app.getString(R.string.core_error_http, 500), state.error)
         assertEquals(null, state.items)
     }
 }

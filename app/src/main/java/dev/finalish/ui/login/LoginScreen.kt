@@ -185,7 +185,10 @@ class LoginViewModel(app: Application, private val auth: AuthManager) : AndroidV
                     }
                     server = opened
                     launchTab()
-                    val redirect = LoopbackReceiver.awaitRedirect(opened, cfg.redirectUri, expectedState)
+                    val redirect = LoopbackReceiver.awaitRedirect(
+                        opened, cfg.redirectUri, expectedState,
+                        pageStrings = LoopbackReceiver.SuccessPageStrings.from(getApplication()),
+                    )
                     complete(redirect)
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e

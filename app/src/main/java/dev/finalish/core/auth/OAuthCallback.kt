@@ -60,12 +60,22 @@ internal object OAuthCallback {
         if (q["state"] != pending.state) return Outcome.Failed(MISMATCH)
         if (now - pending.startedAt !in 0..MAX_AGE_MS) return Outcome.Failed(EXPIRED)
         q["error"]?.let { return Outcome.Failed(q["error_description"] ?: it) }
-        val code = q["code"]?.takeIf { it.isNotEmpty() } ?: return Outcome.Failed("Missing authorization code")
+        val code = q["code"]?.takeIf { it.isNotEmpty() } ?: return Outcome.Failed(MISSING_CODE)
         return Outcome.Code(code, pending)
     }
 
     const val EXPIRED = "Sign-in expired, please retry."
     const val MISMATCH = "OAuth state mismatch — please retry."
+    const val MISSING_CODE = "Missing authorization code"
+
+    /** Maps known OAuth callback errors to localized string resources. */
+    @androidx.annotation.StringRes
+    fun errorRes(message: String): Int? = when (message) {
+        EXPIRED -> dev.finalish.R.string.core_oauth_expired
+        MISMATCH -> dev.finalish.R.string.core_oauth_mismatch
+        MISSING_CODE -> dev.finalish.R.string.core_oauth_missing_code
+        else -> null
+    }
 
     private fun parse(uri: String): URI? = runCatching { URI(uri.trim()) }.getOrNull()?.takeIf { it.scheme != null }
 

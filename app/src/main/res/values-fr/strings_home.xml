@@ -46,14 +46,14 @@
     <string name="settings_section_permissions">Autorisations</string>
     <string name="settings_revoke_permission_hint">Pour révoquer une autorisation, utilisez les paramètres des applications d\'Android.</string>
     <string name="settings_section_about">À propos</string>
-    <string name="settings_about_disclaimer">Client open source non officiel. Non affilié à Adobe ni à Frame.io.</string>
+    <string name="settings_about_disclaimer">Application open source non officielle pour Frame.io. Non affiliée à Adobe ni à Frame.io.</string>
     <string name="settings_source_code">Code source</string>
     <string name="settings_privacy_policy">Règles de confidentialité</string>
     <string name="settings_terms_of_use">Conditions d\'utilisation</string>
     <string name="settings_open_source_licenses">Licences open source</string>
     <string name="settings_sign_in_method">Méthode de connexion</string>
     <string name="settings_sign_in_demo">Démo</string>
-    <string name="settings_demo_media_credits">Big Buck Bunny © 2008 Blender Foundation (bigbuckbunny.org), Sintel © Blender Foundation (durian.blender.org), Tears of Steel (CC) Blender Foundation (mango.blender.org), tous sous CC BY 3.0. Exemples de photos provenant d’Unsplash via picsum.photos.</string>
+    <string name="settings_demo_media_credits">Big Buck Bunny © 2008 Blender Foundation (bigbuckbunny.org), Sintel © Blender Foundation (durian.blender.org), Tears of Steel (CC) Blender Foundation (mango.blender.org), tous sous CC BY 3.0. Exemples de photos provenant d\'Unsplash via picsum.photos.</string>
     <string name="settings_demo_media">Médias de démo : %1$s</string>
     <string name="settings_trademarks_notice">Adobe et Frame.io sont des marques déposées ou des marques commerciales d\'Adobe aux États-Unis et/ou dans d\'autres pays. Médias de démo : %1$s</string>
     <string name="settings_sign_out">Se déconnecter</string>
@@ -265,7 +265,6 @@
     <string name="feedback_share_report">Partager le rapport…</string>
     <string name="feedback_share_report_hint">L\'envoyer plutôt dans une discussion ou par e-mail</string>
     <string name="feedback_your_reports">Vos rapports</string>
-    <string name="feedback_report_row_title">%1$s · %2$s</string>
     <string name="feedback_status_sent">Envoyé</string>
     <string name="feedback_status_shared">Partagé</string>
     <string name="feedback_status_failed">Échec</string>
@@ -309,7 +308,7 @@
         <item quantity="many">Relecture finale · %1$d vues</item>
         <item quantity="other">Relecture finale · %1$d vues</item>
     </plurals>
-    <string name="onboarding_art_share_link">Lien de partage</string>
+    <string name="onboarding_art_share_link">Partager le lien</string>
     <string name="onboarding_permission_notifications">Notifications</string>
     <string name="onboarding_permission_notifications_why">Nouveaux commentaires, importations terminées, liens ouverts par votre client.</string>
     <string name="onboarding_permission_background">Importations en arrière-plan</string>
@@ -355,7 +354,7 @@
     <string name="login_client_id">ID client</string>
     <string name="login_redirect_uri">URI de redirection</string>
     <string name="login_save_credential">Enregistrer les identifiants</string>
-    <string name="login_unofficial_disclaimer">Client non officiel. Non affilié à Adobe ni à Frame.io, ni approuvé ou sponsorisé par eux.</string>
+    <string name="login_unofficial_disclaimer">Application non officielle pour Frame.io. Non affiliée à Adobe ni à Frame.io, ni approuvée ou sponsorisée par eux.</string>
     <string name="login_session_expired">Session expirée</string>
     <string name="login_session_expired_body">Reconnectez-vous avec Adobe. Vos fichiers hors connexion sont toujours là.</string>
     <plurals name="home_notifications_unread">
@@ -376,4 +375,19 @@
     <string name="home_filter_projects">Filtrer les projets</string>
     <string name="home_filter_projects_hint">Filtrer les projets et espaces de travail…</string>
     <string name="home_no_projects_match">Aucun projet ne correspond à « %1$s ».</string>
+
+    <!-- Feedback device & app info labels -->
+    <string name="feedback_device_key_app">Application</string>
+    <string name="feedback_device_key_device">Appareil</string>
+    <string name="feedback_device_key_screen">Écran</string>
+    <string name="feedback_device_key_locale">Langue</string>
+    <string name="feedback_device_key_network">Réseau</string>
+    <string name="feedback_device_key_screen_at_report">Écran au signalement</string>
+    <string name="feedback_device_key_account">Compte</string>
+    <string name="feedback_device_key_plan">Forfait Frame.io</string>
+    <string name="feedback_device_net_offline">Hors ligne</string>
+    <string name="feedback_device_net_wifi">Wi-Fi</string>
+    <string name="feedback_device_net_cellular">Données mobiles</string>
+    <string name="feedback_device_net_other">Autre</string>
+    <string name="feedback_device_value_unknown">Inconnu</string>
 </resources>

@@ -46,7 +46,7 @@
     <string name="settings_section_permissions">Berechtigungen</string>
     <string name="settings_revoke_permission_hint">Berechtigungen kannst du in den App-Einstellungen von Android widerrufen.</string>
     <string name="settings_section_about">Über</string>
-    <string name="settings_about_disclaimer">Inoffizieller Open-Source-Client. Nicht mit Adobe oder Frame.io verbunden.</string>
+    <string name="settings_about_disclaimer">Inoffizielle Open-Source-App für Frame.io. Nicht mit Adobe oder Frame.io verbunden.</string>
     <string name="settings_source_code">Quellcode</string>
     <string name="settings_privacy_policy">Datenschutzerklärung</string>
     <string name="settings_terms_of_use">Nutzungsbedingungen</string>
@@ -258,7 +258,6 @@
     <string name="feedback_share_report">Bericht teilen…</string>
     <string name="feedback_share_report_hint">Stattdessen per Chat oder E-Mail senden</string>
     <string name="feedback_your_reports">Deine Berichte</string>
-    <string name="feedback_report_row_title">%1$s · %2$s</string>
     <string name="feedback_status_sent">Gesendet</string>
     <string name="feedback_status_shared">Geteilt</string>
     <string name="feedback_status_failed">Fehlgeschlagen</string>
@@ -346,7 +345,7 @@
     <string name="login_client_id">Client-ID</string>
     <string name="login_redirect_uri">Weiterleitungs-URI</string>
     <string name="login_save_credential">Anmeldedaten speichern</string>
-    <string name="login_unofficial_disclaimer">Inoffizieller Client. Nicht mit Adobe oder Frame.io verbunden, von ihnen unterstützt oder gesponsert.</string>
+    <string name="login_unofficial_disclaimer">Inoffizielle App für Frame.io. Nicht mit Adobe oder Frame.io verbunden, von ihnen unterstützt oder gesponsert.</string>
     <string name="login_session_expired">Sitzung abgelaufen</string>
     <string name="login_session_expired_body">Melde dich erneut mit Adobe an. Deine Offlinedateien sind noch da.</string>
     <plurals name="home_notifications_unread">
@@ -365,4 +364,19 @@
     <string name="home_filter_projects">Projekte filtern</string>
     <string name="home_filter_projects_hint">Projekte und Arbeitsbereiche filtern…</string>
     <string name="home_no_projects_match">Keine Projekte passen zu „%1$s“.</string>
+
+    <!-- Feedback device & app info labels -->
+    <string name="feedback_device_key_app">App</string>
+    <string name="feedback_device_key_device">Gerät</string>
+    <string name="feedback_device_key_screen">Bildschirm</string>
+    <string name="feedback_device_key_locale">Sprache</string>
+    <string name="feedback_device_key_network">Netzwerk</string>
+    <string name="feedback_device_key_screen_at_report">Ansicht</string>
+    <string name="feedback_device_key_account">Konto</string>
+    <string name="feedback_device_key_plan">Frame.io-Abo</string>
+    <string name="feedback_device_net_offline">Offline</string>
+    <string name="feedback_device_net_wifi">WLAN</string>
+    <string name="feedback_device_net_cellular">Mobilfunk</string>
+    <string name="feedback_device_net_other">Sonstige</string>
+    <string name="feedback_device_value_unknown">Unbekannt</string>
 </resources>

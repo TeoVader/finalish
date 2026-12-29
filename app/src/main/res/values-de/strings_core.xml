@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Errors shown on screen (core/network userMessage) -->
-    <string name="core_error_no_api_route">Frame.io bietet das für dein Konto noch nicht über die API an.</string>
+    <string name="core_error_no_api_route">Diese Aktion ist für dein Frame.io-Konto in Drittanbieter-Apps noch nicht verfügbar.</string>
     <string name="core_error_session_expired">Deine Sitzung ist abgelaufen. Bitte melde dich erneut an.</string>
     <string name="core_error_forbidden">Du hast keine Berechtigung dafür.</string>
     <string name="core_error_not_found">Dieses Element existiert nicht mehr.</string>
@@ -10,7 +10,7 @@
     <string name="core_error_offline">Du scheinst offline zu sein.</string>
     <string name="core_error_storage_full">Nicht genügend freier Speicher auf diesem Gerät.</string>
     <string name="core_error_file">Die Datei auf diesem Gerät konnte nicht gelesen oder geschrieben werden.</string>
-    <string name="core_error_listing_too_long">Ein Ordner enthält zu viele Elemente, um alle aufzulisten. Der Vorgang wurde abgebrochen, damit keine Dateien fehlen.</string>
+    <string name="core_error_listing_too_long">Dieser Ordner enthält zu viele Elemente, um alle auf einmal zu laden. Der Vorgang wurde gestoppt, damit keine Dateien fehlen.</string>
     <string name="core_error_network">Die Verbindung zu Frame.io ist fehlgeschlagen. Versuche es erneut.</string>
     <string name="core_error_generic">Etwas ist schiefgelaufen.</string>
 
@@ -46,7 +46,6 @@
     <string name="core_transfer_read_failed">Die geteilte Datei konnte nicht gelesen werden</string>
     <!-- "25.1 MB of 79.0 MB" -->
     <string name="core_transfer_progress">%1$s von %2$s</string>
-    <string name="core_transfer_speed">%1$s/s</string>
     <string name="core_transfer_eta_seconds">Noch %1$d s</string>
     <string name="core_transfer_eta_minutes">Noch %1$d min %2$d s</string>
     <string name="core_transfer_eta_hours">Noch %1$d h %2$d min</string>
@@ -78,14 +77,7 @@
     <!-- Playback quality (core/data Settings) -->
     <string name="core_quality_auto">Automatisch</string>
     <string name="core_quality_original">Original</string>
-    <string name="core_quality_2160">2160p (4K)</string>
-    <string name="core_quality_1080">1080p (HD)</string>
-    <string name="core_quality_720">720p (HD)</string>
-    <string name="core_quality_540">540p</string>
-    <string name="core_quality_360">360p</string>
-    <string name="core_quality_180">180p</string>
     <!-- A rendition height without a named quality: "1440p" -->
-    <string name="core_quality_height">%1$dp</string>
 
     <!-- Time format -->
     <string name="core_time_format_timecode">Timecode</string>
@@ -203,4 +195,27 @@
         <item quantity="one">%1$d neue Version hochgeladen (V%2$d)</item>
         <item quantity="other">%1$d neue Versionen hochgeladen (V%2$d)</item>
     </plurals>
+
+    <!-- Short remaining durations (Format.remaining) -->
+    <string name="core_time_minutes_short">%1$d min</string>
+    <string name="core_time_hours_short">%1$d h</string>
+    <string name="core_time_days_short">%1$d T.</string>
+
+    <!-- OAuth & loopback sign-in -->
+    <string name="core_oauth_expired">Anmeldung abgelaufen, bitte versuch es erneut.</string>
+    <string name="core_oauth_mismatch">OAuth-Status stimmt nicht überein – bitte versuch es erneut.</string>
+    <string name="core_oauth_missing_code">Autorisierungscode fehlt.</string>
+    <string name="core_oauth_adobe_failed">Adobe-Anmeldung wurde nicht abgeschlossen (Fehler %1$d). Bitte versuch es erneut.</string>
+    <string name="core_oauth_loopback_title">Angemeldet</string>
+    <string name="core_oauth_loopback_body">Du kannst zu Final(ish) zurückkehren.</string>
+    <string name="core_oauth_loopback_button">Zurück zu Final(ish)</string>
+
+    <!-- Additional plan limit features -->
+    <string name="core_plan_feature_share_disable_downloads">Deaktivierung von Downloads in Freigabelinks</string>
+    <string name="core_plan_feature_share_disable_comments">Deaktivierung von Kommentaren in Freigabelinks</string>
+    <string name="core_plan_feature_share_hide_versions">Ausblendung von Versionen in Freigabelinks</string>
+    <string name="core_plan_feature_custom_branding">individuellen Branding-Optionen</string>
+    <string name="core_plan_feature_restricted_projects">eingeschränkten Projekte</string>
+    <string name="core_plan_feature_internal_comments">internen Kommentare</string>
+    <string name="core_plan_feature_multiple_workspaces">mehreren Arbeitsbereiche</string>
 </resources>

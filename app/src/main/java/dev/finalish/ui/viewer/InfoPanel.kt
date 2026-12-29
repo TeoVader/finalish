@@ -190,7 +190,7 @@ fun InfoPanel(
             Card(stringResource(R.string.viewer_card_details)) {
                 DetailRow(stringResource(R.string.viewer_detail_name), file.name)
                 DetailRow(stringResource(R.string.viewer_detail_type), file.mediaType ?: "—")
-                technicalFormat(file)?.let { DetailRow(stringResource(R.string.viewer_detail_format), it) }
+                technicalFormat(file, androidx.compose.ui.platform.LocalResources.current)?.let { DetailRow(stringResource(R.string.viewer_detail_format), it) }
                 DetailRow(stringResource(R.string.viewer_detail_size), Format.bytes(file.fileSize))
                 DetailRow(stringResource(R.string.viewer_detail_uploaded), Format.dateTime(file.createdAt))
                 DetailRow(stringResource(R.string.viewer_detail_updated), Format.dateTime(file.updatedAt))
@@ -290,11 +290,16 @@ private fun ExifCard(file: Asset) {
             runCatching { dev.finalish.core.media.ExifPeek.read(http, url) }.getOrDefault(emptyList())
         }
     }
-    if (rows.isNotEmpty()) Card(stringResource(R.string.viewer_card_camera)) { rows.forEach { (k, v) -> DetailRow(k, v) } }
+    if (rows.isNotEmpty()) Card(stringResource(R.string.viewer_card_camera)) {
+        rows.forEach { (k, v) ->
+            val label = dev.finalish.core.media.ExifPeek.labelRes(k)?.let { stringResource(it) } ?: k
+            DetailRow(label, v)
+        }
+    }
 }
 
 /** "H.264 · 1920×1080 · 25 fps", "AAC · 48 kHz · stereo", "4000×2667": from Frame.io's technical metadata. */
-internal fun technicalFormat(file: Asset): String? {
+internal fun technicalFormat(file: Asset, res: android.content.res.Resources? = null): String? {
     fun num(name: String) = file.meta(name)?.doubleValue
     fun text(name: String) = file.meta(name)?.textValue?.takeIf { it.isNotBlank() }
     val size = num("Resolution - Width")?.let { w -> num("Resolution - Height")?.let { h -> "${w.toInt()}×${h.toInt()}" } }
@@ -309,7 +314,13 @@ internal fun technicalFormat(file: Asset): String? {
     val audio = listOfNotNull(
         text("Audio Codec"),
         num("Audio Sample Rate")?.takeIf { it > 0 }?.let { r -> if (r % 1000.0 == 0.0) "${(r / 1000).toInt()} kHz" else String.format(java.util.Locale.US, "%.1f kHz", r / 1000) },
-        num("Audio Channels")?.toInt()?.takeIf { it > 0 }?.let { when (it) { 1 -> "mono"; 2 -> "stereo"; else -> "$it ch" } },
+        num("Audio Channels")?.toInt()?.takeIf { it > 0 }?.let {
+            when (it) {
+                1 -> res?.getString(R.string.viewer_audio_mono) ?: "mono"
+                2 -> res?.getString(R.string.viewer_audio_stereo) ?: "stereo"
+                else -> res?.getString(R.string.viewer_audio_channels, it) ?: "$it ch"
+            }
+        },
     )
     return when (file.kind) {
         dev.finalish.core.model.MediaKind.Video -> listOfNotNull(codec, size, fps)

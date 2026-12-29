@@ -52,8 +52,6 @@
     <string name="browser_dir_oldest">Älteste</string>
     <string name="browser_dir_largest">Größte</string>
     <string name="browser_dir_smallest">Kleinste</string>
-    <string name="browser_dir_a_z">A → Z</string>
-    <string name="browser_dir_z_a">Z → A</string>
 
     <!-- ui/browser: cards -->
     <plurals name="browser_comment_count">
@@ -74,7 +72,6 @@
     <string name="browser_action_copy_to">Kopieren nach…</string>
     <string name="browser_action_delete">Löschen</string>
     <string name="browser_processing">Wird verarbeitet</string>
-    <string name="browser_version_badge">V%1$d</string>
     <string name="browser_versions">Versionen</string>
 
     <!-- ui/browser: pickers -->
@@ -236,8 +233,6 @@
         <item quantity="one">Läuft · %1$d Datei</item>
         <item quantity="other">Läuft · %1$d Dateien</item>
     </plurals>
-    <string name="transfers_eta_min">%1$d min</string>
-    <string name="transfers_eta_sec">%1$d s</string>
     <string name="transfers_on_this_phone">%1$s auf diesem Gerät</string>
     <string name="transfers_offline_empty_title">Noch nichts offline</string>
     <string name="transfers_offline_empty_message">Speichere Dateien für die Offline-Prüfung im Datei-Viewer oder indem du sie in einem Ordner auswählst. Offline geschriebene Kommentare werden automatisch synchronisiert.</string>
@@ -333,7 +328,7 @@
     <string name="notifications_share_views">Aufrufe von Freigabelinks</string>
     <string name="notifications_settings_footer">Schalte die Push-Benachrichtigungen eines Projekts über sein ⋯-Menü aus. E-Mail-Benachrichtigungen werden auf frame.io eingestellt.</string>
     <string name="notifications_background_title">Benachrichtigungen kommen evtl. nicht an</string>
-    <string name="notifications_background_body">Dieses Telefon schränkt Final(ish) im Hintergrund ein, daher erscheinen neue Kommentare erst beim Öffnen der App. Erlaube die Hintergrundaktivität (auf Xiaomi und einigen anderen Telefonen auch Autostart einschalten).</string>
+    <string name="notifications_background_body">Dieses Gerät schränkt Final(ish) im Hintergrund ein, daher erscheinen neue Kommentare erst beim Öffnen der App. Erlaube die Hintergrundaktivität (auf Xiaomi und einigen anderen Geräten auch Autostart einschalten).</string>
     <string name="notifications_background_action">Einstellungen öffnen</string>
     <plurals name="notifications_unread">
         <item quantity="one">%1$d ungelesen</item>
@@ -387,7 +382,7 @@
     <string name="browser_folder_upload_nothing_new">Alle Dateien aus „%1$s“ sind schon vorhanden</string>
     <string name="transfers_tab_downloads">Downloads · %1$d</string>
     <string name="transfers_downloads_empty_title">Noch keine Downloads</string>
-    <string name="transfers_downloads_empty_message">Dateien und Ordner, die du mit „Download“ speicherst, landen im Download-Ordner des Telefons und erscheinen hier.</string>
+    <string name="transfers_downloads_empty_message">Dateien und Ordner, die du mit „Download“ speicherst, landen im Download-Ordner dieses Geräts und erscheinen hier.</string>
     <plurals name="transfers_saved_count">
         <item quantity="one">%1$d gespeichert</item>
         <item quantity="other">%1$d gespeichert</item>
@@ -465,4 +460,18 @@
         <item quantity="one">%1$d neue Version wurde zu %2$s hinzugefügt</item>
         <item quantity="other">%1$d neue Versionen wurden zu %2$s hinzugefügt</item>
     </plurals>
+
+    <!-- Plural-subject notification headlines (2+ actors) -->
+    <string name="notifications_comment_one_multi">%1$s haben %2$s kommentiert</string>
+    <plurals name="notifications_comments_many_multi">
+        <item quantity="one">%1$s haben %2$d Kommentar zu %3$s hinterlassen</item>
+        <item quantity="other">%1$s haben %2$d Kommentare zu %3$s hinterlassen</item>
+    </plurals>
+    <string name="notifications_reply_one_multi">%1$s haben dir zu %2$s geantwortet</string>
+    <plurals name="notifications_replies_many_multi">
+        <item quantity="one">%1$s haben dir %2$d Antwort zu %3$s geschrieben</item>
+        <item quantity="other">%1$s haben dir %2$d Antworten zu %3$s geschrieben</item>
+    </plurals>
+    <string name="notifications_mention_multi">%1$s haben dich in %2$s erwähnt</string>
+    <string name="notifications_link_opened_by_multi">%1$s haben deinen Link %2$s geöffnet</string>
 </resources>

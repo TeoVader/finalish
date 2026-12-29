@@ -382,8 +382,14 @@ internal fun formatLine(file: Asset, res: android.content.res.Resources): String
         MediaKind.Pdf -> listOfNotNull(num("Page Count")?.toInt()?.let { res.getQuantityString(R.plurals.viewer_page_count, it, it) }, size)
         MediaKind.Audio -> listOfNotNull(
             num("Audio Sample Rate")?.let { r -> if (r % 1000.0 == 0.0) "${(r / 1000).toInt()} kHz" else String.format(java.util.Locale.US, "%.1f kHz", r / 1000) },
-            num("Audio Bit Depth")?.toInt()?.takeIf { it > 0 }?.let { "$it bit" },
-            num("Audio Channels")?.toInt()?.let { when (it) { 1 -> res.getString(R.string.viewer_audio_mono); 2 -> res.getString(R.string.viewer_audio_stereo); else -> "$it ch" } },
+            num("Audio Bit Depth")?.toInt()?.takeIf { it > 0 }?.let { res.getString(R.string.viewer_audio_bit_depth, it) },
+            num("Audio Channels")?.toInt()?.takeIf { it > 0 }?.let {
+                when (it) {
+                    1 -> res.getString(R.string.viewer_audio_mono)
+                    2 -> res.getString(R.string.viewer_audio_stereo)
+                    else -> res.getString(R.string.viewer_audio_channels, it)
+                }
+            },
         )
         MediaKind.Video -> emptyList()
         else -> listOfNotNull(size)

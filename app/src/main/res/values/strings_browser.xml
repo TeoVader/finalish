@@ -52,8 +52,8 @@
     <string name="browser_dir_oldest">Oldest</string>
     <string name="browser_dir_largest">Largest</string>
     <string name="browser_dir_smallest">Smallest</string>
-    <string name="browser_dir_a_z">A → Z</string>
-    <string name="browser_dir_z_a">Z → A</string>
+    <string name="browser_dir_a_z" translatable="false">A → Z</string>
+    <string name="browser_dir_z_a" translatable="false">Z → A</string>
 
     <!-- ui/browser: cards -->
     <plurals name="browser_comment_count">
@@ -74,7 +74,7 @@
     <string name="browser_action_copy_to">Copy to…</string>
     <string name="browser_action_delete">Delete</string>
     <string name="browser_processing">Processing</string>
-    <string name="browser_version_badge">V%1$d</string>
+    <string name="browser_version_badge" translatable="false">V%1$d</string>
     <string name="browser_versions">Versions</string>
 
     <!-- ui/browser: pickers -->
@@ -236,8 +236,8 @@
         <item quantity="one">In progress · %1$d file</item>
         <item quantity="other">In progress · %1$d files</item>
     </plurals>
-    <string name="transfers_eta_min">%1$d min</string>
-    <string name="transfers_eta_sec">%1$d s</string>
+    <string name="transfers_eta_min" translatable="false">%1$d min</string>
+    <string name="transfers_eta_sec" translatable="false">%1$d s</string>
     <string name="transfers_on_this_phone">%1$s on this device</string>
     <string name="transfers_offline_empty_title">Nothing offline yet</string>
     <string name="transfers_offline_empty_message">Save files for offline review from the file viewer or by selecting them in a folder. Comments you write offline sync automatically.</string>
@@ -333,7 +333,7 @@
     <string name="notifications_share_views">Share link views</string>
     <string name="notifications_settings_footer">Turn a project\'s device notifications off from its ⋯ menu. Email notifications are set on frame.io.</string>
     <string name="notifications_background_title">Notifications may not arrive</string>
-    <string name="notifications_background_body">This phone is limiting Final(ish) in the background, so new comments only show up when you open the app. Allow it to run in the background (on Xiaomi and some other phones, also turn on Autostart).</string>
+    <string name="notifications_background_body">This device is limiting Final(ish) in the background, so new comments only show up when you open the app. Allow it to run in the background (on Xiaomi and some other devices, also turn on Autostart).</string>
     <string name="notifications_background_action">Open settings</string>
     <plurals name="notifications_unread">
         <item quantity="one">%1$d unread</item>
@@ -383,11 +383,11 @@
     <string name="browser_folder_upload_skip">Skip the files already there</string>
     <string name="browser_folder_upload_version">Add them as a new version</string>
     <string name="browser_folder_upload_anyway">Upload them anyway</string>
-    <string name="browser_folder_upload_anyway_hint">You’ll have two files with the same name</string>
+    <string name="browser_folder_upload_anyway_hint">You\'ll have two files with the same name</string>
     <string name="browser_folder_upload_nothing_new">Every file in “%1$s” is already there</string>
     <string name="transfers_tab_downloads">Downloads · %1$d</string>
     <string name="transfers_downloads_empty_title">No downloads yet</string>
-    <string name="transfers_downloads_empty_message">Files and folders you save with “Download” go to the phone’s Download folder and show up here.</string>
+    <string name="transfers_downloads_empty_message">Files and folders you save with “Download” go to this device\'s Download folder and show up here.</string>
     <plurals name="transfers_saved_count">
         <item quantity="one">%1$d saved</item>
         <item quantity="other">%1$d saved</item>
@@ -465,4 +465,18 @@
         <item quantity="one">%1$d new version was added to %2$s</item>
         <item quantity="other">%1$d new versions were added to %2$s</item>
     </plurals>
+
+    <!-- Plural-subject notification headlines (2+ actors) -->
+    <string name="notifications_comment_one_multi">%1$s left a comment on %2$s</string>
+    <plurals name="notifications_comments_many_multi">
+        <item quantity="one">%1$s left %2$d comment on %3$s</item>
+        <item quantity="other">%1$s left %2$d comments on %3$s</item>
+    </plurals>
+    <string name="notifications_reply_one_multi">%1$s left a reply to you on %2$s</string>
+    <plurals name="notifications_replies_many_multi">
+        <item quantity="one">%1$s left %2$d reply to you on %3$s</item>
+        <item quantity="other">%1$s left %2$d replies to you on %3$s</item>
+    </plurals>
+    <string name="notifications_mention_multi">%1$s mentioned you on %2$s</string>
+    <string name="notifications_link_opened_by_multi">%1$s opened your link %2$s</string>
 </resources>
