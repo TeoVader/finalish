@@ -162,19 +162,19 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
     private fun loadFromDisk() {
         try {
             val disk = readFromDisk()
-            var needsFlush = false
             synchronized(lock) {
-                if (!clearedBeforeLoad) {
+                if (!clearedBeforeLoad && !isLoaded) {
                     val merged = pendingUpdates.fold(disk) { acc, fn -> fn(acc) }
-                    needsFlush = pendingUpdates.isNotEmpty()
+                    val hadPending = pendingUpdates.isNotEmpty()
                     pendingUpdates.clear()
                     applyInMemory(merged)
+                    isLoaded = true
+                    if (hadPending) scheduleSave()
                 } else {
                     pendingUpdates.clear()
+                    isLoaded = true
                 }
-                isLoaded = true
             }
-            if (needsFlush) scheduleSave()
         } finally {
             ready.complete(Unit)
         }
@@ -209,8 +209,10 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
     @Synchronized
     internal fun flushNow() {
         flushQueued.set(false)
-        if (!dirty.getAndSet(false)) return
-        val toWrite = synchronized(lock) { state }
+        val toWrite = synchronized(lock) {
+            if (!dirty.getAndSet(false)) return
+            state
+        }
         runCatching {
             file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, "${file.name}.tmp")
@@ -270,20 +272,21 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
      */
     fun clearAll() {
         sessionEpoch.incrementAndGet()
-        synchronized(lock) {
-            clearedBeforeLoad = true
-            pendingUpdates.clear()
-            state = WatchState()
-            dirty.set(false)
-            _unread.value = emptyMap()
-            _events.value = emptyList()
-            _muted.value = emptySet()
-        }
         synchronized(this) {
-            dirty.set(false)
+            synchronized(lock) {
+                clearedBeforeLoad = true
+                isLoaded = true
+                pendingUpdates.clear()
+                state = WatchState()
+                dirty.set(false)
+                _unread.value = emptyMap()
+                _events.value = emptyList()
+                _muted.value = emptySet()
+            }
             file.delete()
             File(file.parentFile, "${file.name}.tmp").delete()
         }
+        ready.complete(Unit)
         runCatching {
             val wm = WorkManager.getInstance(context)
             wm.cancelUniqueWork(WORK)
@@ -299,27 +302,23 @@ class ActivityWatch(private val context: Context, loadAsync: Boolean = false) {
         snapshot().files.filter { it.accountId == accountId }.sortedByDescending { it.touchedAt }.take(limit)
 
     internal fun update(deferFlush: Boolean = false, block: (WatchState) -> WatchState) {
-        var shouldSchedule = false
         synchronized(lock) {
             if (!isLoaded) pendingUpdates += block
             applyInMemory(block(state))
             dirty.set(true)
-            shouldSchedule = !deferFlush && isLoaded
+            if (!deferFlush && isLoaded) scheduleSave()
         }
-        if (shouldSchedule) scheduleSave()
     }
 
     /** Updates watch state only if [epoch] is still the active session (guards background passes against sign-out). */
     internal fun updateIfSession(epoch: Int, deferFlush: Boolean = false, block: (WatchState) -> WatchState) {
-        var shouldSchedule = false
         synchronized(lock) {
             if (sessionEpoch.get() != epoch) return
             if (!isLoaded) pendingUpdates += block
             applyInMemory(block(state))
             dirty.set(true)
-            shouldSchedule = !deferFlush && isLoaded
+            if (!deferFlush && isLoaded) scheduleSave()
         }
-        if (shouldSchedule) scheduleSave()
     }
 
     companion object {
@@ -778,27 +777,47 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action == CANCEL_UPLOADS) {
             val c = dev.finalish.FinalishApp.container(context)
+            val pending = goAsync()
             c.appScope.launch {
-                c.transfers.awaitLoaded()
-                c.transfers.uploads.value
-                    .filter { it.state == dev.finalish.core.transfer.TransferState.Queued || it.state == dev.finalish.core.transfer.TransferState.Running }
-                    .forEach { c.transferManager.cancelUpload(it.id) }
+                try {
+                    c.transfers.awaitLoaded()
+                    c.transfers.uploads.value
+                        .filter { it.state == dev.finalish.core.transfer.TransferState.Queued || it.state == dev.finalish.core.transfer.TransferState.Running }
+                        .forEach { c.transferManager.cancelUpload(it.id) }
+                } finally {
+                    pending?.finish()
+                }
             }
             return
         }
         if (intent.action == CANCEL_UPLOAD) {
             val id = intent.getStringExtra(EXTRA_UPLOAD) ?: return
             val c = dev.finalish.FinalishApp.container(context)
+            val pending = goAsync()
             c.appScope.launch {
-                c.transfers.awaitLoaded()
-                c.transferManager.cancelUpload(id)
+                try {
+                    c.transfers.awaitLoaded()
+                    c.transferManager.cancelUpload(id)
+                } finally {
+                    pending?.finish()
+                }
             }
             return
         }
         if (intent.action != MARK_READ) return
         intent.getStringExtra(EXTRA_KEY)?.let { NotificationManagerCompat.from(context).cancel(it, 0) }
         val fileId = intent.getStringExtra(EXTRA_FILE) ?: return
-        dev.finalish.FinalishApp.container(context).activityWatch.markFileRead(fileId)
+        val c = dev.finalish.FinalishApp.container(context)
+        val pending = goAsync()
+        c.appScope.launch {
+            try {
+                c.activityWatch.awaitLoaded()
+                c.activityWatch.markFileRead(fileId)
+                withContext(Dispatchers.IO) { c.activityWatch.flushNow() }
+            } finally {
+                pending?.finish()
+            }
+        }
     }
 
     companion object {

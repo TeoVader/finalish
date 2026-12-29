@@ -107,6 +107,9 @@ import dev.finalish.ui.theme.Palette
 import java.io.File
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asExecutor
@@ -566,25 +569,49 @@ fun PdfStage(
     }
     val f = result.getOrThrow()
     // Open PdfRenderer and measure page 0 off the main thread so opening a PDF never stalls UI.
+    // Ownership of the renderer/pfd stays scoped to this produceState so errors, empty PDFs, and
+    // cancellation mid-open always close the file descriptor cleanly.
     val handleResult by produceState<Result<PdfHandle>?>(null, f) {
         value = null
-        value = withContext(Dispatchers.IO) {
-            runCatching {
-                val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
-                val r = try {
-                    PdfRenderer(pfd)
+        val opened = java.util.concurrent.atomic.AtomicReference<PdfHandle?>(null)
+        try {
+            val result = withContext(Dispatchers.IO) {
+                var pfd: ParcelFileDescriptor? = null
+                var renderer: PdfRenderer? = null
+                try {
+                    pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                    renderer = PdfRenderer(pfd)
+                    pfd = null // Ownership transferred to PdfRenderer.
+                    val pageCount = renderer.pageCount
+                    if (pageCount <= 0) {
+                        runCatching { renderer.close() }
+                        renderer = null
+                        return@withContext Result.failure<PdfHandle>(IllegalStateException("Empty PDF"))
+                    }
+                    val firstSize = renderer.openPage(0).use {
+                        androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat())
+                    }
+                    val handle = PdfHandle(renderer, pageCount, firstSize)
+                    renderer = null // Ownership transferred to handle.
+                    opened.set(handle)
+                    if (!currentCoroutineContext().isActive) {
+                        opened.getAndSet(null)?.closeAsync()
+                        throw CancellationException()
+                    }
+                    Result.success(handle)
                 } catch (t: Throwable) {
-                    runCatching { pfd.close() }
-                    throw t
+                    runCatching { renderer?.close() }
+                    runCatching { pfd?.close() }
+                    if (t is CancellationException) throw t
+                    Result.failure(t)
                 }
-                val pageCount = r.pageCount
-                val firstSize = if (pageCount > 0) {
-                    r.openPage(0).use { androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
-                } else {
-                    androidx.compose.ui.geometry.Size(612f, 792f)
-                }
-                PdfHandle(r, pageCount, firstSize)
             }
+            value = result
+            awaitDispose {
+                opened.getAndSet(null)?.closeAsync()
+            }
+        } finally {
+            opened.getAndSet(null)?.closeAsync()
         }
     }
     val loadedHandle = handleResult
@@ -601,7 +628,7 @@ fun PdfStage(
     }
     val renderer = handle.renderer
     val count = handle.pageCount
-    val closed = remember(handle) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val closed = handle.closed
     val pageCache = remember(handle) {
         object : android.util.LruCache<Int, Bitmap>(PDF_CACHE_MAX_KB) {
             override fun sizeOf(key: Int, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
@@ -614,11 +641,8 @@ fun PdfStage(
     }
     DisposableEffect(handle) {
         onDispose {
-            closed.set(true)
             pageCache.evictAll()
-            // A page may still be rendering on IO, and closing with a page open throws:
-            // close under the same lock, off the main thread.
-            Dispatchers.IO.asExecutor().execute { synchronized(renderer) { runCatching { renderer.close() } } }
+            handle.closeAsync()
         }
     }
     // Measure remaining pages lazily in the background without blocking page 0 display.
@@ -646,10 +670,10 @@ fun PdfStage(
     var matches by remember { mutableStateOf<List<PdfMatch>>(emptyList()) }
     var current by remember { mutableIntStateOf(0) }
     val canSearch = android.os.Build.VERSION.SDK_INT >= 35
-    LaunchedEffect(query, searching) {
+    LaunchedEffect(handle, query, searching) {
         if (!searching || query.trim().length < 2) { matches = emptyList(); return@LaunchedEffect }
         kotlinx.coroutines.delay(300)
-        matches = withContext(Dispatchers.IO) { searchPdf(renderer, query.trim()) }
+        matches = withContext(Dispatchers.IO) { searchPdf(renderer, closed, query.trim()) }
         current = 0
         matches.firstOrNull()?.let { onPageChange(it.page + 1) }
     }
@@ -805,7 +829,19 @@ private class PdfHandle(
     val renderer: PdfRenderer,
     val pageCount: Int,
     val firstPageSize: androidx.compose.ui.geometry.Size,
-)
+) {
+    val closed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    fun closeAsync() {
+        if (closed.compareAndSet(false, true)) {
+            // A page may still be rendering on IO, and closing with a page open throws:
+            // close under the same lock, off the main thread.
+            Dispatchers.IO.asExecutor().execute {
+                synchronized(renderer) { runCatching { renderer.close() } }
+            }
+        }
+    }
+}
 
 private const val PDF_CACHE_MAX_KB = 28 * 1024
 private const val PDF_MAX_RENDER_WIDTH = 1200
@@ -815,16 +851,33 @@ private const val PDF_DEFAULT_RENDER_WIDTH = 1080
 private class PdfMatch(val page: Int, val rects: List<android.graphics.RectF>)
 
 @androidx.annotation.RequiresApi(35)
-private fun searchPdfPages(renderer: PdfRenderer, query: String): List<PdfMatch> = buildList {
-    for (i in 0 until renderer.pageCount) {
+private fun searchPdfPages(
+    renderer: PdfRenderer,
+    closed: java.util.concurrent.atomic.AtomicBoolean,
+    query: String,
+): List<PdfMatch> = buildList {
+    val count = synchronized(renderer) {
+        if (closed.get()) return@buildList
+        renderer.pageCount
+    }
+    for (i in 0 until count) {
         synchronized(renderer) {
+            if (closed.get() || i >= renderer.pageCount) return@buildList
             renderer.openPage(i).use { p -> p.searchText(query).forEach { add(PdfMatch(i, it.bounds)) } }
         }
     }
 }
 
-private fun searchPdf(renderer: PdfRenderer, query: String): List<PdfMatch> =
-    if (android.os.Build.VERSION.SDK_INT >= 35) runCatching { searchPdfPages(renderer, query) }.getOrDefault(emptyList()) else emptyList()
+private fun searchPdf(
+    renderer: PdfRenderer,
+    closed: java.util.concurrent.atomic.AtomicBoolean,
+    query: String,
+): List<PdfMatch> =
+    if (android.os.Build.VERSION.SDK_INT >= 35) {
+        runCatching { searchPdfPages(renderer, closed, query) }.getOrDefault(emptyList())
+    } else {
+        emptyList()
+    }
 
 @Composable
 private fun PdfTool(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, on: Boolean, onClick: () -> Unit) {

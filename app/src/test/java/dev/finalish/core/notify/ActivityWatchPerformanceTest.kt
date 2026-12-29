@@ -100,4 +100,26 @@ class ActivityWatchPerformanceTest : ViewModelTest() {
         val ids = asyncWatch.recentlyOpened("acc").map { it.fileId }.toSet()
         assertEquals(setOf("disk-file", "mem-file"), ids)
     }
+
+    @Test fun `clearAll during async load prevents watch file resurrection and keeps new session updates`() = runBlocking {
+        val initial = newWatch()
+        initial.watchFile("acc-old", "p1", "old-file", "Old.mp4", "2026-12-20T10:00:00Z")
+        initial.flushNow()
+        assertTrue(File(app.filesDir, "watch.json").exists())
+
+        // Sign out immediately after startup while loadFromDisk() is queued, then start a new session.
+        val watch = ActivityWatch(app, loadAsync = true)
+        watch.clearAll()
+        assertFalse(File(app.filesDir, "watch.json").exists())
+
+        watch.watchFile("acc-new", "p2", "new-file", "New.mp4", "2026-12-22T10:00:00Z")
+        watch.awaitLoaded()
+        watch.flushNow()
+
+        assertTrue(watch.recentlyOpened("acc-old").isEmpty())
+        assertEquals(listOf("new-file"), watch.recentlyOpened("acc-new").map { it.fileId })
+        val reopened = ActivityWatch(app)
+        assertTrue(reopened.recentlyOpened("acc-old").isEmpty())
+        assertEquals(listOf("new-file"), reopened.recentlyOpened("acc-new").map { it.fileId })
+    }
 }

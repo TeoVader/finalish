@@ -11,9 +11,12 @@ import dev.finalish.testing.ViewModelTest
 import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.builtins.serializer
 import org.junit.Assert.assertEquals
@@ -196,5 +199,88 @@ class PerformanceOptimizationsTest : ViewModelTest() {
         } finally {
             dir.deleteRecursively()
         }
+    }
+
+    @Test fun `JsonCache invalidate during in-flight put does not resurrect stale entry`() = runBlocking {
+        val dir = File(app.cacheDir, "json-cache-race-inv-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val cache = JsonCache(dir)
+            val invalidated = AtomicBoolean(false)
+            cache.onBeforeDiskCommit = {
+                if (invalidated.compareAndSet(false, true)) {
+                    cache.invalidate("k1")
+                }
+            }
+            cache.put("k1", String.serializer(), "stale")
+            assertTrue(invalidated.get())
+            assertNull(cache.peek<String>("k1"))
+            assertNull(cache.get("k1", String.serializer()))
+            // Reopen from disk to prove the stale .tmp was discarded instead of renamed.
+            assertNull(JsonCache(dir).get("k1", String.serializer()))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun `JsonCache clear during in-flight put never resurrects pre-signout data`() = runBlocking {
+        val dir = File(app.cacheDir, "json-cache-race-clear-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            val cache = JsonCache(dir)
+            val cleared = AtomicBoolean(false)
+            cache.onBeforeDiskCommit = {
+                if (cleared.compareAndSet(false, true)) {
+                    cache.clear()
+                }
+            }
+            cache.put("k1", String.serializer(), "secret")
+            assertTrue(cleared.get())
+            assertNull(cache.peek<String>("k1"))
+            assertNull(cache.get("k1", String.serializer()))
+            assertEquals(0L, cache.sizeBytes())
+            assertNull(JsonCache(dir).get("k1", String.serializer()))
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test fun `singleFlight retries cleanly when clearCache cancels in-flight deferred for active caller`() = runBlocking {
+        frameio.on("GET me", data("""{"id":"u1","name":"Noa"}"""))
+        val enteredFirst = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val firstCall = AtomicBoolean(true)
+        frameio.duringCall = {
+            if (firstCall.compareAndSet(true, false)) {
+                enteredFirst.countDown()
+                releaseFirst.await(2, TimeUnit.SECONDS)
+            }
+        }
+
+        val caller = async(Dispatchers.IO) { frameio.repository.me() }
+        assertTrue(enteredFirst.await(2, TimeUnit.SECONDS))
+        // Simulate Settings -> Clear cache while caller is awaiting the shared Deferred.
+        frameio.repository.clearCache()
+        releaseFirst.countDown()
+
+        val me = caller.await()
+        assertEquals("u1", me.id)
+        assertEquals(2, frameio.calls.count { it == "GET me" })
+    }
+
+    @Test fun `singleFlight respects caller cancellation`() = runBlocking {
+        frameio.on("GET me", data("""{"id":"u1","name":"Noa"}"""))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        frameio.duringCall = {
+            entered.countDown()
+            release.await(2, TimeUnit.SECONDS)
+        }
+
+        val job = launch(Dispatchers.IO) { frameio.repository.me() }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        job.cancelAndJoin()
+        release.countDown()
+
+        assertTrue(job.isCancelled)
+        assertEquals(1, frameio.calls.count { it == "GET me" })
     }
 }

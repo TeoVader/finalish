@@ -3,10 +3,13 @@ package dev.finalish.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.IndicationNodeFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -55,39 +58,26 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.Measurable
-import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
-import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
-import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
-import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.currentValueOf
 import androidx.compose.ui.node.invalidateDraw
-import androidx.compose.ui.node.invalidatePlacement
-import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.SemanticsPropertyReceiver
-import androidx.compose.ui.semantics.disabled
-import androidx.compose.ui.semantics.onClick as semanticsOnClick
-import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
-import androidx.compose.ui.semantics.role as semanticsRole
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -107,7 +97,11 @@ import dev.finalish.ui.theme.Motion
 import dev.finalish.ui.theme.Palette
 import dev.finalish.ui.theme.statusColor
 
-/** Subtle press-down scale for a tactile feel on every tappable card. */
+/**
+ * Subtle press-down scale for a tactile feel on every tappable card.
+ * Delegates click/long-click, focus/keyboard, scroll-delay, semantics and haptics to
+ * Foundation's [combinedClickable] with a lightweight [IndicationNodeFactory] (no `composed {}`).
+ */
 fun Modifier.pressable(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null,
@@ -115,151 +109,79 @@ fun Modifier.pressable(
     enabled: Boolean = true,
     /** What accessibility services announce; most pressables are buttons. */
     role: Role? = Role.Button,
-): Modifier = this.then(PressableElement(onClick, onLongClick, scaleTo, enabled, role))
+): Modifier = this.combinedClickable(
+    interactionSource = null,
+    indication = PressScaleIndication(scaleTo),
+    enabled = enabled,
+    role = role,
+    hapticFeedbackEnabled = true,
+    onLongClick = onLongClick,
+    onClick = onClick,
+)
 
-private class PressableElement(
-    private val onClick: () -> Unit,
-    private val onLongClick: (() -> Unit)?,
-    private val scaleTo: Float,
-    private val enabled: Boolean,
-    private val role: Role?,
-) : ModifierNodeElement<PressableNode>() {
-    override fun create() = PressableNode(onClick, onLongClick, scaleTo, enabled, role)
-
-    override fun update(node: PressableNode) {
-        node.update(onClick, onLongClick, scaleTo, enabled, role)
-    }
-
-    override fun InspectorInfo.inspectableProperties() {
-        name = "pressable"
-        properties["scaleTo"] = scaleTo
-        properties["enabled"] = enabled
-        properties["role"] = role
-    }
-
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is PressableElement) return false
-        return onClick == other.onClick &&
-            onLongClick == other.onLongClick &&
-            scaleTo == other.scaleTo &&
-            enabled == other.enabled &&
-            role == other.role
-    }
-
-    override fun hashCode(): Int {
-        var r = onClick.hashCode()
-        r = 31 * r + (onLongClick?.hashCode() ?: 0)
-        r = 31 * r + scaleTo.hashCode()
-        r = 31 * r + enabled.hashCode()
-        r = 31 * r + (role?.hashCode() ?: 0)
-        return r
-    }
+private data class PressScaleIndication(private val scaleTo: Float) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode =
+        PressScaleNode(interactionSource, scaleTo)
 }
 
-private class PressableNode(
-    private var onClickAction: () -> Unit,
-    private var onLongClickAction: (() -> Unit)?,
-    private var scaleTo: Float,
-    private var enabled: Boolean,
-    private var role: Role?,
-) : DelegatingNode(), LayoutModifierNode, SemanticsModifierNode, CompositionLocalConsumerModifierNode {
-
+private class PressScaleNode(
+    private val interactionSource: InteractionSource,
+    private val scaleTo: Float,
+) : Modifier.Node(), DrawModifierNode {
     private var anim: Animatable<Float, AnimationVector1D>? = null
+    private var collectJob: Job? = null
     private var animJob: Job? = null
 
-    private val pointerNode = delegate(
-        SuspendingPointerInputModifierNode {
-            if (!enabled) return@SuspendingPointerInputModifierNode
-            detectTapGestures(
-                onPress = {
-                    val a = anim ?: Animatable(1f).also {
-                        anim = it
-                        invalidatePlacement()
+    override fun onAttach() {
+        collectJob = coroutineScope.launch {
+            var pressCount = 0
+            interactionSource.interactions.collect { interaction ->
+                when (interaction) {
+                    is PressInteraction.Press -> {
+                        pressCount++
+                        animateScale(scaleTo)
                     }
-                    animJob?.cancel()
-                    animJob = coroutineScope.launch { a.animateTo(scaleTo, Motion.snappy()) }
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        animJob?.cancel()
-                        animJob = coroutineScope.launch { a.animateTo(1f, Motion.snappy()) }
+                    is PressInteraction.Release, is PressInteraction.Cancel -> {
+                        pressCount = (pressCount - 1).coerceAtLeast(0)
+                        if (pressCount == 0) animateScale(1f)
                     }
-                },
-                onTap = { onClickAction() },
-                onLongPress = if (onLongClickAction != null) {
-                    {
-                        currentValueOf(LocalHapticFeedback).performHapticFeedback(HapticFeedbackType.LongPress)
-                        onLongClickAction?.invoke()
-                    }
-                } else null,
-            )
-        },
-    )
-
-    fun update(
-        onClick: () -> Unit,
-        onLongClick: (() -> Unit)?,
-        scaleTo: Float,
-        enabled: Boolean,
-        role: Role?,
-    ) {
-        val pointerChanged = this.enabled != enabled || (this.onLongClickAction == null) != (onLongClick == null)
-        val semanticsChanged = this.enabled != enabled || this.role != role || (this.onLongClickAction == null) != (onLongClick == null)
-        this.onClickAction = onClick
-        this.onLongClickAction = onLongClick
-        this.scaleTo = scaleTo
-        this.enabled = enabled
-        this.role = role
-        if (!enabled) {
-            anim?.let { a ->
-                animJob?.cancel()
-                animJob = coroutineScope.launch { a.animateTo(1f, Motion.snappy()) }
-            }
-        }
-        if (pointerChanged) pointerNode.resetPointerInputHandler()
-        if (semanticsChanged) invalidateSemantics()
-    }
-
-    override fun onDetach() {
-        animJob?.cancel()
-        animJob = null
-        anim = null
-    }
-
-    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
-        val placeable = measurable.measure(constraints)
-        return layout(placeable.width, placeable.height) {
-            val a = anim
-            if (a == null) {
-                placeable.place(0, 0)
-            } else {
-                placeable.placeWithLayer(0, 0) {
-                    val s = a.value
-                    scaleX = s
-                    scaleY = s
                 }
             }
         }
     }
 
-    override val shouldMergeDescendantSemantics: Boolean get() = true
+    private fun animateScale(target: Float) {
+        if (!isAttached) return
+        val a = anim ?: if (target == 1f) return else Animatable(1f).also { anim = it }
+        animJob?.cancel()
+        animJob = coroutineScope.launch {
+            a.animateTo(target, Motion.snappy())
+        }
+    }
 
-    override fun SemanticsPropertyReceiver.applySemantics() {
-        role?.let { semanticsRole = it }
-        if (!enabled) disabled()
-        semanticsOnClick(action = {
-            if (!enabled) return@semanticsOnClick false
-            onClickAction()
-            true
-        })
-        if (onLongClickAction != null) {
-            semanticsOnLongClick(action = {
-                if (!enabled) return@semanticsOnLongClick false
-                currentValueOf(LocalHapticFeedback).performHapticFeedback(HapticFeedbackType.LongPress)
-                onLongClickAction?.invoke()
-                true
-            })
+    override fun onDetach() {
+        collectJob?.cancel()
+        collectJob = null
+        animJob?.cancel()
+        animJob = null
+        anim = null
+    }
+
+    override fun onReset() {
+        collectJob?.cancel()
+        collectJob = null
+        animJob?.cancel()
+        animJob = null
+        anim = null
+        if (isAttached) invalidateDraw()
+    }
+
+    override fun ContentDrawScope.draw() {
+        val s = anim?.value ?: 1f
+        if (s == 1f) {
+            drawContent()
+        } else {
+            scale(s, s) { this@draw.drawContent() }
         }
     }
 }

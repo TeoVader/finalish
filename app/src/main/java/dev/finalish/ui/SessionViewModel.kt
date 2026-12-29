@@ -96,10 +96,13 @@ class SessionViewModel(app: Application, val container: AppContainer) : AndroidV
                     val accountsJob = async { container.repository.accounts() }
                     meJob.await() to accountsJob.await()
                 }
-                val selected = accounts.firstOrNull { it.id == saved }?.id
+                val current = _state.value.accountId ?: container.settings.settings.value.accountId ?: saved
+                val selected = accounts.firstOrNull { it.id == current }?.id
                     ?: accounts.maxByOrNull { if ("owner" in it.roles || "admin" in it.roles) 1 else 0 }?.id
                 _state.update { it.copy(me = me, accounts = accounts, accountId = selected, error = null) }
-                if (selected != saved) container.settings.update { it.copy(accountId = selected) }
+                if (selected != current || (saved == null && selected != null)) {
+                    container.settings.update { it.copy(accountId = selected) }
+                }
             }.onFailure { err ->
                 if (err is kotlinx.coroutines.CancellationException) return@launch
                 // userMessage() consumes the error body, so read it once and log the result.

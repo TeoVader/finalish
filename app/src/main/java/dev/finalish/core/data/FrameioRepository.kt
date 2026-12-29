@@ -16,6 +16,7 @@ import dev.finalish.core.network.FrameioApi
 import dev.finalish.core.network.afterCursor
 import dev.finalish.core.network.allPages
 import dev.finalish.core.network.userMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
@@ -24,6 +25,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Semaphore
@@ -63,17 +66,29 @@ class FrameioRepository(
     /** Coalesces concurrent identical in-flight fetches into a single network call. */
     @Suppress("UNCHECKED_CAST")
     private suspend fun <T> singleFlight(key: String, block: suspend () -> T): T {
-        val created = flightScope.async(start = CoroutineStart.LAZY) { block() }
-        val existing = inFlight.putIfAbsent(key, created)
-        val target = if (existing == null) {
-            created.invokeOnCompletion { inFlight.remove(key, created) }
-            created.start()
-            created
-        } else {
-            created.cancel()
-            existing
-        } as Deferred<T>
-        return target.await()
+        var retries = 0
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val created = flightScope.async(start = CoroutineStart.LAZY) { block() }
+            val existing = inFlight.putIfAbsent(key, created)
+            val target = if (existing == null) {
+                created.invokeOnCompletion { inFlight.remove(key, created) }
+                created.start()
+                created
+            } else {
+                created.cancel()
+                existing
+            } as Deferred<T>
+            try {
+                return target.await()
+            } catch (e: CancellationException) {
+                // Only propagate cancellation if the caller itself was cancelled; if clearCache()
+                // cancelled the shared Deferred while the caller is still active, retry cleanly.
+                currentCoroutineContext().ensureActive()
+                inFlight.remove(key, target)
+                if (++retries > 3) throw e
+            }
+        }
     }
 
     // ---- Generic stale-while-revalidate -----------------------------------
