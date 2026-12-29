@@ -18,6 +18,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -325,13 +326,14 @@ fun VideoStage(
     overlays: @Composable BoxScope.() -> Unit,
     modifier: Modifier = Modifier,
     view: ViewOptions = ViewOptions(),
+    offlinePath: String? = null,
 ) {
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.clipToBounds(), contentAlignment = Alignment.Center) {
         val density = androidx.compose.ui.platform.LocalDensity.current
         val boxW = with(density) { maxWidth.toPx() }
         val boxH = with(density) { maxHeight.toPx() }
         if (file.kind == MediaKind.Audio) {
-            AudioVisual(file, controller, Modifier.fillMaxSize())
+            AudioVisual(file, controller, Modifier.fillMaxSize(), offlinePath = offlinePath)
         } else {
             val va = controller.videoAspect
             val fitW = if (boxW / boxH > va) boxH * va else boxW
@@ -382,64 +384,147 @@ fun VideoStage(
     }
 }
 
+internal sealed interface WaveformState {
+    data object Loading : WaveformState
+    data class Ready(val peaks: FloatArray) : WaveformState
+    data object Failed : WaveformState
+}
+
 @Composable
-private fun AudioVisual(file: Asset, controller: PlayerController, modifier: Modifier) {
-    val peaks = rememberWaveformPeaks(file)
+private fun AudioVisual(
+    file: Asset,
+    controller: PlayerController,
+    modifier: Modifier,
+    offlinePath: String? = null,
+) {
+    val waveState = rememberWaveformState(file, offlinePath = offlinePath)
     var phase by remember { mutableFloatStateOf(0f) }
-    LaunchedEffect(peaks == null) {
-        while (peaks == null) { androidx.compose.runtime.withFrameMillis { phase = it / 300f } }
+    val loading = waveState is WaveformState.Loading
+    LaunchedEffect(loading) {
+        while (loading) { androidx.compose.runtime.withFrameMillis { phase = it / 300f } }
     }
+    var scrubbing by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableFloatStateOf(0f) }
     Box(
         modifier.background(Brush.radialGradient(listOf(Palette.AccentContainer, Palette.Ink))),
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(Modifier.fillMaxWidth(0.86f).aspectRatio(3.2f)) {
-            drawWaveform(peaks, controller.positionMs.toFloat() / controller.durationMs.coerceAtLeast(1), phase)
+        val duration = controller.durationMs
+        Canvas(
+            Modifier
+                .fillMaxWidth(0.86f)
+                .aspectRatio(3.2f)
+                .pointerInput(duration) {
+                    detectTapGestures { pos ->
+                        if (duration > 0L) {
+                            val frac = (pos.x / size.width).coerceIn(0f, 1f)
+                            controller.scrubTo((frac * duration).toLong(), exact = true)
+                        }
+                    }
+                }
+                .pointerInput(duration) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { start ->
+                            if (duration > 0L) {
+                                scrubbing = true
+                                scrubFraction = (start.x / size.width).coerceIn(0f, 1f)
+                                controller.pause()
+                                controller.scrubTo((scrubFraction * duration).toLong(), exact = false)
+                            }
+                        },
+                        onDragEnd = {
+                            if (scrubbing && duration > 0L) {
+                                controller.scrubTo((scrubFraction * duration).toLong(), exact = true)
+                            }
+                            scrubbing = false
+                        },
+                        onDragCancel = { scrubbing = false },
+                    ) { change, _ ->
+                        if (duration > 0L) {
+                            change.consume()
+                            scrubFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                            controller.scrubTo((scrubFraction * duration).toLong(), exact = false)
+                        }
+                    }
+                },
+        ) {
+            val progress = if (scrubbing) scrubFraction else controller.positionMs.toFloat() / duration.coerceAtLeast(1)
+            drawWaveform(waveState, progress, phase)
         }
     }
 }
 
 /** The real waveform of an audio file, decoded once per version and cached (never decorative bars). */
 @Composable
-internal fun rememberWaveformPeaks(file: Asset, bins: Int = 120): FloatArray? {
+internal fun rememberWaveformState(file: Asset, offlinePath: String? = null, bins: Int = 120): WaveformState {
     val context = LocalContext.current
-    val links = file.media.mediaLinks
-    val source = links?.original?.inlineUrl ?: links?.original?.downloadUrl ?: links?.highQuality?.streamUrl ?: links?.efficient?.streamUrl
-    val peaks by androidx.compose.runtime.produceState<FloatArray?>(null, file.media.id, source) {
-        if (source != null) value = dev.finalish.core.media.Waveform.peaks(context, source, "${file.media.id}:${file.media.updatedAt}", bins = bins)
+    val source = dev.finalish.core.media.Waveform.pickSource(file, offlinePath)
+    val state by produceState<WaveformState>(
+        initialValue = if (source != null) WaveformState.Loading else WaveformState.Failed,
+        file.media.id,
+        source,
+    ) {
+        if (source == null) {
+            value = WaveformState.Failed
+            return@produceState
+        }
+        value = WaveformState.Loading
+        val decoded = dev.finalish.core.media.Waveform.peaks(
+            context, source, "${file.media.id}:${file.media.updatedAt}", bins = bins,
+        )
+        value = if (decoded != null) WaveformState.Ready(decoded) else WaveformState.Failed
     }
-    return peaks
+    return state
 }
 
-/** Bars up to [progress] in [played], the rest dim, and a playhead; a breathing line while [peaks] decode. */
+/** Bars up to [progress] in [played], the rest dim, and a playhead; a breathing line while loading, static line on failure. */
 internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawWaveform(
-    peaks: FloatArray?,
+    state: WaveformState,
     progress: Float,
     phase: Float = 0f,
     played: Color = Palette.Accent,
     rest: Color = Color.White.copy(alpha = 0.22f),
     playhead: Boolean = true,
 ) {
-    if (peaks == null) {
-        val a = 0.5f + 0.5f * sin(phase)
-        drawLine(Palette.AccentBright.copy(alpha = 0.25f + 0.35f * a), Offset(0f, size.height / 2), Offset(size.width, size.height / 2), 3.dp.toPx())
-        return
-    }
-    val n = peaks.size
-    val gap = size.width / n
-    val bw = (gap * 0.62f).coerceAtLeast(1.5f)
-    for (i in 0 until n) {
-        val h = size.height * peaks[i].coerceIn(0.04f, 1f)
-        drawRoundRect(
-            if ((i + 0.5f) / n <= progress) played else rest,
-            topLeft = Offset(i * gap, (size.height - h) / 2),
-            size = androidx.compose.ui.geometry.Size(bw, h),
-            cornerRadius = androidx.compose.ui.geometry.CornerRadius(bw / 2),
-        )
-    }
-    if (playhead) {
-        val x = size.width * progress.coerceIn(0f, 1f)
-        drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+    when (state) {
+        WaveformState.Loading -> {
+            val a = 0.5f + 0.5f * sin(phase)
+            drawLine(
+                Palette.AccentBright.copy(alpha = 0.25f + 0.35f * a),
+                Offset(0f, size.height / 2),
+                Offset(size.width, size.height / 2),
+                3.dp.toPx(),
+            )
+            return
+        }
+        WaveformState.Failed -> {
+            val cy = size.height / 2
+            val x = size.width * progress.coerceIn(0f, 1f)
+            drawLine(rest, Offset(0f, cy), Offset(size.width, cy), 3.dp.toPx())
+            if (x > 0f) drawLine(played, Offset(0f, cy), Offset(x, cy), 3.dp.toPx())
+            if (playhead) drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+            return
+        }
+        is WaveformState.Ready -> {
+            val peaks = state.peaks
+            val n = peaks.size
+            if (n == 0) return
+            val gap = size.width / n
+            val bw = (gap * 0.62f).coerceAtLeast(1.5f)
+            for (i in 0 until n) {
+                val h = size.height * peaks[i].coerceIn(0.04f, 1f)
+                drawRoundRect(
+                    if ((i + 0.5f) / n <= progress) played else rest,
+                    topLeft = Offset(i * gap, (size.height - h) / 2),
+                    size = androidx.compose.ui.geometry.Size(bw, h),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(bw / 2),
+                )
+            }
+            if (playhead) {
+                val x = size.width * progress.coerceIn(0f, 1f)
+                drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+            }
+        }
     }
 }
 
@@ -968,12 +1053,46 @@ fun OtherStage(
             }.getOrNull()
         }
     }
+    val pdfCover = remember(file.id, file.mediaLinks, downloadsDisabled) {
+        if (file.kind != MediaKind.Pdf || !downloadsDisabled) null
+        else file.media.mediaLinks?.let { l ->
+            l.thumbnailHq?.takeIf { it.hasStream }?.let { dev.finalish.core.model.ImageRef(dev.finalish.core.model.imageKey(file.media.id, "thumbnail_high_quality"), it.streamUrl) }
+                ?: l.highQuality?.takeIf { it.hasStream }?.let { dev.finalish.core.model.ImageRef(dev.finalish.core.model.imageKey(file.media.id, "high_quality"), it.streamUrl) }
+                ?: l.thumbnail?.takeIf { it.hasStream }?.let { dev.finalish.core.model.ImageRef(dev.finalish.core.model.imageKey(file.media.id, "thumbnail"), it.streamUrl) }
+        }
+    }
+    val badge = remember(file.id, file.media.name, file.media.metadata) {
+        dev.finalish.ui.components.placeholderExtensionBadge(file)
+    }
     Column(
         modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        KindPlaceholder(file.kind, Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, Palette.Hairline, RoundedCornerShape(24.dp)))
+        if (pdfCover != null) {
+            dev.finalish.ui.components.RemoteImage(
+                pdfCover,
+                modifier = Modifier
+                    .fillMaxWidth(0.55f)
+                    .aspectRatio(0.75f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .border(1.dp, Palette.Hairline, RoundedCornerShape(14.dp)),
+                contentScale = ContentScale.Fit,
+                fallback = {
+                    KindPlaceholder(
+                        file.kind,
+                        Modifier.fillMaxSize(),
+                        badge = badge,
+                    )
+                },
+            )
+        } else {
+            KindPlaceholder(
+                file.kind,
+                Modifier.size(88.dp).clip(RoundedCornerShape(24.dp)).border(1.dp, Palette.Hairline, RoundedCornerShape(24.dp)),
+                badge = badge,
+            )
+        }
         Text(stringResource(R.string.viewer_no_preview_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
         Text(
             stringResource(if (downloadsDisabled) R.string.viewer_msg_downloads_disabled else R.string.viewer_no_preview_body),

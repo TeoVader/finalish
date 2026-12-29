@@ -234,7 +234,8 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         return try {
             store.updateOwn(fileId) { it.copy(state = TransferState.Running, error = null) }
             val asset = c.repository.fileNow(account, fileId)
-            val downloadTarget = offlineDownloadTarget(asset) ?: error(applicationContext.getString(R.string.viewer_msg_downloads_disabled))
+            val offlineQuality = c.settings.current().offlineQuality
+            val downloadTarget = offlineDownloadTarget(asset, offlineQuality) ?: error(applicationContext.getString(R.string.viewer_msg_downloads_disabled))
             val url = downloadTarget.url
             val target = File(store.offlineDir, "$fileId.${downloadTarget.extension}")
             // A partial file from an earlier run (stopped by the system, or a lost process) is picked

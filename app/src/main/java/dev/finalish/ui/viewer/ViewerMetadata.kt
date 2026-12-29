@@ -39,7 +39,7 @@ internal class ViewerMetadata(private val session: ViewerSession) {
     private var metaJob: Job? = null
 
     /** Loads [fileId]'s full field list (the previous file's is dropped at once). */
-    fun load(fileId: String) {
+    fun load(fileId: String, onLoaded: ((Asset) -> Unit)? = null) {
         fullMeta = null
         metaJob?.cancel()
         metaJob = scope.launch {
@@ -47,7 +47,13 @@ internal class ViewerMetadata(private val session: ViewerSession) {
                 // A slower answer for the previous version must not fill this one's fields.
                 if (state.value.file?.id != fileId) return@onSuccess
                 fullMeta = meta
-                state.update { s -> s.copy(file = s.file?.takeIf { it.id == fileId }?.let { withMeta(it) }) }
+                var updated: Asset? = null
+                state.update { s ->
+                    val next = s.file?.takeIf { it.id == fileId }?.let { withMeta(it) }
+                    updated = next
+                    s.copy(file = next)
+                }
+                updated?.let { onLoaded?.invoke(it) }
             }
         }
     }

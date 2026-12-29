@@ -68,4 +68,97 @@ class RenditionTest {
         assertEquals("https://x/aac", audioStreamUrl(audio("take.wma")))
         assertEquals("https://x/aac", audioStreamUrl(audio("take.aiff")))
     }
+
+    @Test fun codecAwareOriginalExcludesCinemaAndRawCodecs() {
+        fun video(name: String, codec: String?, width: Double = 1920.0, height: Double = 1080.0): dev.finalish.core.model.Asset {
+            val meta = buildList {
+                if (codec != null) add(dev.finalish.core.model.MetadataField(name = "Video Codec", value = kotlinx.serialization.json.JsonPrimitive(codec)))
+                add(dev.finalish.core.model.MetadataField(name = "Resolution - Width", value = kotlinx.serialization.json.JsonPrimitive(width)))
+                add(dev.finalish.core.model.MetadataField(name = "Resolution - Height", value = kotlinx.serialization.json.JsonPrimitive(height)))
+            }
+            return dev.finalish.core.model.Asset(
+                id = "v", name = name, mediaType = "video/quicktime", metadata = meta,
+                mediaLinks = dev.finalish.core.model.MediaLinks(
+                    original = dev.finalish.core.model.MediaLink(inlineUrl = "https://x/orig"),
+                    highQuality = dev.finalish.core.model.MediaLink(url = "https://x/hq"),
+                    efficient = dev.finalish.core.model.MediaLink(url = "https://x/eff"),
+                ),
+            )
+        }
+
+        // Hardware-supported codecs map to expected Android MIME types.
+        assertEquals("video/avc", originalVideoMime(video("clip.mp4", "H.264")))
+        assertEquals("video/avc", originalVideoMime(video("clip.mov", "AVC")))
+        assertEquals("video/hevc", originalVideoMime(video("clip.mov", "HEVC")))
+        assertEquals("video/x-vnd.on2.vp9", originalVideoMime(video("clip.webm", "VP9")))
+        assertEquals("video/av01", originalVideoMime(video("clip.mp4", "AV1")))
+
+        // Cinema / mezzanine / RAW formats are always rejected.
+        assertNull(originalVideoMime(video("master.mov", "Apple ProRes 422 HQ")))
+        assertNull(originalVideoMime(video("master.mov", "apch")))
+        assertNull(originalVideoMime(video("master.mov", "DNxHR HQX")))
+        assertNull(originalVideoMime(video("master.mov", "DNxHD")))
+        assertNull(originalVideoMime(video("cam.braw", "BRAW")))
+        assertNull(originalVideoMime(video("cam.r3d", "REDCODE")))
+        assertNull(originalVideoMime(video("cam.ari", "ARRIRAW")))
+        assertNull(originalVideoMime(video("vfx.exr", "EXR")))
+        assertNull(originalVideoMime(video("unknown.mov", null)))
+
+        // Hardware decoder capability check respects resolution.
+        val supports1080pOnly: (String, Int, Int) -> Boolean = { mime, w, h -> mime == "video/avc" && w <= 1920 && h <= 1080 }
+        assertEquals(true, isOriginalVideoHardwarePlayable(video("ok.mp4", "H.264", 1920.0, 1080.0), supports1080pOnly))
+        assertEquals(false, isOriginalVideoHardwarePlayable(video("4k.mp4", "H.264", 3840.0, 2160.0), supports1080pOnly))
+        assertEquals(false, isOriginalVideoHardwarePlayable(video("prores.mov", "ProRes 422", 1920.0, 1080.0), supports1080pOnly))
+    }
+
+    @Test fun fallbackChainStepsDownOriginalToHqToEfficientTo180() {
+        val asset = dev.finalish.core.model.Asset(
+            id = "v1", name = "clip.mp4", mediaType = "video/mp4",
+            mediaLinks = dev.finalish.core.model.MediaLinks(
+                original = dev.finalish.core.model.MediaLink(inlineUrl = "https://x/orig"),
+                highQuality = dev.finalish.core.model.MediaLink(url = "https://x/hq"),
+                efficient = dev.finalish.core.model.MediaLink(url = "https://x/eff"),
+                video180 = dev.finalish.core.model.MediaLink(url = "https://x/180"),
+            ),
+        )
+        assertEquals("https://x/hq", nextFallbackUrl(asset, "https://x/orig", originalPlayable = true))
+        assertEquals("https://x/eff", nextFallbackUrl(asset, "https://x/hq", originalPlayable = true))
+        assertEquals("https://x/180", nextFallbackUrl(asset, "https://x/eff", originalPlayable = true))
+        assertNull(nextFallbackUrl(asset, "https://x/180", originalPlayable = true))
+        // Unplayable ProRes original is never picked as a fallback when HQ fails.
+        assertEquals("https://x/eff", nextFallbackUrl(asset, "https://x/hq", originalPlayable = false))
+    }
+
+    @Test fun autoNeverPicksOriginalOnMeteredCellularAndUnplayableProDetected() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        val renditions = Renditions(okhttp3.OkHttpClient(), scope) { _, _, _ -> true }
+        val h264 = dev.finalish.core.model.Asset(
+            id = "v1", name = "clip.mp4", mediaType = "video/mp4",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Video Codec", value = kotlinx.serialization.json.JsonPrimitive("H.264"))),
+            mediaLinks = dev.finalish.core.model.MediaLinks(
+                original = dev.finalish.core.model.MediaLink(inlineUrl = "https://x/orig.mp4"),
+                highQuality = dev.finalish.core.model.MediaLink(url = "https://x/h264_1080.mp4"),
+                efficient = dev.finalish.core.model.MediaLink(url = "https://x/h264_360.mp4"),
+            ),
+        )
+        renditions.probe(h264)
+        assertEquals(true, renditions.list.value.any { it.source == RenditionSource.Original })
+        assertEquals("https://x/orig.mp4", renditions.pickStreamUrl(h264, PlaybackQuality.Original) { false })
+        assertEquals("https://x/h264_360.mp4", renditions.pickStreamUrl(h264, PlaybackQuality.Auto) { true })
+        // Even with no proxies, Auto on metered cellular must NOT pick Original.
+        val noProxyH264 = h264.copy(mediaLinks = dev.finalish.core.model.MediaLinks(original = dev.finalish.core.model.MediaLink(inlineUrl = "https://x/orig.mp4")))
+        assertNull(renditions.pickStreamUrl(noProxyH264, PlaybackQuality.Auto) { true })
+        assertEquals("https://x/orig.mp4", renditions.pickStreamUrl(noProxyH264, PlaybackQuality.Auto) { false })
+
+        // Un-transcoded ProRes only is detected as unplayable format.
+        val proResOnly = dev.finalish.core.model.Asset(
+            id = "v2", name = "raw.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Video Codec", value = kotlinx.serialization.json.JsonPrimitive("ProRes 4444"))),
+            mediaLinks = dev.finalish.core.model.MediaLinks(
+                original = dev.finalish.core.model.MediaLink(downloadUrl = "https://x/raw.mov"),
+            ),
+        )
+        assertEquals(true, isUnplayableProFormatOnly(proResOnly) { _, _, _ -> true })
+        assertNull(renditions.pickStreamUrl(proResOnly, PlaybackQuality.Original) { false })
+    }
 }

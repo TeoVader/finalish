@@ -22,8 +22,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = FinalishApp::class)
 class ViewerFileActionsTest : ViewModelTest() {
 
@@ -111,5 +113,79 @@ class ViewerFileActionsTest : ViewModelTest() {
         offlineVm.bind("acc", "pdf-offline", "file")
         val offlineState = awaitValue(offlineVm.state) { !it.loading }
         assertFalse(offlineState.fileLoaded)
+    }
+
+    @Test fun `displayFrameSize corrects anamorphic PAR and 90-degree rotation`() {
+        // 2x anamorphic 1920x1080 -> 3840x1080
+        assertEquals(3840 to 1080, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 2.0f, rotationDegrees = 0))
+        // 0.5x vertical squeeze -> 1920x2160
+        assertEquals(1920 to 2160, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 0.5f, rotationDegrees = 0))
+        // 90-degree portrait rotation swaps display dimensions
+        assertEquals(1080 to 1920, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 1.0f, rotationDegrees = 90))
+        assertEquals(1080 to 1920, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 1.0f, rotationDegrees = 270))
+        assertEquals(1920 to 1080, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 1.0f, rotationDegrees = 180))
+        assertNull(displayFrameSize(0, 1080))
+    }
+
+    @Test fun `burnAnnotationsOntoBitmap draws shapes onto a mutable copy without mutating source`() {
+        val src = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        src.eraseColor(android.graphics.Color.BLACK)
+        val shape = Shape(
+            tool = DrawTool.Line,
+            color = androidx.compose.ui.graphics.Color.Red,
+            size = 40f,
+            points = listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.5f), androidx.compose.ui.geometry.Offset(0.9f, 0.5f)),
+        )
+        val burned = burnAnnotationsOntoBitmap(src, listOf(shape), listOf(androidx.compose.ui.geometry.Offset(0.5f, 0.5f)))
+        assertEquals(100, burned.width)
+        assertEquals(100, burned.height)
+        // Center pixel was painted over black, while source remains untouched.
+        assertEquals(android.graphics.Color.BLACK, src.getPixel(50, 50))
+        assertTrue(burned.getPixel(50, 50) != android.graphics.Color.BLACK)
+    }
+
+    @Test fun `ViewerSession fps prioritizes master metadata over transcoded proxy fps`() {
+        val player = PlayerController(app)
+        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        session.state.value = ViewerState(
+            file = Asset(
+                id = "v1", name = "Master.mov", mediaType = "video/quicktime",
+                metadata = listOf(
+                    dev.finalish.core.model.MetadataField(name = "Frame Rate", value = kotlinx.serialization.json.JsonPrimitive(23.976)),
+                    dev.finalish.core.model.MetadataField(name = "Start Time", value = kotlinx.serialization.json.JsonPrimitive("01:00:00:00")),
+                ),
+            ),
+        )
+        assertEquals(23.976, session.fps(), 0.001)
+        assertEquals(86_400L, session.startTimecodeFrame())
+    }
+
+    @Test fun `placeholderExtensionBadge identifies ProRes and raw extensions`() {
+        val proRes = Asset(
+            id = "1", name = "Cut.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Video Codec", value = kotlinx.serialization.json.JsonPrimitive("Apple ProRes 422 HQ"))),
+        )
+        assertEquals("PRORES", dev.finalish.ui.components.placeholderExtensionBadge(proRes))
+        assertEquals("BRAW", dev.finalish.ui.components.placeholderExtensionBadge(Asset("2", name = "A001.braw")))
+        assertEquals("R3D", dev.finalish.ui.components.placeholderExtensionBadge(Asset("3", name = "A002.R3D")))
+        assertEquals("PSD", dev.finalish.ui.components.placeholderExtensionBadge(Asset("4", name = "Poster.psd")))
+        assertEquals("WAV", dev.finalish.ui.components.placeholderExtensionBadge(Asset("5", name = "Boom.wav")))
+        assertNull(dev.finalish.ui.components.placeholderExtensionBadge(Asset("6", type = "folder", name = "Day 1.raw")))
+    }
+
+    @Test fun `downloadStill pauses player before requireDownload network call`() {
+        val player = PlayerController(app)
+        player.play()
+        assertTrue(player.player.playWhenReady)
+        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        session.account = "acc"
+        session.state.value = ViewerState(
+            file = Asset(id = "v1", name = "Clip.mp4", mediaType = "video/mp4"),
+            access = dev.finalish.core.model.FileAccess(download = false),
+        )
+        val actions = ViewerFileActions(session, FinalishApp.container(app).transferManager)
+        actions.downloadStill()
+        // Player must already be paused synchronously before requireDownload fails/runs.
+        assertFalse(player.player.playWhenReady)
     }
 }

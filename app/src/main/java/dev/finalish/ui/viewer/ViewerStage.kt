@@ -92,6 +92,7 @@ internal fun MediaArea(
     commentsOpen: Boolean = false,
     onToggleComments: () -> Unit = {},
     onCommentHere: () -> Unit = {},
+    onDownloadStill: () -> Unit = vm::downloadStill,
     siblings: List<Asset>? = null,
 ) {
     var chromeVisible by remember { mutableStateOf(true) }
@@ -145,7 +146,7 @@ internal fun MediaArea(
                     { dev.finalish.core.data.FrameLinks.openInBrowserTab(viewerContext, url) }
                 }
                 when (file.kind) {
-                    MediaKind.Video, MediaKind.Audio -> VideoStage(file, controller, overlays, Modifier.fillMaxSize(), view)
+                    MediaKind.Video, MediaKind.Audio -> VideoStage(file, controller, overlays, Modifier.fillMaxSize(), view, offlinePath = state.offlinePath)
                     MediaKind.Image -> ImageStage(file, state.offlinePath, overlays, Modifier.fillMaxSize(), view)
                     MediaKind.Pdf -> PdfStage(
                         file, state.offlinePath, state.pdfPage, vm::setPdfPage, Modifier.fillMaxSize(),
@@ -219,7 +220,14 @@ internal fun MediaArea(
         SeekFlash(seekFlash == -1, left = true, modifier = Modifier.align(Alignment.CenterStart).padding(32.dp))
         SeekFlash(seekFlash == 1, left = false, modifier = Modifier.align(Alignment.CenterEnd).padding(32.dp))
 
-        if (state.mediaUnavailable && file.kind in WITHHELD_KINDS) {
+        if (state.unplayableFormat && file.kind == MediaKind.Video) {
+            val canDownload = state.access.download && file.mediaLinks?.original?.hasDownload == true
+            UnplayableFormatCard(
+                onDownload = if (canDownload) vm::saveToDevice else null,
+                onOpenOnFrameio = file.viewUrl?.let { url -> { dev.finalish.core.data.FrameLinks.openInBrowserTab(viewerContext, url) } },
+                modifier = Modifier.align(Alignment.Center).padding(24.dp),
+            )
+        } else if (state.mediaUnavailable && file.kind in WITHHELD_KINDS) {
             MediaUnavailableCard(
                 onOpenOnFrameio = file.viewUrl?.let { url -> { dev.finalish.core.data.FrameLinks.openInBrowserTab(viewerContext, url) } },
                 modifier = Modifier.align(Alignment.Center).padding(24.dp),
@@ -323,7 +331,7 @@ internal fun MediaArea(
                                         .padding(horizontal = 14.dp, vertical = 9.dp),
                                 )
                             }
-                            TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen, overlay = true)
+                            TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen, overlay = true, onDownloadStill = onDownloadStill)
                         }
                         // Nothing to play: keep the centre for the card that says so.
                         if (!state.mediaUnavailable) Box(Modifier.align(Alignment.Center)) {
@@ -462,6 +470,59 @@ internal fun MediaUnavailableCard(onOpenOnFrameio: (() -> Unit)?, modifier: Modi
                 icon = Icons.AutoMirrored.Rounded.OpenInNew,
                 modifier = Modifier.padding(top = 16.dp),
             )
+        }
+    }
+}
+
+/**
+ * Video exists only as an un-transcoded cinema/mezzanine format (ProRes, BRAW, R3D…) that the
+ * device cannot hardware-decode: tell the user clearly and offer to download the original.
+ */
+@Composable
+internal fun UnplayableFormatCard(
+    onDownload: (() -> Unit)?,
+    onOpenOnFrameio: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier
+            .widthIn(max = 380.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Palette.Surface2.copy(alpha = 0.92f))
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(Icons.Rounded.VisibilityOff, null, tint = Palette.TextSecondary, modifier = Modifier.size(28.dp))
+        Text(
+            stringResource(R.string.viewer_unplayable_format_title),
+            style = MaterialTheme.typography.titleSmall,
+            color = Palette.Text,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 12.dp),
+        )
+        Text(
+            stringResource(R.string.viewer_unplayable_format_body),
+            style = MaterialTheme.typography.bodySmall,
+            color = Palette.TextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        Row(Modifier.padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            onDownload?.let {
+                dev.finalish.ui.components.SecondaryButton(
+                    stringResource(R.string.viewer_action_download),
+                    onClick = it,
+                )
+            }
+            if (onDownload == null) {
+                onOpenOnFrameio?.let {
+                    dev.finalish.ui.components.SecondaryButton(
+                        stringResource(R.string.viewer_open_on_frameio),
+                        onClick = it,
+                        icon = Icons.AutoMirrored.Rounded.OpenInNew,
+                    )
+                }
+            }
         }
     }
 }

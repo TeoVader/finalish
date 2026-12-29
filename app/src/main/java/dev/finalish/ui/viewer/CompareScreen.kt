@@ -1,14 +1,18 @@
 package dev.finalish.ui.viewer
 
-import androidx.lifecycle.viewmodel.initializer
-import androidx.lifecycle.viewmodel.viewModelFactory
-import dev.finalish.ui.application
-import dev.finalish.ui.container
-import dev.finalish.core.data.FrameioRepository
 import android.app.Application
 import android.content.res.Configuration
+import android.net.ConnectivityManager
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,55 +27,90 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Forward5
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Replay5
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.border
-import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.Forward5
-import androidx.compose.material.icons.rounded.Replay5
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.media3.common.Player
+import dev.finalish.R
+import dev.finalish.core.data.AppSettings
+import dev.finalish.core.data.FrameioRepository
+import dev.finalish.core.data.SettingsStore
+import dev.finalish.core.data.TimeFormat
 import dev.finalish.core.model.Asset
 import dev.finalish.core.model.MediaKind
 import dev.finalish.core.network.userMessage
+import dev.finalish.core.transfer.TransferState
+import dev.finalish.core.transfer.TransferStore
+import dev.finalish.core.util.Format
+import dev.finalish.ui.application
 import dev.finalish.ui.components.RemoteImage
 import dev.finalish.ui.components.pressable
+import dev.finalish.ui.container
 import dev.finalish.ui.home.Chip
 import dev.finalish.ui.theme.Palette
 import dev.finalish.ui.theme.TimecodeStyle
-import androidx.compose.ui.res.stringResource
-import dev.finalish.R
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -80,7 +119,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.io.File
+import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
 
 data class CompareUiState(
     val left: Asset? = null,
@@ -88,11 +132,19 @@ data class CompareUiState(
     /** Version numbers (V1 = oldest) when both files belong to the same stack. */
     val leftVersion: Int? = null,
     val rightVersion: Int? = null,
+    val leftOfflinePath: String? = null,
+    val rightOfflinePath: String? = null,
     val ready: Boolean = false,
     /** Why the two files couldn't load (offline, removed…); the screen offers Retry. */
     val error: String? = null,
     /** Which side is audible (0 = A, 1 = B); both keep playing, so switching never breaks the flow. */
     val listening: Int = 1,
+    /** True while the user expects playback to be running (stays true across buffering barrier pauses). */
+    val isPlaying: Boolean = false,
+    /** Manual sync offset of B relative to A in milliseconds (`B_pos = A_pos + offsetMs`). */
+    val offsetMs: Long = 0L,
+    /** Exact frame offset for video stepping (avoids cumulative rounding drift at 23.976 / 29.97 fps). */
+    val offsetFrames: Int = 0,
 )
 
 sealed interface CompareEvent {
@@ -104,13 +156,157 @@ sealed interface CompareEvent {
     data class Nudge(val ms: Long) : CompareEvent
     data class Seek(val ms: Long, val exact: Boolean) : CompareEvent
     data class Step(val frames: Int) : CompareEvent
+    data class AdjustOffsetFrames(val deltaFrames: Int) : CompareEvent
+    data class AdjustOffsetMs(val deltaMs: Long) : CompareEvent
+    data object ResetOffset : CompareEvent
 }
 
-class CompareViewModel(app: Application, private val repo: FrameioRepository, newPlayer: () -> PlayerController) : AndroidViewModel(app) {
-    val left = newPlayer()
-    val right = newPlayer()
+/** Outcome of one tick of the A/B sync controller (pure & unit-testable). */
+internal enum class CompareSyncAction {
+    PauseForBuffering,
+    InSync,
+    SpeedUpFollower,
+    SlowDownFollower,
+    SeekFollower,
+    FollowerWaitingBeforeStart,
+    FollowerEnded,
+    AllEnded,
+}
+
+internal data class CompareSyncDecision(
+    val action: CompareSyncAction,
+    val seekTargetMs: Long? = null,
+)
+
+/**
+ * Pure sync-loop decision for studio A/B playback:
+ * - Audible [leaderPosMs] is NEVER speed-adjusted (zero pitch-glitch).
+ * - If either active player is buffering, pauses the other (both-ready barrier).
+ * - Handles unequal durations and [signedFollowerOffsetMs] (`follower_target = leader + signedFollowerOffsetMs`).
+ */
+internal fun computeCompareSync(
+    leaderPosMs: Long,
+    leaderDurationMs: Long,
+    leaderState: Int,
+    followerPosMs: Long,
+    followerDurationMs: Long,
+    followerState: Int,
+    signedFollowerOffsetMs: Long,
+): CompareSyncDecision {
+    val leaderEnded = leaderState == Player.STATE_ENDED
+    val followerEnded = followerState == Player.STATE_ENDED
+    if (leaderEnded && followerEnded) {
+        return CompareSyncDecision(CompareSyncAction.AllEnded)
+    }
+
+    val rawTarget = leaderPosMs + signedFollowerOffsetMs
+    val followerPastEnd = followerDurationMs > 0L && rawTarget >= followerDurationMs
+    val followerBeforeStart = rawTarget < 0L
+
+    // If the leader finished first, let the longer follower finish cleanly without stopping it.
+    if (leaderEnded) {
+        if (followerPastEnd || followerEnded) return CompareSyncDecision(CompareSyncAction.AllEnded)
+        return CompareSyncDecision(CompareSyncAction.InSync)
+    }
+
+    // Both-ready barrier: if either active side is buffering, pause the other until both are ready.
+    val leaderBuffering = leaderState == Player.STATE_BUFFERING
+    val followerBuffering = followerState == Player.STATE_BUFFERING && !followerBeforeStart && !followerPastEnd
+    if (leaderBuffering || followerBuffering) {
+        return CompareSyncDecision(CompareSyncAction.PauseForBuffering)
+    }
+
+    if (followerBeforeStart) {
+        return CompareSyncDecision(CompareSyncAction.FollowerWaitingBeforeStart, seekTargetMs = 0L)
+    }
+    if (followerPastEnd || followerEnded) {
+        return CompareSyncDecision(CompareSyncAction.FollowerEnded)
+    }
+
+    val diff = rawTarget - followerPosMs
+    return when {
+        abs(diff) > 800L -> CompareSyncDecision(CompareSyncAction.SeekFollower, seekTargetMs = rawTarget.coerceAtLeast(0L))
+        diff > 35L -> CompareSyncDecision(CompareSyncAction.SpeedUpFollower)
+        diff < -35L -> CompareSyncDecision(CompareSyncAction.SlowDownFollower)
+        else -> CompareSyncDecision(CompareSyncAction.InSync)
+    }
+}
+
+/** Max timeline span across A and B, accounting for [offsetMs] (`B = A + offsetMs`). */
+internal fun compareMaxDurationMs(leftDurationMs: Long, rightDurationMs: Long, offsetMs: Long = 0L): Long {
+    val rightSpanOnA = if (rightDurationMs > 0L) (rightDurationMs - offsetMs).coerceAtLeast(0L) else 0L
+    return maxOf(leftDurationMs.coerceAtLeast(0L), rightSpanOnA, rightDurationMs.coerceAtLeast(0L))
+}
+
+/** Discreet mismatch badge when A and B differ in FPS or nominal resolution (e.g. `24fps · 25fps`). */
+internal fun compareMismatchBadge(
+    left: Asset?,
+    right: Asset?,
+    leftPlayerFps: Float = 0f,
+    rightPlayerFps: Float = 0f,
+    leftHeight: Int = 0,
+    rightHeight: Int = 0,
+): String? {
+    if (left == null || right == null || left.kind != MediaKind.Video || right.kind != MediaKind.Video) return null
+    val parts = mutableListOf<String>()
+    val fpsA = left.metadataFps()?.takeIf { it > 1.0 } ?: leftPlayerFps.takeIf { it > 1f }?.toDouble()
+    val fpsB = right.metadataFps()?.takeIf { it > 1.0 } ?: rightPlayerFps.takeIf { it > 1f }?.toDouble()
+    if (fpsA != null && fpsB != null && abs(fpsA - fpsB) > 0.05) {
+        parts += "${formatCompactFps(fpsA)}fps · ${formatCompactFps(fpsB)}fps"
+    }
+    val resA = assetNominalHeight(left, leftHeight)
+    val resB = assetNominalHeight(right, rightHeight)
+    if (resA != null && resB != null && resA != resB) {
+        parts += "${resA}p · ${resB}p"
+    }
+    return parts.joinToString("  |  ").ifEmpty { null }
+}
+
+private fun assetNominalHeight(asset: Asset, decodedHeight: Int): Int? {
+    val w = asset.meta("Resolution - Width")?.doubleValue?.toInt()
+    val h = asset.meta("Resolution - Height")?.doubleValue?.toInt()
+    if (w != null && h != null && w > 0 && h > 0) return Rendition.nominalHeight(w, h) ?: minOf(w, h)
+    return decodedHeight.takeIf { it > 0 }
+}
+
+private fun formatCompactFps(fps: Double): String =
+    if (abs(fps - fps.roundToInt()) < 0.01) fps.roundToInt().toString()
+    else String.format(Locale.US, "%.2f", fps).trimEnd('0').trimEnd('.')
+
+class CompareViewModel(
+    app: Application,
+    private val repo: FrameioRepository,
+    private val settingsStore: SettingsStore? = null,
+    private val transfers: TransferStore? = null,
+    private val http: OkHttpClient = OkHttpClient(),
+    newPlayer: () -> PlayerController,
+) : AndroidViewModel(app) {
+
+    /** Backwards-compatible constructor for tests that only pass app, repo and player factory. */
+    constructor(app: Application, repo: FrameioRepository, newPlayer: () -> PlayerController) :
+        this(app, repo, settingsStore = null, transfers = null, http = OkHttpClient(), newPlayer = newPlayer)
+
+    private val leftRenditions = Renditions(http, viewModelScope)
+    private val rightRenditions = Renditions(http, viewModelScope)
+    private val leftFailedUrls = mutableSetOf<String>()
+    private val rightFailedUrls = mutableSetOf<String>()
+
+    val left = newPlayer().also { p ->
+        p.onError = { failed -> handleSideError(isLeft = true, failed = failed, controller = p) }
+    }
+    val right = newPlayer().also { p ->
+        p.onError = { failed -> handleSideError(isLeft = false, failed = failed, controller = p) }
+    }
+
     private val _state = MutableStateFlow(CompareUiState())
     val state: StateFlow<CompareUiState> = _state.asStateFlow()
+    private val fallbackSettings = MutableStateFlow(AppSettings())
+    val settings: StateFlow<AppSettings> get() = settingsStore?.settings ?: fallbackSettings
+
+    /** Logical timeline position in A's coordinate space (stays continuous even when A ends before B). */
+    var timelinePositionMs by mutableLongStateOf(0L)
+        private set
+
     private var bound = false
 
     fun onEvent(e: CompareEvent) {
@@ -118,26 +314,56 @@ class CompareViewModel(app: Application, private val repo: FrameioRepository, ne
             is CompareEvent.Bind -> bind(e.accountId, e.leftId, e.rightId)
             is CompareEvent.Retry -> {
                 bound = false
+                leftFailedUrls.clear()
+                rightFailedUrls.clear()
                 _state.update { it.copy(error = null) }
                 bind(e.accountId, e.leftId, e.rightId)
             }
-            CompareEvent.Pause -> {
-                left.pause()
-                right.pause()
-                right.setPlaybackSpeed(1f)
-            }
+            CompareEvent.Pause -> pauseAll()
             CompareEvent.TogglePlay -> toggle()
             is CompareEvent.Listen -> listen(e.side)
             is CompareEvent.Nudge -> nudge(e.ms)
-            is CompareEvent.Seek -> { left.scrubTo(e.ms, e.exact); right.scrubTo(e.ms, e.exact) }
-            is CompareEvent.Step -> { left.stepFrames(e.frames, fallbackFps()); right.seekTo(left.player.currentPosition) }
+            is CompareEvent.Seek -> seekTimeline(e.ms, e.exact)
+            is CompareEvent.Step -> step(e.frames)
+            is CompareEvent.AdjustOffsetFrames -> adjustOffsetFrames(e.deltaFrames)
+            is CompareEvent.AdjustOffsetMs -> adjustOffsetMs(e.deltaMs)
+            CompareEvent.ResetOffset -> resetOffset()
         }
     }
 
-    /** Frames per second of the left side: decoder info first, then the file's metadata, then 24 (as the viewer). */
-    fun fps(): Double = left.fps(fallbackFps())
+    /** Frames per second of the left side: master metadata first, then decoder info, then 24. */
+    fun fps(): Double = _state.value.left?.metadataFps()?.takeIf { it > 1.0 } ?: left.fps(24.0)
 
-    private fun fallbackFps(): Double = _state.value.left?.metadataFps() ?: 24.0
+    /** Max timeline duration across both sides, taking manual offset into account. */
+    fun maxDurationMs(): Long = compareMaxDurationMs(left.durationMs, right.durationMs, _state.value.offsetMs)
+
+    /** Updates live playhead positions each animation frame. */
+    fun syncPositions() {
+        left.syncPosition()
+        right.syncPosition()
+        val offset = _state.value.offsetMs
+        val leftEnded = left.durationMs > 0L && left.player.playbackState == Player.STATE_ENDED
+        val rightPlaying = right.isPlaying || right.player.playWhenReady
+        timelinePositionMs = if (leftEnded && rightPlaying && right.durationMs > 0L) {
+            (right.positionMs - offset).coerceIn(0L, maxDurationMs().coerceAtLeast(1L))
+        } else {
+            left.positionMs
+        }
+    }
+
+    private fun isMetered(): Boolean = runCatching {
+        getApplication<Application>().getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
+    }.getOrDefault(false)
+
+    private fun handleSideError(isLeft: Boolean, failed: String?, controller: PlayerController): Boolean {
+        val f = if (isLeft) _state.value.left else _state.value.right
+        val tried = if (isLeft) leftFailedUrls else rightFailedUrls
+        val probe = if (isLeft) leftRenditions else rightRenditions
+        if (failed != null) tried += failed
+        val fallback = f?.let { nextFallbackUrl(it, failed, probe.isOriginalPlayable(it), tried) } ?: return false
+        controller.reload(fallback, controller.currentPositionMs, play = controller.player.playWhenReady)
+        return true
+    }
 
     private fun bind(account: String, leftId: String, rightId: String) {
         if (bound) return
@@ -149,85 +375,208 @@ class CompareViewModel(app: Application, private val repo: FrameioRepository, ne
                     val rightJob = async { repo.fileNow(account, rightId) }
                     leftJob.await() to rightJob.await()
                 }
-                _state.update { it.copy(left = a, right = b) }
+                val offlineA = transfers?.download(a.id)?.takeIf { it.state == TransferState.Done }?.localPath
+                    ?.takeIf { File(it).exists() }
+                val offlineB = transfers?.download(b.id)?.takeIf { it.state == TransferState.Done }?.localPath
+                    ?.takeIf { File(it).exists() }
+                _state.update { it.copy(left = a, right = b, leftOfflinePath = offlineA, rightOfflinePath = offlineB) }
+
                 launch {
                     val stack = a.parentId?.takeIf { it == b.parentId } ?: return@launch
                     val headFirst = runCatching { repo.versionsNow(account, stack) }.getOrNull() ?: return@launch
                     fun number(id: String) = headFirst.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { headFirst.size - it }
                     _state.update { it.copy(leftVersion = number(a.id), rightVersion = number(b.id)) }
                 }
-                listOf(a to left, b to right).forEach { (f, p) ->
-                    val l = f.mediaLinks
-                    // Audio: the same rendition as the viewer (the original only when Android decodes it).
-                    val url = if (f.kind == MediaKind.Audio) audioStreamUrl(f) else l?.highQuality?.streamUrl ?: l?.efficient?.streamUrl
-                    if ((f.kind == MediaKind.Video || f.kind == MediaKind.Audio) && url != null) {
-                        p.load(url, autoplay = false)
+
+                val quality = settings.value.quality
+                listOf(Triple(a, left, Pair(offlineA, leftRenditions)), Triple(b, right, Pair(offlineB, rightRenditions)))
+                    .forEach { (f, p, extra) ->
+                        val (offlinePath, probe) = extra
+                        if (f.kind == MediaKind.Video) probe.probe(f)
+                        val url = offlinePath?.let { "file://$it" }
+                            ?: if (f.kind == MediaKind.Audio) audioStreamUrl(f)
+                            else probe.pickStreamUrl(f, quality, ::isMetered)
+                        if ((f.kind == MediaKind.Video || f.kind == MediaKind.Audio) && url != null) {
+                            p.load(url, autoplay = false)
+                        }
                     }
-                }
-                // Video: hear the right side. Audio: start on take A and switch at will.
+                // Video: hear the right side (B). Audio: start on take A and switch at will.
                 listen(if (a.kind == MediaKind.Audio) 0 else 1)
                 _state.update { it.copy(ready = true) }
             }.onFailure { e -> _state.update { it.copy(error = e.userMessage()) } }
         }
     }
 
-    /** Keeps the follower within a frame or two of the leader; runs only while playing. */
+    /**
+     * Studio sync loop: runs while user playback intent ([CompareUiState.isPlaying]) is true.
+     * - Only adjusts speed (`0.9f`/`1.1f`) on the **muted** follower, never on the audible leader (no pitch glitch).
+     * - Pauses the ready side while the other side is buffering (both-ready barrier).
+     * - Lets the longer side finish naturally when the shorter side reaches `STATE_ENDED`.
+     */
     suspend fun followWhilePlaying() {
-        while (left.isPlaying) {
-            if (right.player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
-                left.pause()
-                break
-            }
-            if (!right.isBuffering) {
-                val diff = left.player.currentPosition - right.player.currentPosition
-                if (abs(diff) > 800) {
-                    right.seekTo(left.player.currentPosition)
-                    right.setPlaybackSpeed(1f)
-                } else if (diff > 35) {
-                    // Right is lagging behind left: nudge right slightly faster to catch up smoothly without seeking
-                    right.setPlaybackSpeed(1.1f)
-                } else if (diff < -35) {
-                    // Right is ahead of left: nudge right slightly slower
-                    right.setPlaybackSpeed(0.9f)
-                } else {
-                    // Within one frame: in sync
-                    if (right.speed != 1f) right.setPlaybackSpeed(1f)
+        while (_state.value.isPlaying) {
+            val listening = _state.value.listening
+            val offsetMs = _state.value.offsetMs
+            val leader = if (listening == 0) left else right
+            val follower = if (listening == 0) right else left
+            // Leader is always at 1.0x to avoid pitch glitches on the audible track.
+            if (leader.speed != 1f) leader.setPlaybackSpeed(1f)
+            // follower_target = leader + signedOffset (when A leads: B = A + offset; when B leads: A = B - offset).
+            val signedOffset = if (listening == 0) offsetMs else -offsetMs
+
+            val decision = computeCompareSync(
+                leaderPosMs = leader.player.currentPosition,
+                leaderDurationMs = leader.durationMs,
+                leaderState = leader.player.playbackState,
+                followerPosMs = follower.player.currentPosition,
+                followerDurationMs = follower.durationMs,
+                followerState = follower.player.playbackState,
+                signedFollowerOffsetMs = signedOffset,
+            )
+
+            when (decision.action) {
+                CompareSyncAction.AllEnded -> {
+                    pauseAll()
+                    break
+                }
+                CompareSyncAction.PauseForBuffering -> {
+                    if (leader.player.playbackState != Player.STATE_BUFFERING && leader.player.playWhenReady) {
+                        leader.pause()
+                    }
+                    if (follower.player.playbackState != Player.STATE_BUFFERING && follower.player.playWhenReady) {
+                        follower.pause()
+                    }
+                    if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
+                }
+                CompareSyncAction.FollowerWaitingBeforeStart -> {
+                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (follower.player.playWhenReady) follower.pause()
+                    if (follower.player.currentPosition > 20L) follower.seekTo(0L)
+                    if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
+                }
+                CompareSyncAction.FollowerEnded -> {
+                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
+                }
+                CompareSyncAction.SeekFollower -> {
+                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (!follower.player.playWhenReady) follower.play()
+                    decision.seekTargetMs?.let { follower.seekTo(it) }
+                    if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
+                }
+                CompareSyncAction.SpeedUpFollower -> {
+                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (!follower.player.playWhenReady) follower.play()
+                    if (follower.speed != 1.1f) follower.setPlaybackSpeed(1.1f)
+                }
+                CompareSyncAction.SlowDownFollower -> {
+                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (!follower.player.playWhenReady) follower.play()
+                    if (follower.speed != 0.9f) follower.setPlaybackSpeed(0.9f)
+                }
+                CompareSyncAction.InSync -> {
+                    if (leader.player.playbackState != Player.STATE_ENDED && !leader.player.playWhenReady) leader.play()
+                    if (follower.player.playbackState != Player.STATE_ENDED && !follower.player.playWhenReady) follower.play()
+                    if (follower.speed != 1f) follower.setPlaybackSpeed(1f)
                 }
             }
-            delay(250)
+            delay(200)
         }
-        // Left only buffering: keep right going so both resume together.
-        if (!left.player.playWhenReady || left.player.playbackState == androidx.media3.common.Player.STATE_ENDED) right.pause()
+        if (left.speed != 1f) left.setPlaybackSpeed(1f)
         if (right.speed != 1f) right.setPlaybackSpeed(1f)
     }
 
     private fun listen(side: Int) {
-        _state.update { it.copy(listening = side) }
-        left.setVolume(side != 0)
-        right.setVolume(side != 1)
+        val clamped = side.coerceIn(0, 1)
+        _state.update { it.copy(listening = clamped) }
+        left.setVolume(clamped != 0)
+        right.setVolume(clamped != 1)
+        // Immediately restore 1.0x on the newly audible side so switching never sounds pitch-shifted.
+        if (clamped == 0 && left.speed != 1f) left.setPlaybackSpeed(1f)
+        if (clamped == 1 && right.speed != 1f) right.setPlaybackSpeed(1f)
+    }
+
+    private fun seekTimeline(ms: Long, exact: Boolean) {
+        val maxDur = maxDurationMs().takeIf { it > 0L } ?: Long.MAX_VALUE
+        val targetA = ms.coerceIn(0L, maxDur)
+        val offset = _state.value.offsetMs
+        val targetB = (targetA + offset).coerceAtLeast(0L)
+        left.scrubTo(targetA, exact)
+        right.scrubTo(targetB, exact)
+        timelinePositionMs = targetA
+    }
+
+    private fun step(frames: Int) {
+        pauseAll()
+        val f = fps()
+        val offset = _state.value.offsetMs
+        val leftDur = left.durationMs
+        val targetA = if (leftDur <= 0L || timelinePositionMs < leftDur || (timelinePositionMs == leftDur && frames < 0)) {
+            left.stepFrames(frames, f)
+            // Use the synchronously updated left.positionMs (NOT asynchronous player.currentPosition).
+            left.positionMs
+        } else {
+            val frameMs = 1000.0 / f
+            val next = (timelinePositionMs + (frames * frameMs).roundToLong()).coerceIn(0L, maxDurationMs().coerceAtLeast(0L))
+            left.seekTo(next.coerceAtMost(leftDur))
+            next
+        }
+        val targetB = (targetA + offset).coerceAtLeast(0L)
+        right.seekTo(targetB)
+        timelinePositionMs = targetA
     }
 
     private fun nudge(ms: Long) {
-        val to = (left.player.currentPosition + ms).coerceAtLeast(0)
-        left.seekTo(to)
-        right.seekTo(to)
+        val targetA = (timelinePositionMs + ms).coerceAtLeast(0L)
+        seekTimeline(targetA, exact = true)
+    }
+
+    private fun adjustOffsetFrames(deltaFrames: Int) {
+        val nextFrames = _state.value.offsetFrames + deltaFrames
+        val nextMs = Format.framesToMs(nextFrames, fps())
+        _state.update { it.copy(offsetFrames = nextFrames, offsetMs = nextMs) }
+        right.seekTo((timelinePositionMs + nextMs).coerceAtLeast(0L))
+    }
+
+    private fun adjustOffsetMs(deltaMs: Long) {
+        val nextMs = _state.value.offsetMs + deltaMs
+        _state.update { it.copy(offsetMs = nextMs) }
+        right.seekTo((timelinePositionMs + nextMs).coerceAtLeast(0L))
+    }
+
+    private fun resetOffset() {
+        _state.update { it.copy(offsetFrames = 0, offsetMs = 0L) }
+        right.seekTo(timelinePositionMs.coerceAtLeast(0L))
+    }
+
+    private fun pauseAll() {
+        _state.update { it.copy(isPlaying = false) }
+        left.pause()
+        right.pause()
+        if (left.speed != 1f) left.setPlaybackSpeed(1f)
+        if (right.speed != 1f) right.setPlaybackSpeed(1f)
     }
 
     private fun toggle() {
-        if (left.isPlaying || right.isPlaying) {
-            left.pause()
-            right.pause()
-            right.setPlaybackSpeed(1f)
+        if (_state.value.isPlaying || left.isPlaying || right.isPlaying) {
+            pauseAll()
         } else {
-            // At the end, play starts both again from the top.
-            if (left.player.playbackState == androidx.media3.common.Player.STATE_ENDED ||
-                right.player.playbackState == androidx.media3.common.Player.STATE_ENDED
-            ) {
-                left.seekTo(0)
-                right.seekTo(0)
+            val leftEnded = left.player.playbackState == Player.STATE_ENDED
+            val rightEnded = right.player.playbackState == Player.STATE_ENDED
+            // Restart from the top only when both sides have finished (or single-duration end).
+            val atEnd = (leftEnded && rightEnded) ||
+                (maxDurationMs() > 0L && timelinePositionMs >= maxDurationMs() - 50L)
+            if (atEnd) {
+                val offset = _state.value.offsetMs
+                left.seekTo(0L)
+                right.seekTo(offset.coerceAtLeast(0L))
+                timelinePositionMs = 0L
             }
-            left.play()
-            right.play()
+            _state.update { it.copy(isPlaying = true) }
+            val offset = _state.value.offsetMs
+            val targetB = timelinePositionMs + offset
+            if (left.durationMs <= 0L || timelinePositionMs < left.durationMs) left.play()
+            if (targetB >= 0L && (right.durationMs <= 0L || targetB < right.durationMs)) right.play()
         }
     }
 
@@ -240,46 +589,119 @@ class CompareViewModel(app: Application, private val repo: FrameioRepository, ne
         val Factory = viewModelFactory {
             initializer {
                 val app = application
-                CompareViewModel(app, container.repository) { PlayerController(app, maxBufferMs = 15_000) }
+                val c = container
+                CompareViewModel(app, c.repository, c.settings, c.transfers, c.baseHttp) {
+                    PlayerController(app, maxBufferMs = 15_000)
+                }
             }
         }
     }
 }
 
 @Composable
-fun CompareScreen(accountId: String, leftId: String, rightId: String, onBack: () -> Unit, vm: CompareViewModel = viewModel(factory = CompareViewModel.Factory)) {
+fun CompareScreen(
+    accountId: String,
+    leftId: String,
+    rightId: String,
+    onBack: () -> Unit,
+    vm: CompareViewModel = viewModel(factory = CompareViewModel.Factory),
+) {
     LaunchedEffect(Unit) { vm.onEvent(CompareEvent.Bind(accountId, leftId, rightId)) }
     val state by vm.state.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
     val numbers = state.leftVersion to state.rightVersion
-    var wipe by remember { mutableStateOf(true) }
-    var split by remember { mutableFloatStateOf(0.5f) }
+    var wipe by rememberSaveable { mutableStateOf(true) }
+    var split by rememberSaveable { mutableFloatStateOf(0.5f) }
+    var zoomScale by remember { mutableFloatStateOf(1f) }
+    var zoomOffset by remember { mutableStateOf(Offset.Zero) }
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     val a = state.left
     val b = state.right
     val error = state.error
 
-    LaunchedEffect(vm.left.isPlaying) {
-        if (vm.left.isPlaying) while (true) withFrameMillis { vm.left.syncPosition(); vm.right.syncPosition() }
-        else { vm.left.syncPosition(); vm.right.syncPosition() }
+    val anyPlaying = state.isPlaying || vm.left.isPlaying || vm.right.isPlaying
+    LaunchedEffect(anyPlaying) {
+        if (anyPlaying) while (true) withFrameMillis { vm.syncPositions() }
+        else vm.syncPositions()
     }
-    LaunchedEffect(vm.left.isPlaying) { if (vm.left.isPlaying) vm.followWhilePlaying() }
+    LaunchedEffect(state.isPlaying) { if (state.isPlaying) vm.followWhilePlaying() }
 
     // Pause when the app goes to the background, like the viewer.
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
-    androidx.compose.runtime.DisposableEffect(lifecycle) {
-        val obs = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_STOP) vm.onEvent(CompareEvent.Pause) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) vm.onEvent(CompareEvent.Pause) }
         lifecycle.addObserver(obs)
         onDispose { lifecycle.removeObserver(obs) }
     }
 
-    Column(Modifier.fillMaxSize().background(Color.Black)) {
+    val fps = vm.fps()
+    val startFrame = remember(a, fps) { a?.startTimecodeFrame(fps) ?: 0L }
+    val isAudio = a?.kind == MediaKind.Audio
+    val isVideo = a?.kind == MediaKind.Video
+    val timeFormat = if (isAudio && settings.timeFormat == TimeFormat.Frames) TimeFormat.Standard else settings.timeFormat
+    val timeLabel: (Long) -> String = { ms -> formatTime(ms, fps, timeFormat, startFrame) }
+
+    val mismatchBadge = compareMismatchBadge(
+        left = a, right = b,
+        leftPlayerFps = vm.left.frameRate, rightPlayerFps = vm.right.frameRate,
+        leftHeight = vm.left.videoHeight, rightHeight = vm.right.videoHeight,
+    )
+
+    // Keyboard shortcuts (Space, K, ←/→ frame-step, A/B audio switch).
+    val keyFocus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { keyFocus.requestFocus() } }
+    val onKey: (androidx.compose.ui.input.key.KeyEvent) -> Boolean = onKey@{ e ->
+        if (e.type != KeyEventType.KeyDown) return@onKey false
+        when (e.key) {
+            Key.A -> { vm.onEvent(CompareEvent.Listen(0)); return@onKey true }
+            Key.B -> { vm.onEvent(CompareEvent.Listen(1)); return@onKey true }
+            else -> Unit
+        }
+        val action = playerKeyFor(e.key, e.isShiftPressed) ?: return@onKey false
+        if (!isVideo && !isAudio) return@onKey false
+        when (action) {
+            PlayerKey.TogglePlay -> vm.onEvent(CompareEvent.TogglePlay)
+            PlayerKey.Pause -> vm.onEvent(CompareEvent.Pause)
+            PlayerKey.StepBack -> if (isAudio) vm.onEvent(CompareEvent.Nudge(-5_000)) else vm.onEvent(CompareEvent.Step(-1))
+            PlayerKey.StepForward -> if (isAudio) vm.onEvent(CompareEvent.Nudge(5_000)) else vm.onEvent(CompareEvent.Step(1))
+            PlayerKey.Back, PlayerKey.JumpBack -> vm.onEvent(CompareEvent.Nudge(if (isAudio) -5_000 else -1_000))
+            PlayerKey.JumpForward -> vm.onEvent(CompareEvent.Nudge(if (isAudio) 5_000 else 1_000))
+            else -> return@onKey false
+        }
+        true
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .focusRequester(keyFocus)
+            .focusable()
+            .onKeyEvent(onKey),
+    ) {
         Row(
             Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, stringResource(R.string.viewer_back)) }
-            Text(if (a?.kind == MediaKind.Audio) stringResource(R.string.viewer_compare_takes) else stringResource(R.string.viewer_compare_versions), style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            if (a?.kind != MediaKind.Audio) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(end = 8.dp)) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    if (isAudio) stringResource(R.string.viewer_compare_takes) else stringResource(R.string.viewer_compare_versions),
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                mismatchBadge?.let { badge ->
+                    Text(
+                        badge,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Palette.Amber,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!isAudio) Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.padding(end = 8.dp)) {
                 Chip(stringResource(R.string.viewer_compare_wipe), wipe) { wipe = true }
                 Chip(stringResource(R.string.viewer_compare_side_by_side), !wipe) { wipe = false }
             }
@@ -287,31 +709,83 @@ fun CompareScreen(accountId: String, leftId: String, rightId: String, onBack: ()
 
         val listening = state.listening
         Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (a != null && b != null && a.kind == MediaKind.Audio) {
-                AudioTakes(a, b, numbers, listening, vm, Modifier.fillMaxSize())
+            if (a != null && b != null && isAudio) {
+                AudioTakes(
+                    a = a, b = b, numbers = numbers, listening = listening,
+                    leftOfflinePath = state.leftOfflinePath, rightOfflinePath = state.rightOfflinePath,
+                    vm = vm, modifier = Modifier.fillMaxSize(),
+                )
             } else if ((a == null || b == null) && error != null) {
-                dev.finalish.ui.components.ErrorState(error.orEmpty(), onRetry = { vm.onEvent(CompareEvent.Retry(accountId, leftId, rightId)) })
+                dev.finalish.ui.components.ErrorState(error, onRetry = { vm.onEvent(CompareEvent.Retry(accountId, leftId, rightId)) })
             } else if (a == null || b == null) {
-                androidx.compose.material3.CircularProgressIndicator(color = Palette.AccentBright, strokeWidth = 2.dp)
+                CircularProgressIndicator(color = Palette.AccentBright, strokeWidth = 2.dp)
             } else if (wipe) {
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .clipToBounds()
                         .pointerInput(Unit) {
-                            detectHorizontalDragGestures { change, _ ->
-                                change.consume()
-                                split = (change.position.x / size.width).coerceIn(0f, 1f)
+                            detectTapGestures(
+                                onDoubleTap = {
+                                    if (zoomScale > 1.01f) {
+                                        zoomScale = 1f
+                                        zoomOffset = Offset.Zero
+                                    } else {
+                                        zoomScale = 2.5f
+                                    }
+                                },
+                            )
+                        }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                val handleX = size.width * split
+                                val nearHandle = abs(down.position.x - handleX) < 36.dp.toPx()
+                                var draggingWipe = zoomScale <= 1.01f || nearHandle
+                                do {
+                                    val event = awaitPointerEvent()
+                                    val multi = event.changes.size > 1
+                                    if (multi) draggingWipe = false
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    if (multi || (!draggingWipe && zoomScale > 1.01f)) {
+                                        if (centroid.isSpecified) {
+                                            val zoom = event.calculateZoom()
+                                            val pan = event.calculatePan()
+                                            val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                                            val z = nextScale / zoomScale
+                                            val c = centroid - Offset(size.width / 2f, size.height / 2f)
+                                            val anchored = c * (1 - z) + zoomOffset * z + pan
+                                            val maxX = size.width * (nextScale - 1) / 2f
+                                            val maxY = size.height * (nextScale - 1) / 2f
+                                            if (anchored.x.isFinite() && anchored.y.isFinite()) {
+                                                zoomOffset = Offset(anchored.x.coerceIn(-maxX, maxX), anchored.y.coerceIn(-maxY, maxY))
+                                                zoomScale = nextScale
+                                            }
+                                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                        }
+                                    } else if (draggingWipe) {
+                                        val first = event.changes.firstOrNull()
+                                        if (first != null && first.positionChanged()) {
+                                            first.consume()
+                                            split = (first.position.x / size.width).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                } while (event.changes.any { it.pressed })
+                                if (zoomScale < 1.02f) {
+                                    zoomScale = 1f
+                                    zoomOffset = Offset.Zero
+                                }
                             }
                         },
                 ) {
                     CompareLayer(
-                        b, vm.right,
+                        b, vm.right, zoomScale, zoomOffset,
                         Modifier.fillMaxSize().drawWithContent {
                             clipRect(left = size.width * split) { this@drawWithContent.drawContent() }
                         },
                     )
                     CompareLayer(
-                        a, vm.left,
+                        a, vm.left, zoomScale, zoomOffset,
                         Modifier.fillMaxSize().drawWithContent {
                             clipRect(right = size.width * split) { this@drawWithContent.drawContent() }
                         },
@@ -319,102 +793,267 @@ fun CompareScreen(accountId: String, leftId: String, rightId: String, onBack: ()
                     WipeHandle { split }
                     Label(numbers.first, a, Modifier.align(Alignment.TopStart).padding(12.dp), fallback = "A")
                     Label(numbers.second, b, Modifier.align(Alignment.TopEnd).padding(12.dp), fallback = "B", end = true)
+                    if (zoomScale > 1.01f) {
+                        CompareZoomResetChip(zoomScale, Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                            zoomScale = 1f
+                            zoomOffset = Offset.Zero
+                        }
+                    }
                 }
             } else {
+                val syncZoomMod = Modifier
+                    .clipToBounds()
+                    .pointerInput(Unit) {
+                        detectTapGestures(
+                            onDoubleTap = {
+                                if (zoomScale > 1.01f) {
+                                    zoomScale = 1f
+                                    zoomOffset = Offset.Zero
+                                } else {
+                                    zoomScale = 2.5f
+                                }
+                            },
+                        )
+                    }
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val multi = event.changes.size > 1
+                                val centroid = event.calculateCentroid(useCurrent = true)
+                                if ((multi || zoomScale > 1.01f) && centroid.isSpecified) {
+                                    val zoom = event.calculateZoom()
+                                    val pan = event.calculatePan()
+                                    val nextScale = (zoomScale * zoom).coerceIn(1f, 4f)
+                                    val z = nextScale / zoomScale
+                                    val c = centroid - Offset(size.width / 2f, size.height / 2f)
+                                    val anchored = c * (1 - z) + zoomOffset * z + pan
+                                    val maxX = size.width * (nextScale - 1) / 2f
+                                    val maxY = size.height * (nextScale - 1) / 2f
+                                    if (anchored.x.isFinite() && anchored.y.isFinite()) {
+                                        zoomOffset = Offset(anchored.x.coerceIn(-maxX, maxX), anchored.y.coerceIn(-maxY, maxY))
+                                        zoomScale = nextScale
+                                    }
+                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                            if (zoomScale < 1.02f) {
+                                zoomScale = 1f
+                                zoomOffset = Offset.Zero
+                            }
+                        }
+                    }
                 val content: @Composable (Modifier) -> Unit = { m ->
-                    Box(m) {
-                        CompareLayer(a, vm.left, Modifier.fillMaxSize())
+                    Box(m.then(syncZoomMod)) {
+                        CompareLayer(a, vm.left, zoomScale, zoomOffset, Modifier.fillMaxSize())
                         Label(numbers.first, a, Modifier.align(Alignment.TopStart).padding(8.dp), fallback = "A")
                     }
-                    Box(m) {
-                        CompareLayer(b, vm.right, Modifier.fillMaxSize())
+                    Box(m.then(syncZoomMod)) {
+                        CompareLayer(b, vm.right, zoomScale, zoomOffset, Modifier.fillMaxSize())
                         Label(numbers.second, b, Modifier.align(Alignment.TopStart).padding(8.dp), fallback = "B")
                     }
                 }
-                if (landscape) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    content(Modifier.weight(1f).fillMaxHeight())
-                } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    content(Modifier.weight(1f).fillMaxWidth())
-                }
-            }
-        }
-
-        if (a?.kind == MediaKind.Audio) {
-            Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
-                Timeline(
-                    positionMs = { vm.left.positionMs },
-                    durationMs = vm.left.durationMs,
-                    bufferedMs = { vm.left.bufferedMs },
-                    markers = emptyList(),
-                    selectedMarker = null,
-                    scrubSheet = null,
-                    timeLabel = { formatTime(it, 0.0, dev.finalish.core.data.TimeFormat.Standard) },
-                    onScrubStart = { vm.left.pause(); vm.right.pause() },
-                    onScrub = { ms, exact -> vm.onEvent(CompareEvent.Seek(ms, exact)) },
-                    onMarkerTap = {},
-                )
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-                    LiveText({ formatTime(vm.left.positionMs, 0.0, dev.finalish.core.data.TimeFormat.Standard) }, style = TimecodeStyle, color = Palette.TextSecondary, modifier = Modifier.weight(1f))
-                    IconButton(onClick = { vm.onEvent(CompareEvent.Nudge(-5_000)) }) { Icon(Icons.Rounded.Replay5, stringResource(R.string.viewer_back_5_seconds)) }
-                    Box(
-                        Modifier.size(48.dp).clip(CircleShape).background(Color.White).pressable({ vm.onEvent(CompareEvent.TogglePlay) }, scaleTo = 0.88f),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Icon(if (vm.left.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(if (vm.left.isPlaying) R.string.viewer_pause else R.string.viewer_play), tint = Color.Black)
+                Box(Modifier.fillMaxSize()) {
+                    if (landscape) Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                        content(Modifier.weight(1f).fillMaxHeight())
+                    } else Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        content(Modifier.weight(1f).fillMaxWidth())
                     }
-                    IconButton(onClick = { vm.onEvent(CompareEvent.Nudge(5_000)) }) { Icon(Icons.Rounded.Forward5, stringResource(R.string.viewer_forward_5_seconds)) }
-                    // A | B: which take you hear.
-                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
-                        Row(Modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Surface3).padding(3.dp)) {
-                            listOf("A", "B").forEachIndexed { i, l ->
-                                Box(
-                                    Modifier.size(40.dp, 34.dp).clip(RoundedCornerShape(9.dp))
-                                        .background(if (listening == i) Palette.Accent else Color.Transparent)
-                                        .pressable({ vm.onEvent(CompareEvent.Listen(i)) }, scaleTo = 0.92f),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(l, style = MaterialTheme.typography.labelLarge, color = if (listening == i) Palette.OnAccent else Palette.TextSecondary)
-                                }
-                            }
+                    if (zoomScale > 1.01f) {
+                        CompareZoomResetChip(zoomScale, Modifier.align(Alignment.BottomStart).padding(12.dp)) {
+                            zoomScale = 1f
+                            zoomOffset = Offset.Zero
                         }
                     }
                 }
             }
         }
-        if (a?.kind == MediaKind.Video) {
+
+        val maxDuration = vm.maxDurationMs()
+        if (isAudio) {
             Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                SyncOffsetBar(
+                    isVideo = false,
+                    offsetFrames = state.offsetFrames,
+                    offsetMs = state.offsetMs,
+                    onDecrement = { vm.onEvent(CompareEvent.AdjustOffsetMs(-100L)) },
+                    onIncrement = { vm.onEvent(CompareEvent.AdjustOffsetMs(100L)) },
+                    onReset = { vm.onEvent(CompareEvent.ResetOffset) },
+                )
                 Timeline(
-                    positionMs = { vm.left.positionMs },
-                    durationMs = vm.left.durationMs,
-                    bufferedMs = { vm.left.bufferedMs },
+                    positionMs = { vm.timelinePositionMs },
+                    durationMs = maxDuration,
+                    bufferedMs = { maxOf(vm.left.bufferedMs, vm.right.bufferedMs) },
                     markers = emptyList(),
                     selectedMarker = null,
-                    scrubSheet = a.mediaLinks?.scrubSheet,
-                    timeLabel = { formatTime(it, vm.fps(), dev.finalish.core.data.TimeFormat.Standard) },
-                    onScrubStart = { vm.left.pause(); vm.right.pause() },
+                    scrubSheet = null,
+                    timeLabel = timeLabel,
+                    onScrubStart = { vm.onEvent(CompareEvent.Pause) },
                     onScrub = { ms, exact -> vm.onEvent(CompareEvent.Seek(ms, exact)) },
                     onMarkerTap = {},
                 )
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
-                    LiveText({ formatTime(vm.left.positionMs, vm.fps(), dev.finalish.core.data.TimeFormat.Timecode) }, style = TimecodeStyle, color = Palette.TextSecondary, modifier = Modifier.weight(1f))
+                    LiveText({ timeLabel(vm.timelinePositionMs) }, style = TimecodeStyle, color = Palette.TextSecondary, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { vm.onEvent(CompareEvent.Nudge(-5_000)) }) { Icon(Icons.Rounded.Replay5, stringResource(R.string.viewer_back_5_seconds)) }
+                    Box(
+                        Modifier.size(48.dp).clip(CircleShape).background(Color.White).pressable({ vm.onEvent(CompareEvent.TogglePlay) }, scaleTo = 0.88f),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(if (state.isPlaying) R.string.viewer_pause else R.string.viewer_play), tint = Color.Black)
+                    }
+                    IconButton(onClick = { vm.onEvent(CompareEvent.Nudge(5_000)) }) { Icon(Icons.Rounded.Forward5, stringResource(R.string.viewer_forward_5_seconds)) }
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                        AudioSwitchPill(listening = listening, onListen = { vm.onEvent(CompareEvent.Listen(it)) })
+                    }
+                }
+            }
+        }
+        if (isVideo) {
+            Column(Modifier.navigationBarsPadding().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                SyncOffsetBar(
+                    isVideo = true,
+                    offsetFrames = state.offsetFrames,
+                    offsetMs = state.offsetMs,
+                    onDecrement = { vm.onEvent(CompareEvent.AdjustOffsetFrames(-1)) },
+                    onIncrement = { vm.onEvent(CompareEvent.AdjustOffsetFrames(1)) },
+                    onReset = { vm.onEvent(CompareEvent.ResetOffset) },
+                )
+                Timeline(
+                    positionMs = { vm.timelinePositionMs },
+                    durationMs = maxDuration,
+                    bufferedMs = { maxOf(vm.left.bufferedMs, vm.right.bufferedMs) },
+                    markers = emptyList(),
+                    selectedMarker = null,
+                    scrubSheet = a.mediaLinks?.scrubSheet,
+                    timeLabel = timeLabel,
+                    onScrubStart = { vm.onEvent(CompareEvent.Pause) },
+                    onScrub = { ms, exact -> vm.onEvent(CompareEvent.Seek(ms, exact)) },
+                    onMarkerTap = {},
+                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center, modifier = Modifier.fillMaxWidth()) {
+                    LiveText({ timeLabel(vm.timelinePositionMs) }, style = TimecodeStyle, color = Palette.TextSecondary, modifier = Modifier.weight(1f))
                     IconButton(onClick = { vm.onEvent(CompareEvent.Step(-1)) }) { Icon(Icons.Rounded.ChevronLeft, stringResource(R.string.viewer_previous_frame)) }
                     Box(
                         Modifier.size(48.dp).clip(CircleShape).background(Color.White).pressable({ vm.onEvent(CompareEvent.TogglePlay) }, scaleTo = 0.88f),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Icon(if (vm.left.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(if (vm.left.isPlaying) R.string.viewer_pause else R.string.viewer_play), tint = Color.Black)
+                        Icon(if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, stringResource(if (state.isPlaying) R.string.viewer_pause else R.string.viewer_play), tint = Color.Black)
                     }
                     IconButton(onClick = { vm.onEvent(CompareEvent.Step(1)) }) { Icon(Icons.Rounded.ChevronRight, stringResource(R.string.viewer_next_frame)) }
-                    Spacer(Modifier.weight(1f))
+                    // A | B audio switch for video too (matches studio audio take compare).
+                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                        AudioSwitchPill(listening = listening, onListen = { vm.onEvent(CompareEvent.Listen(it)) })
+                    }
                 }
             }
         }
     }
 }
 
+/** A | B segmented audio selector shared by Video and Audio compare bars. */
 @Composable
-private fun CompareLayer(file: Asset, controller: PlayerController, modifier: Modifier) {
-    Box(modifier.background(Color.Black), contentAlignment = Alignment.Center) {
+private fun AudioSwitchPill(listening: Int, onListen: (Int) -> Unit, modifier: Modifier = Modifier) {
+    Row(modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Surface3).padding(3.dp)) {
+        listOf("A", "B").forEachIndexed { i, l ->
+            Box(
+                Modifier.size(38.dp, 32.dp).clip(RoundedCornerShape(9.dp))
+                    .background(if (listening == i) Palette.Accent else Color.Transparent)
+                    .pressable({ onListen(i) }, scaleTo = 0.92f),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(l, style = MaterialTheme.typography.labelLarge, color = if (listening == i) Palette.OnAccent else Palette.TextSecondary)
+            }
+        }
+    }
+}
+
+/** Compact sync offset adjustment bar (`-` | `Offset 0f` | `+`) for comparing versions with different slates. */
+@Composable
+private fun SyncOffsetBar(
+    isVideo: Boolean,
+    offsetFrames: Int,
+    offsetMs: Long,
+    onDecrement: () -> Unit,
+    onIncrement: () -> Unit,
+    onReset: () -> Unit,
+) {
+    val nonZero = if (isVideo) offsetFrames != 0 else offsetMs != 0L
+    val valueText = if (isVideo) {
+        val sign = if (offsetFrames > 0) "+" else ""
+        "${sign}${offsetFrames}f"
+    } else {
+        val sign = if (offsetMs > 0L) "+" else ""
+        if (abs(offsetMs) >= 1000L) String.format(Locale.US, "%s%.1fs", sign, offsetMs / 1000.0)
+        else "${sign}${offsetMs}ms"
+    }
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 2.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            Modifier.clip(RoundedCornerShape(10.dp)).background(Palette.Surface2).padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                Icons.Rounded.Remove,
+                stringResource(R.string.viewer_compare_offset_minus),
+                tint = Palette.TextSecondary,
+                modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).pressable(onDecrement, scaleTo = 0.88f).padding(4.dp),
+            )
+            Text(
+                stringResource(R.string.viewer_compare_offset_value, valueText),
+                style = TimecodeStyle,
+                color = if (nonZero) Palette.AccentBright else Palette.TextSecondary,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .pressable(onReset, enabled = nonZero, scaleTo = 0.94f)
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+            )
+            Icon(
+                Icons.Rounded.Add,
+                stringResource(R.string.viewer_compare_offset_plus),
+                tint = Palette.TextSecondary,
+                modifier = Modifier.size(26.dp).clip(RoundedCornerShape(6.dp)).pressable(onIncrement, scaleTo = 0.88f).padding(4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompareZoomResetChip(zoom: Float, modifier: Modifier = Modifier, onReset: () -> Unit) {
+    Text(
+        stringResource(R.string.viewer_zoom_chip, (zoom * 100).roundToInt()),
+        style = MaterialTheme.typography.labelMedium,
+        color = Color.White,
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(Color(0xB3000000))
+            .pressable(onReset, scaleTo = 0.94f)
+            .padding(horizontal = 12.dp, vertical = 7.dp),
+    )
+}
+
+@Composable
+private fun CompareLayer(
+    file: Asset,
+    controller: PlayerController,
+    zoomScale: Float,
+    zoomOffset: Offset,
+    modifier: Modifier,
+) {
+    Box(
+        modifier
+            .background(Color.Black)
+            .graphicsLayer {
+                scaleX = zoomScale
+                scaleY = zoomScale
+                translationX = zoomOffset.x
+                translationY = zoomOffset.y
+            },
+        contentAlignment = Alignment.Center,
+    ) {
         if (file.kind == MediaKind.Video) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(Modifier.aspectRatio(controller.videoAspect.coerceIn(0.3f, 4f), matchHeightConstraintsFirst = true)) {
@@ -439,11 +1078,29 @@ private fun CompareLayer(file: Asset, controller: PlayerController, modifier: Mo
  * (or A | B below) to switch without stopping, the way an A/B switch works in a studio.
  */
 @Composable
-private fun AudioTakes(a: Asset, b: Asset, numbers: Pair<Int?, Int?>, listening: Int, vm: CompareViewModel, modifier: Modifier) {
+private fun AudioTakes(
+    a: Asset,
+    b: Asset,
+    numbers: Pair<Int?, Int?>,
+    listening: Int,
+    leftOfflinePath: String?,
+    rightOfflinePath: String?,
+    vm: CompareViewModel,
+    modifier: Modifier,
+) {
     Column(modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        listOf(Triple(a, vm.left, numbers.first), Triple(b, vm.right, numbers.second)).forEachIndexed { i, (file, player, version) ->
+        listOf(
+            Triple(a, vm.left, Pair(numbers.first, leftOfflinePath)),
+            Triple(b, vm.right, Pair(numbers.second, rightOfflinePath)),
+        ).forEachIndexed { i, (file, player, meta) ->
+            val (version, offlinePath) = meta
             val on = listening == i
-            val peaks = rememberWaveformPeaks(file)
+            val waveState = rememberWaveformState(file, offlinePath = offlinePath)
+            var phase by remember { mutableFloatStateOf(0f) }
+            val loading = waveState is WaveformState.Loading
+            LaunchedEffect(loading) {
+                while (loading) { withFrameMillis { phase = it / 300f } }
+            }
             Column(
                 Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(20.dp))
                     .background(if (on) Palette.AccentContainer else Palette.Surface2)
@@ -460,12 +1117,12 @@ private fun AudioTakes(a: Asset, b: Asset, numbers: Pair<Int?, Int?>, listening:
                     )
                     Spacer(Modifier.size(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                        Text(file.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             listOfNotNull(
                                 version?.let { stringResource(R.string.viewer_version_short, it) },
                                 (player.durationMs.takeIf { it > 0 } ?: file.meta("Duration")?.doubleValue?.let { (it * 1000).toLong() })
-                                    ?.let { formatTime(it, 0.0, dev.finalish.core.data.TimeFormat.Standard) },
+                                    ?.let { formatTime(it, 0.0, TimeFormat.Standard) },
                             )
                                 .joinToString(" · "),
                             style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary,
@@ -473,9 +1130,11 @@ private fun AudioTakes(a: Asset, b: Asset, numbers: Pair<Int?, Int?>, listening:
                     }
                     if (on) Icon(Icons.AutoMirrored.Rounded.VolumeUp, stringResource(R.string.viewer_listening), tint = Palette.AccentBright)
                 }
-                androidx.compose.foundation.Canvas(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
+                Canvas(Modifier.weight(1f).fillMaxWidth().padding(top = 10.dp)) {
                     drawWaveform(
-                        peaks, player.positionMs.toFloat() / player.durationMs.coerceAtLeast(1),
+                        state = waveState,
+                        progress = player.positionMs.toFloat() / player.durationMs.coerceAtLeast(1),
+                        phase = phase,
                         played = if (on) Palette.Accent else Color.White.copy(alpha = 0.55f),
                         rest = Color.White.copy(alpha = if (on) 0.25f else 0.14f),
                     )
@@ -493,10 +1152,10 @@ private fun AudioTakes(a: Asset, b: Asset, numbers: Pair<Int?, Int?>, listening:
 @Composable
 private fun WipeHandle(fraction: () -> Float) {
     Box(Modifier.fillMaxSize()) {
-        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        Canvas(Modifier.fillMaxSize()) {
             val x = size.width * fraction()
-            drawLine(Color.White, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Offset(x, size.height), 2.dp.toPx())
-            drawCircle(Color.White, 16.dp.toPx(), androidx.compose.ui.geometry.Offset(x, size.height / 2))
+            drawLine(Color.White, Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+            drawCircle(Color.White, 16.dp.toPx(), Offset(x, size.height / 2))
         }
     }
 }
@@ -522,7 +1181,7 @@ private fun Label(version: Int?, file: Asset, modifier: Modifier, fallback: Stri
             style = MaterialTheme.typography.labelSmall,
             color = Color.White.copy(alpha = 0.75f),
             maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }

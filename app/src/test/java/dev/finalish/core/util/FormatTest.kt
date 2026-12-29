@@ -44,6 +44,69 @@ class FormatTest {
         assertEquals(null, Format.timecodeToFrame("1:12", 24.0))
     }
 
+    @Test fun smpteDropFrame2997Transitions() {
+        val fps = 30_000.0 / 1001.0
+        assertEquals(true, Format.isDropFrameFps(29.97))
+        assertEquals(true, Format.isDropFrameFps(fps))
+        assertEquals(false, Format.isDropFrameFps(30.0))
+        assertEquals(false, Format.isDropFrameFps(23.976))
+
+        // Minute 0 -> Minute 1 drops frames 00 and 01: 00:00:59;29 -> 00:01:00;02
+        assertEquals("00:00:00;00", Format.frameToTimecode(0, fps))
+        assertEquals("00:00:59;29", Format.frameToTimecode(1_799, fps))
+        assertEquals("00:01:00;02", Format.frameToTimecode(1_800, fps))
+        assertEquals("00:01:00;03", Format.frameToTimecode(1_801, fps))
+
+        // Minute 9 -> Minute 10 does NOT drop: 00:09:59;29 -> 00:10:00;00
+        assertEquals("00:09:59;29", Format.frameToTimecode(17_981, fps))
+        assertEquals("00:10:00;00", Format.frameToTimecode(17_982, fps))
+        assertEquals("00:10:00;01", Format.frameToTimecode(17_983, fps))
+        assertEquals("00:10:00;02", Format.frameToTimecode(17_984, fps))
+
+        // 1 hour at 29.97 DF = 107,892 frames
+        assertEquals("01:00:00;00", Format.frameToTimecode(107_892, fps))
+    }
+
+    @Test fun smpteDropFrame5994Transitions() {
+        val fps = 60_000.0 / 1001.0
+        assertEquals(true, Format.isDropFrameFps(59.94))
+        assertEquals(true, Format.isDropFrameFps(fps))
+        assertEquals(false, Format.isDropFrameFps(60.0))
+
+        // Minute 0 -> Minute 1 drops 4 frames (00..03): 00:00:59;59 -> 00:01:00;04
+        assertEquals("00:00:59;59", Format.frameToTimecode(3_599, fps))
+        assertEquals("00:01:00;04", Format.frameToTimecode(3_600, fps))
+
+        // Minute 9 -> Minute 10 does NOT drop: 00:09:59;59 -> 00:10:00;00
+        assertEquals("00:09:59;59", Format.frameToTimecode(35_963, fps))
+        assertEquals("00:10:00;00", Format.frameToTimecode(35_964, fps))
+    }
+
+    @Test fun timecodeRoundTripsForDropAndNonDrop() {
+        val df2997 = 30_000.0 / 1001.0
+        val df5994 = 60_000.0 / 1001.0
+        val samples = listOf(0, 1, 29, 30, 1_799, 1_800, 1_801, 3_599, 3_600, 17_981, 17_982, 17_983, 35_963, 35_964, 107_892)
+        for (f in samples) {
+            assertEquals(f, Format.timecodeToFrame(Format.frameToTimecode(f.toLong(), df2997), df2997))
+            assertEquals(f, Format.timecodeToFrame(Format.frameToTimecode(f.toLong(), df5994), df5994))
+            assertEquals(f, Format.timecodeToFrame(Format.frameToTimecode(f.toLong(), 24.0), 24.0))
+        }
+        // Semicolon (DF) vs colon (NDF) at 29.97 must parse differently after minute 1.
+        assertEquals(1_800, Format.timecodeToFrame("00:01:00;02", df2997))
+        assertEquals(1_802, Format.timecodeToFrame("00:01:00:02", df2997))
+    }
+
+    @Test fun startTimecodeOffsetAddsToPlaybackTime() {
+        val start1h24 = Format.timecodeToFrame("01:00:00:00", 24.0)!!.toLong()
+        assertEquals(86_400L, start1h24)
+        assertEquals("01:00:00:00", Format.timecode(0L, 24.0, startFrame = start1h24))
+        assertEquals("01:00:01:12", Format.timecode(1_500L, 24.0, startFrame = start1h24))
+
+        val df = 30_000.0 / 1001.0
+        val start1hDf = Format.timecodeToFrame("01:00:00;00", df)!!.toLong()
+        assertEquals("01:00:00;00", Format.timecode(0L, df, startFrame = start1hDf))
+    }
+
     @Test fun relativeTime() {
         val now = Instant.parse("2026-10-09T12:00:00Z")
         assertEquals("just now", Format.relative("2026-10-09T11:59:30Z", now))

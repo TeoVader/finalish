@@ -410,8 +410,11 @@ private fun SectionLabel(text: String) {
 }
 
 @Composable
-private fun qualityValue(q: PlaybackQuality, playing: String?): String =
-    if (q == PlaybackQuality.Auto) listOfNotNull(stringResource(R.string.viewer_quality_auto), playing).joinToString(" · ") else playing ?: q.label
+private fun qualityValue(q: PlaybackQuality, playing: String?): String = when (q) {
+    PlaybackQuality.Auto -> listOfNotNull(stringResource(R.string.viewer_quality_auto), playing).joinToString(" · ")
+    PlaybackQuality.Original -> listOfNotNull(stringResource(R.string.viewer_quality_original), playing).joinToString(" · ")
+    else -> playing ?: q.label
+}
 
 @Composable
 private fun guideValue(o: ViewOptions): String = when {

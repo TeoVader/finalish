@@ -24,6 +24,7 @@
     <string name="settings_notifications_hint">Se comprueba en segundo plano cada 15 minutos aproximadamente, para los archivos que abriste o subiste recientemente y los enlaces que creaste.</string>
     <string name="settings_section_transfers">Transferencias</string>
     <string name="settings_use_mobile_data">Usar datos móviles</string>
+    <string name="settings_offline_quality">Calidad sin conexión</string>
     <string name="settings_section_account">Cuenta</string>
     <string name="settings_groups">Grupos</string>
     <string name="settings_metadata_fields">Campos de metadatos</string>

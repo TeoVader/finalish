@@ -1,9 +1,14 @@
 package dev.finalish.ui.viewer
 
+import androidx.media3.common.Player
 import dev.finalish.FinalishApp
+import dev.finalish.core.model.Asset
+import dev.finalish.core.model.MetadataField
 import dev.finalish.testing.ViewModelTest
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -24,16 +29,138 @@ class CompareViewModelTest : ViewModelTest() {
         assertFalse(vm.left.isPlaying)
         assertFalse(vm.right.isPlaying)
         vm.onEvent(CompareEvent.TogglePlay)
+        assertTrue(vm.state.value.isPlaying)
         assertTrue(vm.left.player.playWhenReady)
         assertTrue(vm.right.player.playWhenReady)
     }
 
-    @Test fun `pause pauses both players and resets right speed`() {
+    @Test fun `pause pauses both players and resets speed on both`() {
+        vm.left.setPlaybackSpeed(0.9f)
         vm.right.setPlaybackSpeed(1.1f)
-        assertEquals(1.1f, vm.right.speed, 0.01f)
         vm.onEvent(CompareEvent.Pause)
+        assertEquals(1.0f, vm.left.speed, 0.01f)
         assertEquals(1.0f, vm.right.speed, 0.01f)
+        assertFalse(vm.state.value.isPlaying)
         assertFalse(vm.left.player.playWhenReady)
         assertFalse(vm.right.player.playWhenReady)
+    }
+
+    @Test fun `switching audio A to B restores audible player speed to 1x and mutes the other`() {
+        vm.left.setPlaybackSpeed(1.1f)
+        vm.onEvent(CompareEvent.Listen(0))
+        assertEquals(0, vm.state.value.listening)
+        assertFalse(vm.left.muted)
+        assertTrue(vm.right.muted)
+        assertEquals(1.0f, vm.left.speed, 0.01f)
+
+        vm.right.setPlaybackSpeed(0.9f)
+        vm.onEvent(CompareEvent.Listen(1))
+        assertEquals(1, vm.state.value.listening)
+        assertTrue(vm.left.muted)
+        assertFalse(vm.right.muted)
+        assertEquals(1.0f, vm.right.speed, 0.01f)
+    }
+
+    @Test fun `adjusting frame and ms offset updates state and reset returns to zero`() {
+        vm.onEvent(CompareEvent.AdjustOffsetFrames(24))
+        assertEquals(24, vm.state.value.offsetFrames)
+        assertEquals(1000L, vm.state.value.offsetMs)
+
+        vm.onEvent(CompareEvent.AdjustOffsetFrames(-12))
+        assertEquals(12, vm.state.value.offsetFrames)
+        assertEquals(500L, vm.state.value.offsetMs)
+
+        vm.onEvent(CompareEvent.ResetOffset)
+        assertEquals(0, vm.state.value.offsetFrames)
+        assertEquals(0L, vm.state.value.offsetMs)
+
+        vm.onEvent(CompareEvent.AdjustOffsetMs(-250L))
+        assertEquals(-250L, vm.state.value.offsetMs)
+    }
+
+    @Test fun `step uses synchronous left positionMs plus offset for right player`() {
+        vm.onEvent(CompareEvent.AdjustOffsetFrames(12)) // +500ms at 24fps
+        vm.onEvent(CompareEvent.Step(1))
+        // 1 frame at 24fps = ceil(41.666) = 42ms; right = 42 + 500 = 542ms.
+        assertEquals(42L, vm.left.positionMs)
+        assertEquals(542L, vm.right.positionMs)
+        assertEquals(42L, vm.timelinePositionMs)
+    }
+
+    @Test fun `computeCompareSync enforces both-ready barrier on buffering`() {
+        val d1 = computeCompareSync(
+            leaderPosMs = 5_000, leaderDurationMs = 20_000, leaderState = Player.STATE_BUFFERING,
+            followerPosMs = 5_000, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.PauseForBuffering, d1.action)
+
+        val d2 = computeCompareSync(
+            leaderPosMs = 5_000, leaderDurationMs = 20_000, leaderState = Player.STATE_READY,
+            followerPosMs = 5_000, followerDurationMs = 20_000, followerState = Player.STATE_BUFFERING,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.PauseForBuffering, d2.action)
+    }
+
+    @Test fun `computeCompareSync adjusts only follower with offset and allows unequal durations`() {
+        // Follower lagging by 100ms relative to target (5000 + 200 = 5200): speed up follower.
+        val lag = computeCompareSync(
+            leaderPosMs = 5_000, leaderDurationMs = 20_000, leaderState = Player.STATE_READY,
+            followerPosMs = 5_100, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 200L,
+        )
+        assertEquals(CompareSyncAction.SpeedUpFollower, lag.action)
+
+        // Follower ahead by 100ms: slow down follower.
+        val ahead = computeCompareSync(
+            leaderPosMs = 5_000, leaderDurationMs = 20_000, leaderState = Player.STATE_READY,
+            followerPosMs = 5_300, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 200L,
+        )
+        assertEquals(CompareSyncAction.SlowDownFollower, ahead.action)
+
+        // Large drift (> 800ms): seek follower to exact target.
+        val drift = computeCompareSync(
+            leaderPosMs = 5_000, leaderDurationMs = 20_000, leaderState = Player.STATE_READY,
+            followerPosMs = 2_000, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 500L,
+        )
+        assertEquals(CompareSyncAction.SeekFollower, drift.action)
+        assertEquals(5_500L, drift.seekTargetMs)
+
+        // Shorter follower already ended while leader still has time left: do NOT stop leader.
+        val shortFollower = computeCompareSync(
+            leaderPosMs = 12_000, leaderDurationMs = 20_000, leaderState = Player.STATE_READY,
+            followerPosMs = 10_000, followerDurationMs = 10_000, followerState = Player.STATE_ENDED,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.FollowerEnded, shortFollower.action)
+
+        // Both ended -> AllEnded.
+        val bothEnded = computeCompareSync(
+            leaderPosMs = 20_000, leaderDurationMs = 20_000, leaderState = Player.STATE_ENDED,
+            followerPosMs = 10_000, followerDurationMs = 10_000, followerState = Player.STATE_ENDED,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.AllEnded, bothEnded.action)
+    }
+
+    @Test fun `maxDuration and mismatchBadge handle unequal durations, fps and resolutions`() {
+        assertEquals(30_000L, compareMaxDurationMs(15_000L, 30_000L, offsetMs = 0L))
+        assertEquals(32_000L, compareMaxDurationMs(15_000L, 30_000L, offsetMs = -2_000L))
+
+        fun video(id: String, fps: Double, w: Double, h: Double) = Asset(
+            id = id, name = "$id.mp4", mediaType = "video/mp4",
+            metadata = listOf(
+                MetadataField(name = "Frame Rate", value = JsonPrimitive(fps)),
+                MetadataField(name = "Resolution - Width", value = JsonPrimitive(w)),
+                MetadataField(name = "Resolution - Height", value = JsonPrimitive(h)),
+            ),
+        )
+        assertNull(compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 24.0, 1920.0, 1080.0)))
+        assertEquals("24fps · 25fps", compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 25.0, 1920.0, 1080.0)))
+        assertEquals("1080p · 2160p", compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 24.0, 3840.0, 2160.0)))
+        assertEquals("24fps · 25fps  |  1080p · 2160p", compareMismatchBadge(video("a", 24.0, 1920.0, 1080.0), video("b", 25.0, 3840.0, 2160.0)))
     }
 }

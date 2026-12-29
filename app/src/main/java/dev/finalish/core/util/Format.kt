@@ -141,28 +141,73 @@ object Format {
         else String.format(Locale.US, "%d:%02d", m, s)
     }
 
-    /** SMPTE-style HH:MM:SS:FF */
-    fun timecode(ms: Long, fps: Double): String {
+    /** True for standard NTSC SMPTE drop-frame rates: 29.97 (30000/1001) and 59.94 (60000/1001). */
+    fun isDropFrameFps(fps: Double): Boolean =
+        abs(fps - 30_000.0 / 1001.0) <= 0.01 || abs(fps - 60_000.0 / 1001.0) <= 0.02
+
+    /**
+     * SMPTE timecode from a 0-based [frame] count. Uses `;` and SMPTE drop-frame numbering
+     * (dropping 2 frames/min at 29.97 and 4 frames/min at 59.94, except every 10th minute)
+     * when [dropFrame] is true; otherwise `:` non-drop-frame.
+     */
+    fun frameToTimecode(frame: Long, fps: Double, dropFrame: Boolean = isDropFrameFps(fps)): String {
         val f = fps.coerceAtLeast(1.0)
-        val frames = (ms / 1000.0 * f).roundToLong()
-        val fpsInt = f.roundToLong().coerceAtLeast(1)
-        val ff = frames % fpsInt
-        val totalSec = frames / fpsInt
+        val nominalFps = f.roundToLong().coerceAtLeast(1L)
+        val nonNeg = frame.coerceAtLeast(0L)
+        if (dropFrame && (nominalFps == 30L || nominalFps == 60L)) {
+            val dropFrames = nominalFps / 15L // 2 for 29.97, 4 for 59.94
+            val framesPerMin = nominalFps * 60L - dropFrames
+            val framesPer10Min = nominalFps * 600L - dropFrames * 9L
+            val d = nonNeg / framesPer10Min
+            val m = nonNeg % framesPer10Min
+            val adjusted = nonNeg + dropFrames * 9L * d +
+                if (m >= dropFrames) dropFrames * ((m - dropFrames) / framesPerMin) else 0L
+            val ff = adjusted % nominalFps
+            val totalSec = adjusted / nominalFps
+            return String.format(
+                Locale.US, "%02d:%02d:%02d;%02d",
+                totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60, ff,
+            )
+        }
+        val ff = nonNeg % nominalFps
+        val totalSec = nonNeg / nominalFps
         return String.format(
             Locale.US, "%02d:%02d:%02d:%02d",
             totalSec / 3600, (totalSec % 3600) / 60, totalSec % 60, ff,
         )
     }
 
+    /** SMPTE HH:MM:SS:FF (or HH:MM:SS;FF for drop-frame rates), optionally offset by [startFrame]. */
+    fun timecode(ms: Long, fps: Double, startFrame: Long = 0L): String {
+        val f = fps.coerceAtLeast(1.0)
+        val frames = (ms.coerceAtLeast(0L) / 1000.0 * f).roundToLong() + startFrame
+        return frameToTimecode(frames.coerceAtLeast(0L), f)
+    }
+
     fun framesToMs(frame: Int, fps: Double): Long = (frame / fps.coerceAtLeast(1.0) * 1000).roundToLong()
     fun msToFrame(ms: Long, fps: Double): Int = (ms / 1000.0 * fps.coerceAtLeast(1.0)).roundToLong().toInt()
 
-    /** Parses HH:MM:SS:FF (or HH:MM:SS;FF) into a frame number. */
+    /**
+     * Parses HH:MM:SS:FF (NDF) or HH:MM:SS;FF (SMPTE DF at 29.97 / 59.94) into a 0-based frame number.
+     */
     fun timecodeToFrame(tc: String, fps: Double): Int? {
-        val parts = tc.split(':', ';').mapNotNull { it.toIntOrNull() }
-        if (parts.size != 4) return null
-        val r = fps.roundToLong().coerceAtLeast(1).toInt()
-        return ((parts[0] * 3600 + parts[1] * 60 + parts[2]) * r) + parts[3]
+        val trimmed = tc.trim()
+        val parts = trimmed.split(':', ';').mapNotNull { it.toIntOrNull() }
+        if (parts.size != 4 || parts.any { it < 0 }) return null
+        val nominalFps = fps.roundToLong().coerceAtLeast(1L).toInt()
+        val hh = parts[0].toLong()
+        val mm = parts[1].toLong()
+        val ss = parts[2].toLong()
+        val ff = parts[3].toLong()
+        val base = ((hh * 3600L + mm * 60L + ss) * nominalFps) + ff
+        val dropFrame = ';' in trimmed && isDropFrameFps(fps) && (nominalFps == 30 || nominalFps == 60)
+        if (dropFrame) {
+            val dropFrames = nominalFps / 15L
+            val totalMinutes = hh * 60L + mm
+            val dropped = dropFrames * (totalMinutes - totalMinutes / 10L)
+            return (base - dropped).toInt()
+        }
+        return base.toInt()
     }
 
     fun initials(name: String): String =

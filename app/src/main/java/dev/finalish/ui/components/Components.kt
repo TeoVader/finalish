@@ -508,15 +508,49 @@ fun MediaKind.icon(): ImageVector = when (this) {
     MediaKind.Other -> Icons.AutoMirrored.Rounded.InsertDriveFile
 }
 
+/**
+ * Short uppercase format badge for placeholder tiles (no thumbnail), e.g. `PRORES`, `BRAW`, `R3D`, `PSD`, `WAV`.
+ */
+fun placeholderExtensionBadge(asset: dev.finalish.core.model.Asset): String? {
+    if (asset.isFolder) return null
+    val codec = asset.meta("Video Codec")?.textValue?.trim()?.lowercase().orEmpty()
+    when {
+        codec.contains("prores") -> return "PRORES"
+        codec.contains("dnxhr") -> return "DNXHR"
+        codec.contains("dnxhd") -> return "DNXHD"
+        codec.contains("arriraw") -> return "ARRI"
+    }
+    val name = asset.media.name
+    if ('.' !in name) return null
+    val ext = name.substringAfterLast('.', "").trim()
+    if (ext.length !in 2..6 || !ext.all { it.isLetterOrDigit() }) return null
+    return ext.uppercase(java.util.Locale.US)
+}
+
 @Composable
-fun KindPlaceholder(kind: MediaKind, modifier: Modifier = Modifier) {
+fun KindPlaceholder(kind: MediaKind, modifier: Modifier = Modifier, badge: String? = null) {
     Box(
         modifier.background(
             Brush.linearGradient(listOf(Palette.Surface3, Palette.Surface2)),
         ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(kind.icon(), null, tint = Palette.TextTertiary, modifier = Modifier.size(30.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+            Icon(kind.icon(), null, tint = Palette.TextTertiary, modifier = Modifier.size(if (badge != null) 26.dp else 30.dp))
+            if (!badge.isNullOrBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = 0.6.sp),
+                    color = Palette.TextSecondary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x38000000))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
+        }
     }
 }
 
