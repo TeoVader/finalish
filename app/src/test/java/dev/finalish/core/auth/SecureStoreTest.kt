@@ -202,4 +202,59 @@ class SecureStoreTest {
         assertEquals("1", store.get("cleanup_pending"))
         assertEquals("1", store.get("session_expired"))
     }
+
+    @Test fun `put during transient keystore error preserves existing tokens while sign-out removals still apply`() {
+        val goodKey = newKey()
+        val prefs = app.getSharedPreferences("secure_store", Context.MODE_PRIVATE)
+        val initial = SecureStore(app, keyFor = { goodKey })
+        initial.put(mapOf("access" to "existing-access", "refresh" to "existing-refresh"))
+
+        // Prime a fresh store with the existing tokens, then simulate a transient failure on put().
+        var failMode: String? = null
+        val store = SecureStore(
+            app,
+            deleteKey = { error("must not delete key on transient failure") },
+            keyFor = {
+                when (failMode) {
+                    "busy" -> throw android.security.keystore.BackendBusyException(1000L)
+                    "runtime" -> throw IllegalStateException("transient glitch")
+                    else -> goodKey
+                }
+            },
+        )
+        // Fresh store with no cached key yet: simulate transient error during put() of secrets.
+        failMode = "busy"
+        store.put(mapOf("access" to "new-access", "refresh" to "new-refresh"))
+        // Existing tokens on disk MUST remain untouched!
+        assertTrue(prefs.contains("access"))
+        assertTrue(prefs.contains("refresh"))
+
+        failMode = "runtime"
+        store.put("access", "another-access")
+        assertTrue(prefs.contains("access"))
+        assertTrue(prefs.contains("refresh"))
+
+        // Once the transient glitch clears, the original tokens are still intact on disk and readable.
+        failMode = null
+        assertEquals("existing-access", store.get("access"))
+        assertEquals("existing-refresh", store.get("refresh"))
+
+        // Also verify a cached-key store doesn't clobber cache or disk on transient error (e.g. fresh store reading cache).
+        val cachedCheck = SecureStore(app, keyFor = { goodKey })
+        assertEquals("existing-access", cachedCheck.get("access"))
+        assertEquals("existing-refresh", cachedCheck.get("refresh"))
+
+        // Sign-out during transient error still removes tokens and saves cleanup_pending.
+        val signOutStore = SecureStore(
+            app,
+            deleteKey = { error("must not delete key on transient failure") },
+            keyFor = { throw android.security.keystore.BackendBusyException(1000L) },
+        )
+        signOutStore.put(mapOf("access" to null, "refresh" to null, "cleanup_pending" to "1"))
+        assertFalse(prefs.contains("access"))
+        assertFalse(prefs.contains("refresh"))
+        assertNull(signOutStore.get("access"))
+        assertEquals("1", signOutStore.get("cleanup_pending"))
+        assertEquals("plain:1", prefs.getString("cleanup_pending", null))
+    }
 }

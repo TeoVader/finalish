@@ -69,6 +69,7 @@ class SecureStore(
                 }
             }
         }
+        if (encoded.isEmpty()) return@synchronized
         prefs.edit(commit = true) {
             encoded.forEach { (name, v) -> if (v == null) remove(name) else putString(name, v) }
         }
@@ -81,13 +82,19 @@ class SecureStore(
     }
 
     /**
-     * Fallback when Keystore encryption cannot succeed: never crash sign-out/clear and never write
-     * secret values in plaintext. Removals still apply, and non-secret lifecycle flags
+     * Fallback when Keystore encryption cannot succeed: never crash sign-out/clear, never write
+     * secret values in plaintext, and never delete existing secrets on a failed non-null write.
+     * Explicit removals (`null`) still apply, and non-secret lifecycle flags
      * ([PLAIN_FALLBACK_KEYS]) are stored with [PLAIN_PREFIX] so end-of-session cleanup still runs.
      */
     private fun plainFallbackOnly(values: Map<String, String?>): Map<String, String?> =
-        values.mapValues { (name, v) ->
-            if (v != null && name in PLAIN_FALLBACK_KEYS) "$PLAIN_PREFIX$v" else null
+        buildMap {
+            values.forEach { (name, v) ->
+                when {
+                    v == null -> put(name, null)
+                    name in PLAIN_FALLBACK_KEYS -> put(name, "$PLAIN_PREFIX$v")
+                }
+            }
         }
 
     private fun encryptBatchLocked(values: Map<String, String?>): Result<Map<String, String?>> = try {
