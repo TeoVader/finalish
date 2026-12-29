@@ -149,14 +149,18 @@ internal object UploadBatch {
     )
 
     @Synchronized fun join(id: String, store: TransferStore) {
-        if (ids.none { store.upload(it)?.state.isActive() }) {
+        val byId = store.uploads.value.associateBy { it.id }
+        if (ids.none { byId[it]?.state.isActive() }) {
             ids.clear()
             meter.reset()
         }
         ids += id
     }
 
-    @Synchronized fun summary(store: TransferStore, context: Context? = null): Summary? = summarize(ids.mapNotNull { store.upload(it) }, context)
+    @Synchronized fun summary(store: TransferStore, context: Context? = null): Summary? {
+        val byId = store.uploads.value.associateBy { it.id }
+        return summarize(ids.mapNotNull { byId[it] }, context)
+    }
 
     /** The batch's title is in English without a [context] (tests), in the app's language with one. */
     internal fun summarize(items: List<UploadItem>, context: Context? = null): Summary? {
@@ -219,6 +223,7 @@ class DownloadWorker(context: Context, params: WorkerParameters) : CoroutineWork
         val fileId = inputData.getString(KEY_FILE) ?: return Result.failure()
         val account = inputData.getString(KEY_ACCOUNT) ?: return Result.failure()
         val store = c.transfers
+        store.awaitLoaded()
         val item = store.download(fileId) ?: return Result.failure()
         // Superseded by a newer run of the same download: leave it to that one.
         if (!owns(item)) return Result.success()
@@ -374,6 +379,7 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     override suspend fun doWork(): Result {
         val uploadId = inputData.getString(KEY_UPLOAD) ?: return Result.failure()
         val store = c.transfers
+        store.awaitLoaded()
         store.upload(uploadId) ?: return Result.failure()
         // The session this run started in: a sign-out since means its files are no longer ours to delete.
         val session = c.transferManager.session()
@@ -447,8 +453,8 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
             val contentType = current.remoteMediaType ?: item.mimeType
             val uri = item.uri.toUri()
             val sent = AtomicLong(resumedBytes)
-            var lastReport = 0L
-            var lastNotify = 0L
+            val lastReport = AtomicLong(0L)
+            val lastNotify = AtomicLong(0L)
 
             var offset = 0L
             val parts = urls.mapIndexed { i, part -> Triple(i, offset, part).also { offset += part.size } }
@@ -459,11 +465,11 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
                 putPart(partSource, start, part.size, part.url, contentType, goOn) { delta ->
                     val total = sent.addAndGet(delta)
                     val now = System.currentTimeMillis()
-                    if (now - lastReport > 300) {
-                        lastReport = now
+                    val prevReport = lastReport.get()
+                    if (now - prevReport > 300 && lastReport.compareAndSet(prevReport, now)) {
                         store.updateUploadIf(uploadId, persist = false, mine = { it.sending(runId, remoteId) }) { it.copy(doneBytes = total) }
-                        if (now - lastNotify > 700) {
-                            lastNotify = now
+                        val prevNotify = lastNotify.get()
+                        if (now - prevNotify > 700 && lastNotify.compareAndSet(prevNotify, now)) {
                             setForegroundAsync(UploadBatch.notification(applicationContext, store))
                         }
                     }
@@ -597,7 +603,9 @@ class UploadWorker(context: Context, params: WorkerParameters) : CoroutineWorker
 class DiscardWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val token = inputData.getString(KEY_TOKEN) ?: return Result.failure()
-        val settled = FinalishApp.container(applicationContext).transferManager.runDiscard(token, runAttemptCount)
+        val container = FinalishApp.container(applicationContext)
+        container.transfers.awaitLoaded()
+        val settled = container.transferManager.runDiscard(token, runAttemptCount)
         return if (settled) Result.success() else Result.retry()
     }
 
@@ -718,6 +726,7 @@ class CommentSyncWorker(context: Context, params: WorkerParameters) : CoroutineW
     private val c = FinalishApp.container(context)
 
     override suspend fun doWork(): Result {
+        c.transfers.awaitLoaded()
         val session = c.transferManager.session()
         return c.transferManager.sessionWork { run(session) }
     }
@@ -816,6 +825,7 @@ class ImportWatchWorker(context: Context, params: WorkerParameters) : CoroutineW
     private val c = FinalishApp.container(context)
 
     override suspend fun doWork(): Result {
+        c.transfers.awaitLoaded()
         val session = c.transferManager.session()
         val uploadId = inputData.getString(UploadWorker.KEY_UPLOAD) ?: return Result.failure()
         return c.transferManager.sessionWork { run(uploadId, session) }

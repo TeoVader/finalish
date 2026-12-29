@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -86,7 +87,11 @@ internal fun SidePanel(
         if (idx >= 0) listState.animateScrollToItem(idx + 1)
     }
 
-    Column(modifier.background(Palette.Ink)) {
+    val imagePinNumbers = remember(file.kind, state.comments) {
+        if (file.kind == MediaKind.Image) pinNumbers(state.comments) else emptyMap()
+    }
+
+    Column(modifier.background(Palette.Ink).testTag("viewer_panel")) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -96,6 +101,7 @@ internal fun SidePanel(
                 Column(
                     Modifier
                         .clip(RoundedCornerShape(10.dp))
+                        .testTag("viewer_tab_${t.name.lowercase()}")
                         .pressable({ vm.setTab(t) }, scaleTo = 0.95f)
                         .padding(horizontal = 10.dp, vertical = 8.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -132,7 +138,7 @@ internal fun SidePanel(
                         onDelete = vm::deleteComment,
                         onFilter = vm::setFilter,
                         onRetry = vm::retryComment,
-                        pinNumberOf = if (file.kind == MediaKind.Image) { pinNumbers(state.comments).let { m -> { c: Comment -> m[c.id] } } } else { { null } },
+                        pinNumberOf = { c -> imagePinNumbers[c.id] },
                         onDeleteAttachment = vm::deleteAttachment,
                     )
                     // Status, rating and fields stay visible but read-only for roles that can't edit them.

@@ -86,6 +86,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -111,6 +112,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalResources
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -392,6 +394,9 @@ fun FolderScreen(
                     flash.animateTo(0f, androidx.compose.animation.core.tween(520))
                 }
             }
+            val folderItems = remember(items) { items.filter { it.isFolder } }
+            val fileItems = remember(items) { items.filterNot { it.isFolder } }
+            val fileBytes = remember(fileItems) { fileItems.sumOf { it.media.fileSize } }
             val columns = if (layout == BrowseLayout.Grid) GridCells.Adaptive(appSettings.cardSize.minWidthDp.dp) else GridCells.Adaptive(360.dp)
             LazyVerticalGrid(
                 state = gridState,
@@ -402,9 +407,9 @@ fun FolderScreen(
                 ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (layout == BrowseLayout.Grid) 18.dp else 2.dp),
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().testTag("folder_grid"),
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }, key = "title") {
+                item(span = { GridItemSpan(maxLineSpan) }, key = "title", contentType = "header") {
                     Column {
                         if (!isProjectRoot && project.isNotBlank()) {
                             Text(project, style = MaterialTheme.typography.bodyMedium, color = Palette.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -413,8 +418,8 @@ fun FolderScreen(
                             Text(title, style = MaterialTheme.typography.headlineMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             LayoutToggle(layout) { vm.setLayout(it) }
                         }
-                        val folders = items.count { it.isFolder }
-                        val files = items.size - folders
+                        val folders = folderItems.size
+                        val files = fileItems.size
                         if (remote.data != null) {
                             Text(
                                 listOfNotNull(
@@ -484,7 +489,7 @@ fun FolderScreen(
 
                 // Share links are for roles that can share; while the role loads the strip stays, so it doesn't jump.
                 if (isProjectRoot && filter.isBlank() && knownAccess?.share != false) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "shares") {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "shares", contentType = "shares") {
                         dev.finalish.ui.shares.ProjectSharesStrip(
                             shares = projectShares,
                             accountId = accountId,
@@ -496,17 +501,17 @@ fun FolderScreen(
                 }
 
                 if (hasUploads) {
-                    item(span = { GridItemSpan(maxLineSpan) }, key = "uploads") {
+                    item(span = { GridItemSpan(maxLineSpan) }, key = "uploads", contentType = "uploads") {
                         FolderUploadStrip(vm, onOpenTransfers)
                     }
                 }
 
                 when {
-                    remote.isInitialLoading -> items(8, key = { "sk$it" }) { FolderSkeletonCard() }
-                    remote.isEmptyError -> item(span = { GridItemSpan(maxLineSpan) }, key = "err") {
+                    remote.isInitialLoading -> items(8, key = { "sk$it" }, contentType = { "skeleton" }) { FolderSkeletonCard() }
+                    remote.isEmptyError -> item(span = { GridItemSpan(maxLineSpan) }, key = "err", contentType = "error") {
                         ErrorState(remote.error.orEmpty(), onRetry = { vm.refresh(user = true) }, retrying = true)
                     }
-                    items.isEmpty() && !remote.loading -> item(span = { GridItemSpan(maxLineSpan) }, key = "empty") {
+                    items.isEmpty() && !remote.loading -> item(span = { GridItemSpan(maxLineSpan) }, key = "empty", contentType = "empty") {
                         if (filter.isNotBlank()) {
                             EmptyState(Icons.Rounded.Search, stringResource(R.string.browser_no_matches), stringResource(R.string.browser_no_matches_message, filter))
                         } else {
@@ -547,7 +552,7 @@ fun FolderScreen(
                                     asset, selected = asset.id in selection, selecting = selecting,
                                     offline = asset.media.id in offlineIds,
                                     onClick = onClick, onLongClick = { vm.toggleSelect(asset.id) },
-                                    modifier = Modifier.animateItem().then(focusTint(asset)),
+                                    modifier = Modifier.animateItem().testTag("asset_card").then(focusTint(asset)),
                                     aspect = appSettings.cardAspect.ratio,
                                     fit = appSettings.thumbFit,
                                     titleLines = appSettings.titleLines,
@@ -563,7 +568,9 @@ fun FolderScreen(
                                     asset, selected = asset.id in selection, selecting = selecting,
                                     offline = asset.media.id in offlineIds,
                                     onClick = onClick, onLongClick = { vm.toggleSelect(asset.id) },
-                                    modifier = Modifier.animateItem().then(focusTint(asset)),
+                                    modifier = Modifier.animateItem()
+                                        .then(if (!asset.isFolder) Modifier.testTag("asset_card") else Modifier)
+                                        .then(focusTint(asset)),
                                     onAction = { onFileAction(asset, it) },
                                     online = online,
                                     versionCount = versionCount,
@@ -571,24 +578,21 @@ fun FolderScreen(
                                 )
                             }
                         }
-                        val folderItems = items.filter { it.isFolder }
-                        val fileItems = items.filterNot { it.isFolder }
                         val grouped = appSettings.groupSections && folderItems.isNotEmpty() && fileItems.isNotEmpty()
                         if (!grouped) {
                             items(items, key = { it.id }, contentType = { if (it.isFolder) 0 else 1 }) { cell(it) }
                         } else {
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "h-folders") {
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "h-folders", contentType = "section") {
                                 SectionBar(
                                     pluralStringResource(R.plurals.browser_folder_count, folderItems.size, folderItems.size),
                                     foldersOpen, Modifier.animateItem(),
                                 ) { foldersOpen = !foldersOpen }
                             }
                             if (foldersOpen) items(folderItems, key = { it.id }, contentType = { 0 }) { cell(it) }
-                            item(span = { GridItemSpan(maxLineSpan) }, key = "h-files") {
-                                val bytes = fileItems.sumOf { it.media.fileSize }
+                            item(span = { GridItemSpan(maxLineSpan) }, key = "h-files", contentType = "section") {
                                 SectionBar(
                                     pluralStringResource(R.plurals.browser_asset_count, fileItems.size, fileItems.size) +
-                                        (if (bytes > 0) " · ${dev.finalish.core.util.Format.bytes(bytes)}" else ""),
+                                        (if (fileBytes > 0) " · ${dev.finalish.core.util.Format.bytes(fileBytes)}" else ""),
                                     filesOpen, Modifier.animateItem(),
                                 ) { filesOpen = !filesOpen }
                             }
@@ -724,7 +728,8 @@ fun FolderScreen(
 }
 
 /** The project "⋯" in the top bar; a null action is one the user's role can't use (see [projectActionsFor][dev.finalish.ui.home.projectActionsFor]). */
-class ProjectActions(val members: () -> Unit, val trash: (() -> Unit)?, val shares: (() -> Unit)?, val folderMembers: (() -> Unit)? = null)
+@Immutable
+data class ProjectActions(val members: () -> Unit, val trash: (() -> Unit)?, val shares: (() -> Unit)?, val folderMembers: (() -> Unit)? = null)
 
 @Composable
 private fun ImportFromLinkDialog(onDismiss: () -> Unit, onImport: (url: String, name: String) -> Unit) {

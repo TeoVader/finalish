@@ -63,6 +63,7 @@ class TransferManager(
         // Give each back once no listed upload still needs it: done, or cleared from Transfers.
         // Failed and cancelled ones keep theirs while listed, as they can be retried.
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            store.awaitLoaded()
             store.uploads
                 .map { list -> list.filter { it.state != TransferState.Done }.flatMap { listOfNotNull(it.uri, it.grantUri) }.toSet() }
                 .distinctUntilChanged()
@@ -216,25 +217,27 @@ class TransferManager(
      * [grantUri]: the picked folder whose read grant already covers [uris] ("Upload folder").
      */
     fun upload(accountId: String, folderId: String, folderName: String, uris: List<Uri>, stackOnto: Asset? = null, grantUri: Uri? = null) {
+        if (uris.isEmpty()) return
         askForNotificationsIfNeeded()
-        uris.forEach { uri ->
+        val prepared = uris.map { uri ->
             val (name, size) = describe(uri)
             val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "application/octet-stream"
             val id = UUID.randomUUID().toString()
-            // Listed before the grant is taken, so releaseUnusedGrants never sees a grant without its upload.
-            store.addUpload(
-                UploadItem(
-                    id = id, accountId = accountId, folderId = folderId, folderName = folderName,
-                    uri = uri.toString(), name = name, mimeType = mime, totalBytes = size,
-                    stackOntoId = stackOnto?.takeIf { uris.size == 1 }?.id,
-                    stackOntoType = stackOnto?.takeIf { uris.size == 1 }?.type,
-                    grantUri = grantUri?.toString(),
-                ),
-            )
+            UploadItem(
+                id = id, accountId = accountId, folderId = folderId, folderName = folderName,
+                uri = uri.toString(), name = name, mimeType = mime, totalBytes = size,
+                stackOntoId = stackOnto?.takeIf { uris.size == 1 }?.id,
+                stackOntoType = stackOnto?.takeIf { uris.size == 1 }?.type,
+                grantUri = grantUri?.toString(),
+            ) to uri
+        }
+        // Listed before any grant is taken, so releaseUnusedGrants never sees a grant without its upload.
+        store.addUploads(prepared.map { it.first })
+        prepared.forEach { (item, uri) ->
             val persisted = uri.scheme == "file" || grantUri != null || runCatching {
                 context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }.isSuccess
-            if (persisted) enqueueUpload(id, freshUpload) else stage(id, uri)
+            if (persisted) enqueueUpload(item.id, freshUpload) else stage(item.id, uri)
         }
     }
 
@@ -451,6 +454,7 @@ class TransferManager(
      */
     fun reconcileUploads() {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            store.awaitLoaded()
             pruneExpiredPartUrls()
             store.uploads.value
                 .filter { it.state == TransferState.Queued && it.remoteSource == null }
@@ -502,6 +506,7 @@ class TransferManager(
             }
         }
         try {
+            step { store.awaitLoaded() }
             step { stopDiscards() }
             step { wm.cancelAllWorkByTag(TAG_DISCARD) }
             step { wm.cancelAllWorkByTag(TAG_UPLOAD) }

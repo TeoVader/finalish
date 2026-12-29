@@ -4,6 +4,7 @@ import androidx.compose.runtime.Immutable
 import dev.finalish.core.data.CommentDraft
 import dev.finalish.core.model.MediaKind
 import dev.finalish.core.network.AppJson
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -146,8 +147,8 @@ data class PendingDiscard(
 )
 
 /** Persistent, observable state of downloads, uploads and offline comments. */
-class TransferStore(root: File) {
-    val offlineDir = File(root, "offline").apply { mkdirs() }
+class TransferStore(root: File, loadAsync: Boolean = false) {
+    val offlineDir = File(root, "offline")
     private val downloadsFile = File(offlineDir, "downloads.json")
     private val uploadsFile = File(root, "uploads.json")
     private val pendingFile = File(root, "pending_comments.json")
@@ -157,6 +158,12 @@ class TransferStore(root: File) {
 
     /** Held while uploads and pending discards are cleared together, or a discard is added. */
     private val sessionLock = Any()
+    private val loadLock = Any()
+    private var clearedBeforeLoad = false
+    private val ready = CompletableDeferred<Unit>()
+
+    /** Suspends until the initial disk state has been loaded into memory. */
+    suspend fun awaitLoaded() = ready.await()
 
     /** Private copy of a shared file an upload reads from (see TransferManager.stage). */
     fun stagedFile(uploadId: String): File = File(stagingDir.apply { mkdirs() }, uploadId)
@@ -169,19 +176,13 @@ class TransferStore(root: File) {
         if (!keepThumb) File(stagingDir, "$uploadId.jpg").delete()
     }
 
-    private val _downloads = MutableStateFlow(read(downloadsFile, DownloadItem.serializer()))
+    private val _downloads = MutableStateFlow<List<DownloadItem>>(emptyList())
     val downloads: StateFlow<List<DownloadItem>> = _downloads.asStateFlow()
 
-    private val _uploads = MutableStateFlow(
-        read(uploadsFile, UploadItem.serializer()).map {
-            // Process death mid-transfer: WorkManager resumes them, show as queued. Imports stay
-            // Running: their watcher only follows a running import.
-            if (it.state == TransferState.Running && it.remoteSource == null) it.copy(state = TransferState.Queued) else it
-        },
-    )
+    private val _uploads = MutableStateFlow<List<UploadItem>>(emptyList())
     val uploads: StateFlow<List<UploadItem>> = _uploads.asStateFlow()
 
-    private val _pending = MutableStateFlow(read(pendingFile, PendingComment.serializer()))
+    private val _pending = MutableStateFlow<List<PendingComment>>(emptyList())
     val pendingComments: StateFlow<List<PendingComment>> = _pending.asStateFlow()
 
     // ---- Downloads ----------------------------------------------------------
@@ -214,7 +215,7 @@ class TransferStore(root: File) {
 
     // ---- Downloads to the phone's Download folder -----------------------------
 
-    private val _device = MutableStateFlow(read(deviceFile, DeviceDownload.serializer()))
+    private val _device = MutableStateFlow<List<DeviceDownload>>(emptyList())
     val deviceDownloads: StateFlow<List<DeviceDownload>> = _device.asStateFlow()
 
     fun deviceDownload(id: String): DeviceDownload? = _device.value.firstOrNull { it.id == id }
@@ -239,6 +240,13 @@ class TransferStore(root: File) {
 
     fun addUpload(item: UploadItem) {
         _uploads.update { it + item }
+        write(uploadsFile)
+    }
+
+    /** Adds a batch of uploads with one state emission and one disk write. */
+    fun addUploads(items: List<UploadItem>) {
+        if (items.isEmpty()) return
+        _uploads.update { it + items }
         write(uploadsFile)
     }
 
@@ -273,7 +281,7 @@ class TransferStore(root: File) {
 
     // ---- Cancelled uploads' files to check ------------------------------------
 
-    private val _discards = MutableStateFlow(read(discardsFile, PendingDiscard.serializer()))
+    private val _discards = MutableStateFlow<List<PendingDiscard>>(emptyList())
 
     fun pendingDiscards(): List<PendingDiscard> = _discards.value
 
@@ -323,13 +331,16 @@ class TransferStore(root: File) {
      * save queued earlier can't bring them back either: it saves the lists as they are when it runs.
      */
     fun clearAll() {
-        _downloads.value = emptyList()
-        synchronized(sessionLock) {
-            _uploads.value = emptyList()
-            _discards.value = emptyList()
+        synchronized(loadLock) {
+            clearedBeforeLoad = true
+            _downloads.value = emptyList()
+            synchronized(sessionLock) {
+                _uploads.value = emptyList()
+                _discards.value = emptyList()
+            }
+            _pending.value = emptyList()
+            _device.value = emptyList()
         }
-        _pending.value = emptyList()
-        _device.value = emptyList()
         // The discards first: they are what could delete a file on Frame.io.
         writeNow(discardsFile, PendingDiscard.serializer(), _discards)
         writeNow(uploadsFile, UploadItem.serializer(), _uploads)
@@ -350,6 +361,58 @@ class TransferStore(root: File) {
     /** Files changed since their last save. */
     private val dirty = java.util.concurrent.ConcurrentHashMap.newKeySet<File>()
     private val flushQueued = java.util.concurrent.atomic.AtomicBoolean()
+
+    init {
+        if (loadAsync) {
+            // Queued first on the single-threaded writer so any subsequent flush runs after load.
+            writer.launch { loadFromDisk() }
+        } else {
+            loadFromDisk()
+        }
+    }
+
+    private fun loadFromDisk() {
+        try {
+            offlineDir.mkdirs()
+            val diskDownloads = read(downloadsFile, DownloadItem.serializer())
+            val diskUploads = read(uploadsFile, UploadItem.serializer()).map {
+                // Process death mid-transfer: WorkManager resumes them, show as queued. Imports stay
+                // Running: their watcher only follows a running import.
+                if (it.state == TransferState.Running && it.remoteSource == null) it.copy(state = TransferState.Queued) else it
+            }
+            val diskPending = read(pendingFile, PendingComment.serializer())
+            val diskDevice = read(deviceFile, DeviceDownload.serializer())
+            val diskDiscards = read(discardsFile, PendingDiscard.serializer())
+            synchronized(loadLock) {
+                if (!clearedBeforeLoad) {
+                    _downloads.update { cur ->
+                        if (cur.isEmpty()) diskDownloads
+                        else diskDownloads.filterNot { d -> cur.any { it.fileId == d.fileId } } + cur
+                    }
+                    synchronized(sessionLock) {
+                        _uploads.update { cur ->
+                            if (cur.isEmpty()) diskUploads
+                            else diskUploads.filterNot { u -> cur.any { it.id == u.id } } + cur
+                        }
+                        _discards.update { cur ->
+                            if (cur.isEmpty()) diskDiscards
+                            else diskDiscards.filterNot { d -> cur.any { it.token == d.token } } + cur
+                        }
+                    }
+                    _pending.update { cur ->
+                        if (cur.isEmpty()) diskPending
+                        else diskPending.filterNot { p -> cur.any { it.localId == p.localId } } + cur
+                    }
+                    _device.update { cur ->
+                        if (cur.isEmpty()) diskDevice
+                        else diskDevice.filterNot { d -> cur.any { it.id == d.id } } + cur
+                    }
+                }
+            }
+        } finally {
+            ready.complete(Unit)
+        }
+    }
 
     /** Test hook: called on the writer right after [file] is saved. */
     @androidx.annotation.VisibleForTesting
@@ -390,6 +453,7 @@ class TransferStore(root: File) {
 
     private fun <T> save(file: File, serializer: kotlinx.serialization.KSerializer<T>, value: List<T>) {
         runCatching {
+            file.parentFile?.mkdirs()
             val tmp = File(file.parentFile, file.name + ".tmp")
             tmp.writeText(AppJson.encodeToString(ListSerializer(serializer), value))
             tmp.renameTo(file)

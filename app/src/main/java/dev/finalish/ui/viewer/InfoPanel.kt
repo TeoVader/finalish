@@ -23,7 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -92,15 +92,18 @@ fun InfoPanel(
     val peopleById = remember(people) { people.associateBy { it.id.orEmpty() } }
     val status = file.statusField
     val rating = file.ratingField
-    val seenBy = file.metadata.firstOrNull { it.name.equals("Seen By", ignoreCase = true) }
+    val seenBy = remember(file.metadata) { file.metadata.firstOrNull { it.name.equals("Seen By", ignoreCase = true) } }
     // Hide empty read-only system fields; editable fields stay visible so they can be filled in.
     var fieldFilter by remember { mutableStateOf(FieldFilter.All) }
     var fieldQuery by remember { mutableStateOf("") }
-    val others = file.metadata
-        .filter { it !== status && it !== rating && it !== seenBy }
-        .filter { it.mutable || !it.isEmpty() }
-        .filter { fieldFilter.keeps(it) && (fieldQuery.isBlank() || it.name.contains(fieldQuery.trim(), ignoreCase = true)) }
-        .sortedBy { if (it.mutable) 0 else 1 }
+    val others = remember(file.metadata, status, rating, seenBy, fieldFilter, fieldQuery) {
+        val q = fieldQuery.trim()
+        file.metadata
+            .filter { it !== status && it !== rating && it !== seenBy }
+            .filter { it.mutable || !it.isEmpty() }
+            .filter { fieldFilter.keeps(it) && (q.isEmpty() || it.name.contains(q, ignoreCase = true)) }
+            .sortedBy { if (it.mutable) 0 else 1 }
+    }
 
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
@@ -417,8 +420,9 @@ fun VersionsPanel(
     var confirmUnstack by remember { mutableStateOf(false) }
     var menuFor by remember { mutableStateOf<String?>(null) }
     var picked by remember { mutableStateOf<List<String>>(emptyList()) }
+    val reversedVersions = remember(versions) { versions.asReversed() }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        item {
+        item(key = "header", contentType = "header") {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     if (compareMode) stringResource(R.string.viewer_pick_two_versions) else pluralStringResource(R.plurals.viewer_versions_count, versions.size, versions.size),
@@ -441,8 +445,9 @@ fun VersionsPanel(
                 }
             }
         }
-        items(versions.reversed(), key = { it.id }) { v ->
-            val number = versions.indexOf(v) + 1
+        itemsIndexed(reversedVersions, key = { _, v -> v.id }, contentType = { _, _ -> "version" }) { revIdx, v ->
+            val idx = versions.lastIndex - revIdx
+            val number = idx + 1
             val current = v.id == currentId
             val isPicked = v.id in picked
             Row(
@@ -526,7 +531,6 @@ fun VersionsPanel(
                     }
                 }
                 // Newest is shown first; "up" means a higher version number.
-                val idx = versions.indexOf(v)
                 androidx.compose.material3.DropdownMenu(menuFor == v.id, onDismissRequest = { menuFor = null }, shape = dev.finalish.ui.theme.MenuShape) {
                     androidx.compose.material3.DropdownMenuItem(
                         text = { Text(stringResource(R.string.viewer_version_move_up)) }, enabled = idx < versions.lastIndex,
@@ -547,7 +551,7 @@ fun VersionsPanel(
                 }
             }
         }
-        if (onNewVersion != null || onReorder != null || onUnstack != null) item(key = "footer") {
+        if (onNewVersion != null || onReorder != null || onUnstack != null) item(key = "footer", contentType = "footer") {
             Column(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 if (onNewVersion != null) {
                     Row(

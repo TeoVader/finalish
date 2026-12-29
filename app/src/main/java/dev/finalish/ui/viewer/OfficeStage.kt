@@ -78,9 +78,14 @@ fun OfficeStage(
                                 r.body.byteStream().use { input -> part.outputStream().use { input.copyTo(it) } }
                             }
                             if (!part.renameTo(target)) error("Could not save the file")
+                            target.parentFile?.let { dir ->
+                                dev.finalish.core.data.JsonCache.trimDir(dir, maxBytes = dev.finalish.AppContainer.CACHE_DIR_MAX_BYTES)
+                            }
                         } finally {
                             part.delete()
                         }
+                    } else {
+                        target.setLastModified(System.currentTimeMillis())
                     }
                 }
                 OfficePreview.read(local, ext) ?: error("Unreadable")
@@ -107,7 +112,7 @@ internal fun DocumentView(d: OfficeDoc.Document, modifier: Modifier = Modifier) 
         }.filter { it.isNotEmpty() }
     }
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        itemsIndexed(pages) { i, blocks ->
+        itemsIndexed(pages, key = { i, _ -> i }, contentType = { _, _ -> "page" }) { i, blocks ->
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(6.dp)).background(Color.White).padding(horizontal = 22.dp, vertical = 26.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -129,7 +134,7 @@ internal fun DocumentView(d: OfficeDoc.Document, modifier: Modifier = Modifier) 
 /** The first sheet as a grid, with column letters and row numbers. */
 @Composable
 internal fun SheetView(s: OfficeDoc.Sheet, modifier: Modifier = Modifier) {
-    val cols = s.rows.maxOfOrNull { it.size } ?: 0
+    val cols = remember(s) { s.rows.maxOfOrNull { it.size } ?: 0 }
     val cell = 112.dp
     Column(modifier.fillMaxSize().padding(12.dp)) {
         Text(
@@ -138,13 +143,13 @@ internal fun SheetView(s: OfficeDoc.Sheet, modifier: Modifier = Modifier) {
         )
         Box(Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp)).border(1.dp, Palette.Hairline, RoundedCornerShape(10.dp)).horizontalScroll(rememberScrollState())) {
             LazyColumn {
-                item {
+                item(key = "header", contentType = "header") {
                     Row(Modifier.background(Palette.Surface3)) {
                         Box(Modifier.width(40.dp).height(30.dp))
                         repeat(cols) { c -> Header(('A' + c).toString(), cell) }
                     }
                 }
-                itemsIndexed(s.rows) { r, row ->
+                itemsIndexed(s.rows, key = { r, _ -> r }, contentType = { _, _ -> "row" }) { r, row ->
                     Row(Modifier.background(if (r % 2 == 0) Palette.Surface1 else Palette.Ink)) {
                         Header("${r + 1}", 40.dp)
                         repeat(cols) { c ->
@@ -172,7 +177,7 @@ private fun Header(text: String, width: androidx.compose.ui.unit.Dp) {
 @Composable
 internal fun SlidesView(s: OfficeDoc.Slides, modifier: Modifier = Modifier) {
     LazyColumn(modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        itemsIndexed(s.slides) { i, lines ->
+        itemsIndexed(s.slides, key = { i, _ -> i }, contentType = { _, _ -> "slide" }) { i, lines ->
             Column {
                 Text(stringResource(R.string.viewer_slide_number, i + 1), style = MaterialTheme.typography.labelMedium, color = Palette.TextTertiary, modifier = Modifier.padding(bottom = 6.dp))
                 Column(

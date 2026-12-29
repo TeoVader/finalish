@@ -1,18 +1,12 @@
 package dev.finalish.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,34 +39,62 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import dev.finalish.R
-import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.SuspendingPointerInputModifierNode
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Measurable
+import androidx.compose.ui.layout.MeasureResult
+import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.DelegatingNode
+import androidx.compose.ui.node.DrawModifierNode
+import androidx.compose.ui.node.LayoutModifierNode
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.node.ObserverModifierNode
+import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.invalidateDraw
+import androidx.compose.ui.node.invalidatePlacement
+import androidx.compose.ui.node.invalidateSemantics
+import androidx.compose.ui.node.observeReads
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsPropertyReceiver
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick as semanticsOnClick
+import androidx.compose.ui.semantics.onLongClick as semanticsOnLongClick
+import androidx.compose.ui.semantics.role as semanticsRole
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.withStyle
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
 import coil3.request.CachePolicy
@@ -93,48 +115,236 @@ fun Modifier.pressable(
     enabled: Boolean = true,
     /** What accessibility services announce; most pressables are buttons. */
     role: Role? = Role.Button,
-): Modifier = composed {
-    val source = remember { MutableInteractionSource() }
-    val pressed by source.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) scaleTo else 1f, Motion.snappy(), label = "press")
-    val haptics = LocalHapticFeedback.current
-    this
-        .graphicsLayer { scaleX = scale; scaleY = scale }
-        .combinedClickable(
-            interactionSource = source,
-            indication = null,
-            enabled = enabled,
-            role = role,
-            onClick = onClick,
-            onLongClick = onLongClick?.let { lc -> { haptics.performHapticFeedback(HapticFeedbackType.LongPress); lc() } },
-        )
+): Modifier = this.then(PressableElement(onClick, onLongClick, scaleTo, enabled, role))
+
+private class PressableElement(
+    private val onClick: () -> Unit,
+    private val onLongClick: (() -> Unit)?,
+    private val scaleTo: Float,
+    private val enabled: Boolean,
+    private val role: Role?,
+) : ModifierNodeElement<PressableNode>() {
+    override fun create() = PressableNode(onClick, onLongClick, scaleTo, enabled, role)
+
+    override fun update(node: PressableNode) {
+        node.update(onClick, onLongClick, scaleTo, enabled, role)
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "pressable"
+        properties["scaleTo"] = scaleTo
+        properties["enabled"] = enabled
+        properties["role"] = role
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is PressableElement) return false
+        return onClick == other.onClick &&
+            onLongClick == other.onLongClick &&
+            scaleTo == other.scaleTo &&
+            enabled == other.enabled &&
+            role == other.role
+    }
+
+    override fun hashCode(): Int {
+        var r = onClick.hashCode()
+        r = 31 * r + (onLongClick?.hashCode() ?: 0)
+        r = 31 * r + scaleTo.hashCode()
+        r = 31 * r + enabled.hashCode()
+        r = 31 * r + (role?.hashCode() ?: 0)
+        return r
+    }
 }
 
-/**
- * Animated skeleton placeholder. The sweep is read only while drawing (no recomposition per frame),
- * is sized to the element, and starts in step with the clock so every skeleton on screen moves together.
- */
-fun Modifier.shimmer(shape: androidx.compose.ui.graphics.Shape = RoundedCornerShape(10.dp)): Modifier = composed {
-    val base = clip(shape).background(Palette.Surface2)
-    if (dev.finalish.ui.theme.LocalReducedMotion.current) return@composed base
-    val start = remember { (android.os.SystemClock.uptimeMillis() % SHIMMER_MS) / SHIMMER_MS.toFloat() }
-    val t = rememberInfiniteTransition(label = "shimmer")
-    val p = t.animateFloat(
-        initialValue = 0f, targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(SHIMMER_MS.toInt(), easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmerX",
+private class PressableNode(
+    private var onClickAction: () -> Unit,
+    private var onLongClickAction: (() -> Unit)?,
+    private var scaleTo: Float,
+    private var enabled: Boolean,
+    private var role: Role?,
+) : DelegatingNode(), LayoutModifierNode, SemanticsModifierNode, CompositionLocalConsumerModifierNode {
+
+    private var anim: Animatable<Float, AnimationVector1D>? = null
+    private var animJob: Job? = null
+
+    private val pointerNode = delegate(
+        SuspendingPointerInputModifierNode {
+            if (!enabled) return@SuspendingPointerInputModifierNode
+            detectTapGestures(
+                onPress = {
+                    val a = anim ?: Animatable(1f).also {
+                        anim = it
+                        invalidatePlacement()
+                    }
+                    animJob?.cancel()
+                    animJob = coroutineScope.launch { a.animateTo(scaleTo, Motion.snappy()) }
+                    try {
+                        tryAwaitRelease()
+                    } finally {
+                        animJob?.cancel()
+                        animJob = coroutineScope.launch { a.animateTo(1f, Motion.snappy()) }
+                    }
+                },
+                onTap = { onClickAction() },
+                onLongPress = if (onLongClickAction != null) {
+                    {
+                        currentValueOf(LocalHapticFeedback).performHapticFeedback(HapticFeedbackType.LongPress)
+                        onLongClickAction?.invoke()
+                    }
+                } else null,
+            )
+        },
     )
-    val hi = Palette.Surface3
-    base.drawBehind {
-        val band = maxOf(size.width * 0.6f, 120.dp.toPx())
-        val x = ((p.value + start) % 1f) * (size.width + 2 * band) - band
-        drawRect(
-            Brush.linearGradient(
-                colors = listOf(Color.Transparent, hi, Color.Transparent),
-                start = Offset(x, 0f),
-                end = Offset(x + band, size.height * 0.4f),
-            ),
-        )
+
+    fun update(
+        onClick: () -> Unit,
+        onLongClick: (() -> Unit)?,
+        scaleTo: Float,
+        enabled: Boolean,
+        role: Role?,
+    ) {
+        val pointerChanged = this.enabled != enabled || (this.onLongClickAction == null) != (onLongClick == null)
+        val semanticsChanged = this.enabled != enabled || this.role != role || (this.onLongClickAction == null) != (onLongClick == null)
+        this.onClickAction = onClick
+        this.onLongClickAction = onLongClick
+        this.scaleTo = scaleTo
+        this.enabled = enabled
+        this.role = role
+        if (!enabled) {
+            anim?.let { a ->
+                animJob?.cancel()
+                animJob = coroutineScope.launch { a.animateTo(1f, Motion.snappy()) }
+            }
+        }
+        if (pointerChanged) pointerNode.resetPointerInputHandler()
+        if (semanticsChanged) invalidateSemantics()
+    }
+
+    override fun onDetach() {
+        animJob?.cancel()
+        animJob = null
+        anim = null
+    }
+
+    override fun MeasureScope.measure(measurable: Measurable, constraints: Constraints): MeasureResult {
+        val placeable = measurable.measure(constraints)
+        return layout(placeable.width, placeable.height) {
+            val a = anim
+            if (a == null) {
+                placeable.place(0, 0)
+            } else {
+                placeable.placeWithLayer(0, 0) {
+                    val s = a.value
+                    scaleX = s
+                    scaleY = s
+                }
+            }
+        }
+    }
+
+    override val shouldMergeDescendantSemantics: Boolean get() = true
+
+    override fun SemanticsPropertyReceiver.applySemantics() {
+        role?.let { semanticsRole = it }
+        if (!enabled) disabled()
+        semanticsOnClick(action = {
+            if (!enabled) return@semanticsOnClick false
+            onClickAction()
+            true
+        })
+        if (onLongClickAction != null) {
+            semanticsOnLongClick(action = {
+                if (!enabled) return@semanticsOnLongClick false
+                currentValueOf(LocalHapticFeedback).performHapticFeedback(HapticFeedbackType.LongPress)
+                onLongClickAction?.invoke()
+                true
+            })
+        }
+    }
+}
+
+private val ShimmerColors = listOf(Color.Transparent, Palette.Surface3, Color.Transparent)
+
+/**
+ * Animated skeleton placeholder. Runs in a [Modifier.Node] with a size-cached gradient brush
+ * translated per frame (zero allocations per frame, zero recompositions) and respects reduced motion.
+ */
+fun Modifier.shimmer(shape: Shape = RoundedCornerShape(10.dp)): Modifier =
+    this.clip(shape).then(ShimmerElement)
+
+private data object ShimmerElement : ModifierNodeElement<ShimmerNode>() {
+    override fun create() = ShimmerNode()
+    override fun update(node: ShimmerNode) = Unit
+    override fun InspectorInfo.inspectableProperties() { name = "shimmer" }
+}
+
+private class ShimmerNode : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode, ObserverModifierNode {
+    private var startPhase = 0f
+    private var phase = 0f
+    private var reducedMotion = false
+    private var job: Job? = null
+    private var cachedWidth = -1f
+    private var cachedHeight = -1f
+    private var cachedBand = 0f
+    private var cachedBrush: Brush? = null
+
+    override fun onAttach() {
+        startPhase = (android.os.SystemClock.uptimeMillis() % SHIMMER_MS) / SHIMMER_MS.toFloat()
+        phase = startPhase
+        onObservedReadsChanged()
+    }
+
+    override fun onObservedReadsChanged() {
+        observeReads {
+            reducedMotion = currentValueOf(dev.finalish.ui.theme.LocalReducedMotion)
+        }
+        if (reducedMotion) {
+            job?.cancel()
+            job = null
+            invalidateDraw()
+        } else if (job == null && isAttached) {
+            job = coroutineScope.launch {
+                var firstMs = Long.MIN_VALUE
+                while (isActive) {
+                    withFrameMillis { frameMs ->
+                        if (firstMs == Long.MIN_VALUE) firstMs = frameMs
+                        phase = (((frameMs - firstMs) % SHIMMER_MS) / SHIMMER_MS.toFloat() + startPhase) % 1f
+                        invalidateDraw()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onDetach() {
+        job?.cancel()
+        job = null
+    }
+
+    override fun ContentDrawScope.draw() {
+        drawRect(Palette.Surface2)
+        if (!reducedMotion) {
+            val w = size.width
+            val h = size.height
+            if (w > 0f && h > 0f) {
+                if (cachedBrush == null || cachedWidth != w || cachedHeight != h) {
+                    cachedWidth = w
+                    cachedHeight = h
+                    cachedBand = maxOf(w * 0.6f, 120.dp.toPx())
+                    cachedBrush = Brush.linearGradient(
+                        colors = ShimmerColors,
+                        start = Offset.Zero,
+                        end = Offset(cachedBand, h * 0.4f),
+                    )
+                }
+                val x = phase * (w + 2f * cachedBand) - cachedBand
+                translate(left = x) {
+                    drawRect(brush = cachedBrush!!, topLeft = Offset(-x, 0f), size = size)
+                }
+            }
+        }
+        drawContent()
     }
 }
 
@@ -220,6 +430,8 @@ fun RemoteImageChain(
 /**
  * The image over a shimmer while it loads, or [onError] if it fails. A plain AsyncImage with the
  * placeholder beside it: SubcomposeAsyncImage subcomposes every cell, which made long grids stutter.
+ * State transitions are bucketed and read in a dedicated overlay scope so Empty→Loading never
+ * recomposes and Success drops the shimmer without recomposing AsyncImage.
  */
 @Composable
 private fun LoadingImage(
@@ -229,22 +441,38 @@ private fun LoadingImage(
     contentDescription: String?,
     onError: @Composable () -> Unit,
 ) {
-    var state by remember(request) { androidx.compose.runtime.mutableStateOf<AsyncImagePainter.State>(AsyncImagePainter.State.Empty) }
+    val phase = remember(request) { mutableIntStateOf(IMAGE_LOADING) }
     Box(modifier) {
-        when (state) {
-            is AsyncImagePainter.State.Success -> Unit
-            is AsyncImagePainter.State.Error -> onError()
-            else -> Box(Modifier.matchParentSize().shimmer(RoundedCornerShape(0.dp)))
-        }
+        LoadingImagePlaceholder(phase = { phase.intValue }, onError = onError, modifier = Modifier.matchParentSize())
         AsyncImage(
             model = request,
             contentDescription = contentDescription,
             contentScale = contentScale,
             modifier = Modifier.matchParentSize(),
-            onState = { state = it },
+            onState = { s ->
+                val next = when (s) {
+                    is AsyncImagePainter.State.Success -> IMAGE_SUCCESS
+                    is AsyncImagePainter.State.Error -> IMAGE_ERROR
+                    else -> IMAGE_LOADING
+                }
+                if (phase.intValue != next) phase.intValue = next
+            },
         )
     }
 }
+
+@Composable
+private fun LoadingImagePlaceholder(phase: () -> Int, onError: @Composable () -> Unit, modifier: Modifier) {
+    when (phase()) {
+        IMAGE_SUCCESS -> Unit
+        IMAGE_ERROR -> onError()
+        else -> Box(modifier.shimmer(RoundedCornerShape(0.dp)))
+    }
+}
+
+private const val IMAGE_LOADING = 0
+private const val IMAGE_SUCCESS = 1
+private const val IMAGE_ERROR = 2
 
 @Composable
 @Suppress("ModifierParameter") // size reads naturally as the second positional argument

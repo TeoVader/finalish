@@ -10,13 +10,14 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Records the code paths of the hot journeys (cold start, projects, folder grid,
- * opening a video) so they ship pre-compiled: faster startup and smoother first
- * scrolls/animations.
+ * Records startup and steady-state baseline profiles using locale-independent Compose test tags
+ * exposed via `testTagsAsResourceId = true`:
+ *  - [startupProfile]: cold launch up to the first populated Home / Projects frame.
+ *  - [baselineProfile]: Home, Folder, Viewer, Shares, Search, and Transfers journeys.
  *
- * Run on a connected device that is signed in to Frame.io:
+ * Run on a connected device signed in to Frame.io:
  *   ANDROID_SERIAL=emulator-5554 ./gradlew :app:generateReleaseBaselineProfile
- * Signed out, it still records the startup path.
+ * Signed out, [startupProfile] still records the startup path.
  */
 @RunWith(AndroidJUnit4::class)
 class BaselineProfileGenerator {
@@ -25,37 +26,89 @@ class BaselineProfileGenerator {
     val rule = BaselineProfileRule()
 
     @Test
-    fun generate() = rule.collect(packageName = "dev.finalish", includeInStartupProfile = true) {
+    fun startupProfile() = rule.collect(
+        packageName = PACKAGE,
+        includeInStartupProfile = true,
+    ) {
+        pressHome()
+        startActivityAndWait()
+        // Wait for the first Projects grid or project card to appear.
+        device.wait(Until.hasObject(By.res("project_card")), 10_000)
+        device.waitForIdle()
+    }
+
+    @Test
+    fun baselineProfile() = rule.collect(
+        packageName = PACKAGE,
+        includeInStartupProfile = false,
+    ) {
         pressHome()
         startActivityAndWait()
 
-        // Projects home: wait for content, then open the first project card.
-        if (!device.wait(Until.hasObject(By.textContains(" ago")), 15_000)) return@collect // signed out
-        // Open the first project card (its "… ago · size" subtitle is part of the card).
-        val project = device.findObject(By.textContains(" ago").clickable(false)) ?: return@collect
-        device.click(project.visibleCenter.x, project.visibleBounds.top - 120)
-        device.waitForIdle()
-        device.waitForIdle()
-
-        // Folder: let thumbnails load, scroll the grid both ways.
-        device.wait(Until.hasObject(By.textContains("asset")), 10_000)
-        device.findObject(By.scrollable(true))?.let { list ->
-            list.setGestureMargin(device.displayWidth / 5)
-            list.fling(Direction.DOWN)
+        // Home / Projects: scroll and open the first project card.
+        if (!device.wait(Until.hasObject(By.res("project_card")), 15_000)) return@collect
+        device.findObject(By.res("projects_grid"))?.let { grid ->
+            grid.setGestureMargin(device.displayWidth / 5)
+            grid.fling(Direction.DOWN)
             device.waitForIdle()
-            list.fling(Direction.UP)
+            grid.fling(Direction.UP)
             device.waitForIdle()
         }
 
-        // Viewer: open a video, let it play a moment, come back.
-        device.findObject(By.textContains(".mp4"))?.let { video ->
-            video.click()
-            device.wait(Until.hasObject(By.text("Comments")), 8_000)
-            Thread.sleep(3_000)
+        // Folder: open project, exercise Shares and grid scroll, then open an asset in Viewer.
+        device.findObject(By.res("project_card"))?.click()
+        device.wait(Until.hasObject(By.res("folder_grid")), 10_000)
+        device.waitForIdle()
+
+        // Shares: open from project root strip if visible, then return to folder.
+        device.findObject(By.res("shares_see_all"))?.let { seeAll ->
+            seeAll.click()
+            device.wait(Until.hasObject(By.res("shares_list")), 8_000)
+            device.waitForIdle()
             device.pressBack()
             device.waitForIdle()
         }
+
+        // Scroll folder grid both ways.
+        device.findObject(By.res("folder_grid"))?.let { grid ->
+            grid.setGestureMargin(device.displayWidth / 5)
+            grid.fling(Direction.DOWN)
+            device.waitForIdle()
+            grid.fling(Direction.UP)
+            device.waitForIdle()
+        }
+
+        // Viewer: open first asset card, switch info tab, return to Home.
+        if (device.wait(Until.hasObject(By.res("asset_card")), 8_000)) {
+            device.findObject(By.res("asset_card"))?.click()
+            device.wait(Until.hasObject(By.res("viewer_panel")), 8_000)
+            device.waitForIdle()
+            device.findObject(By.res("viewer_tab_info"))?.click()
+            device.waitForIdle()
+            device.pressBack()
+            device.waitForIdle()
+        }
+
+        // Return to Home.
         device.pressBack()
+        device.wait(Until.hasObject(By.res("home_tab_search")), 8_000)
+
+        // Search tab.
+        device.findObject(By.res("home_tab_search"))?.click()
+        device.wait(Until.hasObject(By.res("search_input")), 5_000)
         device.waitForIdle()
+
+        // Transfers tab.
+        device.findObject(By.res("home_tab_transfers"))?.click()
+        device.wait(Until.hasObject(By.res("transfers_list")), 5_000)
+        device.waitForIdle()
+
+        // Back to Projects tab.
+        device.findObject(By.res("home_tab_projects"))?.click()
+        device.waitForIdle()
+    }
+
+    private companion object {
+        const val PACKAGE = "dev.finalish"
     }
 }

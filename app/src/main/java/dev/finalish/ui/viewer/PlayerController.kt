@@ -30,6 +30,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import dev.finalish.FinalishApp
+import dev.finalish.core.util.toHex
 import kotlin.math.roundToLong
 
 /**
@@ -37,7 +38,7 @@ import kotlin.math.roundToLong
  * survives rotation and fullscreen transitions without re-buffering.
  */
 @Stable
-class PlayerController(context: Context) {
+class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) {
 
     private val container = FinalishApp.container(context)
 
@@ -69,7 +70,7 @@ class PlayerController(context: Context) {
             .setMediaSourceFactory(DefaultMediaSourceFactory(cached))
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(2_500, 40_000, 600, 1_200)
+                    .setBufferDurationsMs(2_500, maxBufferMs, 600, 1_200)
                     .build(),
             )
             .setSeekBackIncrementMs(5_000)
@@ -117,6 +118,7 @@ class PlayerController(context: Context) {
             isBuffering = state == Player.STATE_BUFFERING
             if (state == Player.STATE_READY) {
                 durationMs = player.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                onReady?.invoke()
             }
             syncPosition()
         }
@@ -166,6 +168,9 @@ class PlayerController(context: Context) {
 
     /** Called with the failing URL; return true when another rendition was loaded instead. */
     var onError: ((String?) -> Boolean)? = null
+
+    /** Called when playback reaches [Player.STATE_READY]. */
+    var onReady: (() -> Unit)? = null
 
     /** Reloads a (refreshed) URL at the given position, even if it was loaded before. */
     fun reload(uri: String, positionMs: Long, play: Boolean) {
@@ -318,7 +323,7 @@ class PlayerController(context: Context) {
         private fun sha256Hex(value: String): String =
             java.security.MessageDigest.getInstance("SHA-256")
                 .digest(value.toByteArray(Charsets.UTF_8))
-                .joinToString("") { "%02x".format(it) }
+                .toHex()
     }
 }
 

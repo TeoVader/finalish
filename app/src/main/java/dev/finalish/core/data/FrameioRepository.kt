@@ -16,6 +16,11 @@ import dev.finalish.core.network.FrameioApi
 import dev.finalish.core.network.afterCursor
 import dev.finalish.core.network.allPages
 import dev.finalish.core.network.userMessage
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -23,6 +28,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
@@ -51,6 +57,24 @@ class FrameioRepository(
     private val api: FrameioApi,
     private val cache: JsonCache,
 ) {
+    private val inFlight = ConcurrentHashMap<String, Deferred<Any?>>()
+    private val flightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** Coalesces concurrent identical in-flight fetches into a single network call. */
+    @Suppress("UNCHECKED_CAST")
+    private suspend fun <T> singleFlight(key: String, block: suspend () -> T): T {
+        val created = flightScope.async(start = CoroutineStart.LAZY) { block() }
+        val existing = inFlight.putIfAbsent(key, created)
+        val target = if (existing == null) {
+            created.invokeOnCompletion { inFlight.remove(key, created) }
+            created.start()
+            created
+        } else {
+            created.cancel()
+            existing
+        } as Deferred<T>
+        return target.await()
+    }
 
     // ---- Generic stale-while-revalidate -----------------------------------
 
@@ -73,18 +97,26 @@ class FrameioRepository(
 
     // ---- Accounts / workspaces / projects -----------------------------------
 
+    suspend fun cachedMe(): User? = cache.get("me", User.serializer())
+
+    suspend fun cachedAccounts(): List<Account>? = cache.get("accounts", ListSerializer(Account.serializer()))
+
     suspend fun me(): User {
         cache.peek<User>("me")?.let { return it }
-        return runCatchingCancellable { api.me().data.also { cache.put("me", User.serializer(), it) } }
-            .getOrElse { cache.get("me", User.serializer()) ?: throw it }
+        return singleFlight("me") {
+            runCatchingCancellable { api.me().data.also { cache.put("me", User.serializer(), it) } }
+                .getOrElse { cache.get("me", User.serializer()) ?: throw it }
+        }
     }
 
-    suspend fun accounts(): List<Account> = runCatchingCancellable {
-        api.accounts().data.also { list ->
-            cache.put("accounts", ListSerializer(Account.serializer()), list)
-            list.forEach { dev.finalish.core.network.PlanLimits.seed(it.id, it.storageLimit) }
-        }
-    }.getOrElse { cache.get("accounts", ListSerializer(Account.serializer())) ?: throw it }
+    suspend fun accounts(): List<Account> = singleFlight("accounts") {
+        runCatchingCancellable {
+            api.accounts().data.also { list ->
+                cache.put("accounts", ListSerializer(Account.serializer()), list)
+                list.forEach { dev.finalish.core.network.PlanLimits.seed(it.id, it.storageLimit) }
+            }
+        }.getOrElse { cache.get("accounts", ListSerializer(Account.serializer())) ?: throw it }
+    }
 
     fun workspacesWithProjects(account: String): Flow<Remote<List<WorkspaceProjects>>> =
         swr("ws:$account", ListSerializer(WorkspaceProjects.serializer())) { _ ->
@@ -162,25 +194,40 @@ class FrameioRepository(
         }
 
     /**
-     * Every file under a folder, subfolders included ("Flatten folders"). Breadth-first and
-     * bounded (40 folders, 500 files) so a huge project can't stall the screen.
+     * Every file under a folder, subfolders included ("Flatten folders"). Breadth-first,
+     * parallelised up to 4 concurrent requests and bounded (40 folders, 500 files) so a huge
+     * project can't stall the screen.
      */
-    suspend fun descendantFiles(account: String, folderId: String, sort: SortOrder): List<Asset> {
+    suspend fun descendantFiles(account: String, folderId: String, sort: SortOrder): List<Asset> = coroutineScope {
+        val gate = Semaphore(4)
         val out = mutableListOf<Asset>()
-        val queue = ArrayDeque(listOf(folderId))
+        var frontier = listOf(folderId)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 40 && out.size < 500) {
-            val id = queue.removeFirst()
-            visited++
-            val items = allPages(
-                first = { api.children(account, id, sort = sort.api) },
-                next = { api.children(account, id, sort = sort.api, after = it) },
-                partial = {},
-                limit = 500,
-            )
-            items.forEach { if (it.isFolder) queue.add(it.id) else out.add(it) }
+        while (frontier.isNotEmpty() && visited < 40 && out.size < 500) {
+            val batch = frontier.take(40 - visited)
+            visited += batch.size
+            val pages = batch.map { id ->
+                async {
+                    gate.withPermit {
+                        allPages(
+                            first = { api.children(account, id, sort = sort.api) },
+                            next = { api.children(account, id, sort = sort.api, after = it) },
+                            partial = {},
+                            limit = 500,
+                        )
+                    }
+                }
+            }.awaitAll()
+            val next = mutableListOf<String>()
+            for (items in pages) {
+                for (item in items) {
+                    if (item.isFolder) next.add(item.id)
+                    else if (out.size < 500) out.add(item)
+                }
+            }
+            frontier = next
         }
-        return out.take(500)
+        out
     }
 
     /** The asset a card was showing when it was opened, until the viewer has loaded its own copy. */
@@ -192,7 +239,7 @@ class FrameioRepository(
         cache.peek("children:$account:$folderId:${sort.api}")
 
     fun invalidateFolder(account: String, folderId: String) {
-        SortOrder.entries.forEach { cache.invalidate("children:$account:$folderId:${it.api}") }
+        SORT_API_KEYS.forEach { cache.invalidate("children:$account:$folderId:$it") }
         // Its card count and mosaic too (keyed on updated_at, which Frame.io doesn't bump).
         stalePreviews.add(folderId)
     }
@@ -233,11 +280,14 @@ class FrameioRepository(
     suspend fun versionCount(account: String, stack: Asset): Int? {
         val key = "vcount:$account:${stack.id}:${stack.updatedAt}"
         cache.get(key, Int.serializer())?.let { return it }
-        return previewGate.withPermit {
-            runCatchingCancellable {
-                allPages(first = { api.versionIds(account, stack.id) }, next = { api.versionIds(account, stack.id, after = it) }).size
-            }.getOrNull()
-                ?.also { cache.put(key, Int.serializer(), it) }
+        return singleFlight(key) {
+            cache.get(key, Int.serializer())?.let { return@singleFlight it }
+            previewGate.withPermit {
+                runCatchingCancellable {
+                    allPages(first = { api.versionIds(account, stack.id) }, next = { api.versionIds(account, stack.id, after = it) }).size
+                }.getOrNull()
+                    ?.also { cache.put(key, Int.serializer(), it) }
+            }
         }
     }
 
@@ -253,20 +303,22 @@ class FrameioRepository(
         // read back from disk without them, fetch fresh ones.
         val cached = if (!force && !stale) cache.get(key, dev.finalish.core.model.FolderPreview.serializer()) else null
         if (cached != null && cached.thumbnails.none { it.needsFreshLink() }) return cached
-        val fresh = previewGate.withPermit {
-            runCatchingCancellable {
-                val page = api.childrenPreview(account, folder.id)
-                val thumbs = page.data
-                    .sortedByDescending { it.id == folder.coverFileId }
-                    .mapNotNull { child -> if (child.isFolder) null else child.thumbnailCandidates.lastOrNull { MediaKind.Image == child.kind } ?: child.thumbnail }
-                    .take(3)
-                val preview = dev.finalish.core.model.FolderPreview(thumbs, page.totalCount ?: page.data.size.takeIf { page.links?.next == null })
-                cache.put(key, dev.finalish.core.model.FolderPreview.serializer(), preview)
-                preview
-            }.getOrNull()
+        return singleFlight("fp:$key:$force") {
+            val fresh = previewGate.withPermit {
+                runCatchingCancellable {
+                    val page = api.childrenPreview(account, folder.id)
+                    val thumbs = page.data
+                        .sortedByDescending { it.id == folder.coverFileId }
+                        .mapNotNull { child -> if (child.isFolder) null else child.thumbnail }
+                        .take(3)
+                    val preview = dev.finalish.core.model.FolderPreview(thumbs, page.totalCount ?: page.data.size.takeIf { page.links?.next == null })
+                    cache.put(key, dev.finalish.core.model.FolderPreview.serializer(), preview)
+                    preview
+                }.getOrNull()
+            }
+            // Offline: the expired (or link-less) entry still shows the images the image cache kept, by key.
+            fresh ?: cached
         }
-        // Offline: the expired (or link-less) entry still shows the images the image cache kept, by key.
-        return fresh ?: cached
     }
 
     /**
@@ -275,20 +327,35 @@ class FrameioRepository(
      */
     suspend fun projectCover(account: String, project: dev.finalish.core.model.Project): dev.finalish.core.model.FolderPreview {
         val key = "projcover2:$account:${project.id}:${project.updatedAt}"
-        val cached = if (project.rootFolderId !in stalePreviews) cache.get(key, dev.finalish.core.model.FolderPreview.serializer()) else null
+        val stale = stalePreviews.remove(project.rootFolderId)
+        val cached = if (!stale) cache.get(key, dev.finalish.core.model.FolderPreview.serializer()) else null
         if (cached != null && cached.thumbnails.none { it.needsFreshLink() }) return cached
-        val root = Asset(id = project.rootFolderId, type = "folder", updatedAt = project.updatedAt)
-        val rootPreview = folderPreview(account, root)
-        val direct = rootPreview?.thumbnails.orEmpty()
-        val thumbs = if (direct.isNotEmpty()) direct else runCatchingCancellable {
-            api.childrenPreview(account, project.rootFolderId).data.filter { it.isFolder }.take(3)
-                .flatMap { folderPreview(account, it)?.thumbnails.orEmpty().take(1) }
-        }.getOrDefault(emptyList())
-        // Nothing fetched (offline): keep the expired cover rather than losing its images.
-        if (thumbs.isEmpty() && cached != null) return cached
-        val cover = dev.finalish.core.model.FolderPreview(thumbs, rootPreview?.count)
-        if (thumbs.isNotEmpty()) cache.put(key, dev.finalish.core.model.FolderPreview.serializer(), cover)
-        return cover
+        return singleFlight("pc:$key") {
+            val page = previewGate.withPermit {
+                runCatchingCancellable { api.childrenPreview(account, project.rootFolderId) }.getOrNull()
+            }
+            if (page == null) return@singleFlight cached ?: dev.finalish.core.model.FolderPreview()
+            val count = page.totalCount ?: page.data.size.takeIf { page.links?.next == null }
+            val direct = page.data
+                .mapNotNull { child -> if (child.isFolder) null else child.thumbnail }
+                .take(3)
+            // Seed the root folder preview cache from the same response to avoid a duplicate request.
+            val rootPreviewKey = "preview2:$account:${project.rootFolderId}:${project.updatedAt}"
+            cache.put(rootPreviewKey, dev.finalish.core.model.FolderPreview.serializer(), dev.finalish.core.model.FolderPreview(direct, count))
+            val thumbs = if (direct.isNotEmpty()) direct else {
+                val subfolders = page.data.filter { it.isFolder }.take(3)
+                if (subfolders.isEmpty()) emptyList() else coroutineScope {
+                    subfolders.map { sub -> async { folderPreview(account, sub)?.thumbnails.orEmpty().take(1) } }
+                        .awaitAll()
+                        .flatten()
+                }
+            }
+            // Nothing fetched (offline): keep the expired cover rather than losing its images.
+            if (thumbs.isEmpty() && cached != null) return@singleFlight cached
+            val cover = dev.finalish.core.model.FolderPreview(thumbs, count)
+            if (thumbs.isNotEmpty()) cache.put(key, dev.finalish.core.model.FolderPreview.serializer(), cover)
+            cover
+        }
     }
 
     /** A stack's versions, head (current) first. */
@@ -653,13 +720,16 @@ class FrameioRepository(
      */
     suspend fun shareCover(account: String, shareId: String): String? {
         shareCovers.get(shareId)?.let { return it }
-        return runCatchingCancellable {
-            val items = api.shareAssets(account, shareId, include = FrameioApi.INCLUDE_BROWSE, pageSize = 12).data
-            items.firstNotNullOfOrNull { it.thumbnailUrl }
-                // The share listing can come back with empty media links: ask the file itself.
-                ?: items.firstOrNull { !it.isFolder }?.let { runCatchingCancellable { api.file(account, it.id, include = FrameioApi.INCLUDE_BROWSE).data.thumbnailUrl }.getOrNull() }
-                ?: items.firstOrNull { it.isFolder }?.let { folderPreview(account, it)?.thumbnails?.firstOrNull()?.url }
-        }.getOrNull()?.also { shareCovers.put(shareId, it) }
+        return singleFlight("scover:$account:$shareId") {
+            shareCovers.get(shareId)?.let { return@singleFlight it }
+            runCatchingCancellable {
+                val items = api.shareAssets(account, shareId, include = FrameioApi.INCLUDE_BROWSE, pageSize = 12).data
+                items.firstNotNullOfOrNull { it.thumbnailUrl }
+                    // The share listing can come back with empty media links: ask the file itself.
+                    ?: items.firstOrNull { !it.isFolder }?.let { runCatchingCancellable { api.file(account, it.id, include = FrameioApi.INCLUDE_BROWSE).data.thumbnailUrl }.getOrNull() }
+                    ?: items.firstOrNull { it.isFolder }?.let { folderPreview(account, it)?.thumbnails?.firstOrNull()?.url }
+            }.getOrNull()?.also { shareCovers.put(shareId, it) }
+        }
     }
 
     suspend fun removeFromShare(account: String, shareId: String, assetId: String) {
@@ -979,6 +1049,8 @@ class FrameioRepository(
     }
 
     fun clearCache() {
+        inFlight.values.forEach { it.cancel() }
+        inFlight.clear()
         cache.clear()
         accessByProject.clear()
         stashed.evictAll()
@@ -1051,6 +1123,10 @@ class FrameioRepository(
 
     private inline fun body(block: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit): JsonObject =
         buildJsonObject(block)
+
+    private companion object {
+        val SORT_API_KEYS = SortOrder.entries.map { it.api }.distinct()
+    }
 }
 
 sealed interface SearchResult {

@@ -1,0 +1,103 @@
+package dev.finalish.core.notify
+
+import dev.finalish.core.data.AppSettings
+import dev.finalish.testing.FakeFrameio.Companion.data
+import dev.finalish.testing.FakeFrameio.Companion.page
+import dev.finalish.testing.ViewModelTest
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], application = android.app.Application::class)
+class ActivityWatchPerformanceTest : ViewModelTest() {
+
+    private fun newWatch(loadAsync: Boolean = false): ActivityWatch {
+        File(app.filesDir, "watch.json").delete()
+        return ActivityWatch(app, loadAsync = loadAsync)
+    }
+
+    @Test fun `ActivityCheck pass makes zero HTTP calls when nothing is watched`() = runBlocking {
+        val watch = newWatch()
+        val check = ActivityCheck(
+            context = app,
+            watch = watch,
+            repo = frameio.repository,
+            api = frameio.api,
+            loadSettings = { AppSettings(notifications = true) },
+            isSignedIn = { true },
+            isForeground = { true },
+        )
+        check.pass()
+        assertEquals(emptyList<String>(), frameio.calls)
+    }
+
+    @Test fun `ActivityCheck removes watched file when comments endpoint returns 404`() = runBlocking {
+        val watch = newWatch()
+        watch.watchFile("acc", "p1", "deleted-file", "Gone.mp4", "2026-01-01T00:00:00Z")
+        frameio.on("GET me", data("""{"id":"me","name":"Noa"}"""))
+        frameio.on("GET accounts", page("""{"id":"acc","display_name":"Studio"}"""))
+        frameio.on("GET accounts/acc/files/deleted-file/comments", """{"errors":[{"detail":"Not found"}]}""", code = 404)
+
+        val check = ActivityCheck(
+            context = app,
+            watch = watch,
+            repo = frameio.repository,
+            api = frameio.api,
+            loadSettings = { AppSettings(notifications = true, notifyComments = true) },
+            isSignedIn = { true },
+            isForeground = { true },
+        )
+        check.pass()
+
+        assertTrue(watch.snapshot().files.isEmpty())
+        // Reopening from disk confirms the single end-of-pass flush persisted the removal.
+        val reopened = ActivityWatch(app)
+        assertTrue(reopened.snapshot().files.isEmpty())
+    }
+
+    @Test fun `markFileRead clears unread badge and marks matching ActivityEvents read`() {
+        val watch = newWatch()
+        watch.update {
+            WatchState(
+                files = listOf(
+                    WatchedFile("f1", "acc", "p1", "Cut.mp4", unread = 3),
+                    WatchedFile("f2", "acc", "p1", "Other.mp4", unread = 2),
+                ),
+                events = listOf(
+                    ActivityEvent("e1", ActivityEvent.Kind.Comments, "acc", "p1", "Cut.mp4", fileId = "f1", at = "2026-12-20T10:00:00Z", read = false),
+                    ActivityEvent("e2", ActivityEvent.Kind.Mention, "acc", "p1", "Cut.mp4", fileId = "f1", at = "2026-12-20T11:00:00Z", read = false),
+                    ActivityEvent("e3", ActivityEvent.Kind.Comments, "acc", "p1", "Other.mp4", fileId = "f2", at = "2026-12-20T12:00:00Z", read = false),
+                ),
+            )
+        }
+
+        watch.markFileRead("f1")
+
+        val snap = watch.snapshot()
+        assertEquals(0, snap.files.first { it.fileId == "f1" }.unread)
+        assertEquals(2, snap.files.first { it.fileId == "f2" }.unread)
+        assertTrue(snap.events.filter { it.fileId == "f1" }.all { it.read })
+        assertFalse(snap.events.first { it.fileId == "f2" }.read)
+        assertEquals(mapOf("p1" to 2), watch.unreadByProject.value)
+    }
+
+    @Test fun `async ActivityWatch loads persisted state and preserves pre-load updates`() = runBlocking {
+        val initial = newWatch()
+        initial.watchFile("acc", "p1", "disk-file", "Disk.mp4", "2026-12-20T10:00:00Z")
+        initial.flushNow()
+
+        val asyncWatch = ActivityWatch(app, loadAsync = true)
+        asyncWatch.watchFile("acc", "p1", "mem-file", "Mem.mp4", "2026-12-21T10:00:00Z")
+        asyncWatch.awaitLoaded()
+
+        val ids = asyncWatch.recentlyOpened("acc").map { it.fileId }.toSet()
+        assertEquals(setOf("disk-file", "mem-file"), ids)
+    }
+}

@@ -61,6 +61,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
@@ -171,26 +172,36 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
     var picking by remember { mutableStateOf(false) }
     var newLinkAssets by remember { mutableStateOf<List<dev.finalish.core.model.Asset>?>(null) }
 
+    val allShares = remote.data.orEmpty()
+    val activeCount = remember(allShares) { allShares.count { it.enabled } }
+    val offCount = allShares.size - activeCount
+    val filteredShares = remember(allShares, filter) {
+        when (filter) {
+            0 -> allShares.filter { it.enabled }
+            1 -> allShares.filter { !it.enabled }
+            else -> allShares
+        }
+    }
+
     Box(Modifier.fillMaxSize().background(Palette.Ink)) {
         Column(Modifier.fillMaxSize()) {
             SimpleTopBar("", null, onBack)
             PullToRefreshBox(remote.loading && remote.data != null, onRefresh = { vm.onEvent(SharesEvent.Refresh) }, Modifier.weight(1f)) {
                 LazyColumn(
-                    Modifier.fillMaxSize(),
+                    Modifier.fillMaxSize().testTag("shares_list"),
                     // Room for the floating "New link" button when the role can manage shares.
                     contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (canShare) 96.dp else 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
-                    item {
+                    item(key = "header", contentType = "header") {
                         Column(Modifier.padding(start = 4.dp, bottom = 4.dp)) {
                             Text(projectName, style = MaterialTheme.typography.bodyMedium, color = Palette.TextTertiary)
                             Text(stringResource(R.string.shares_share_links), style = MaterialTheme.typography.headlineMedium)
-                            val all = remote.data.orEmpty()
-                            if (all.isNotEmpty()) {
+                            if (allShares.isNotEmpty()) {
                                 Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     listOf(
-                                        stringResource(R.string.shares_filter_active, all.count { it.enabled }),
-                                        stringResource(R.string.shares_filter_off, all.count { !it.enabled }),
+                                        stringResource(R.string.shares_filter_active, activeCount),
+                                        stringResource(R.string.shares_filter_off, offCount),
                                         stringResource(R.string.shares_filter_all),
                                     ).forEachIndexed { i, label ->
                                         val on = filter == i
@@ -206,15 +217,16 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
                         }
                     }
                     when {
-                        remote.isInitialLoading -> items(4) { Box(Modifier.fillMaxWidth().height(96.dp).shimmer(RoundedCornerShape(18.dp))) }
-                        remote.isEmptyError -> item { ErrorState(remote.error.orEmpty(), onRetry = { vm.onEvent(SharesEvent.Refresh) }) }
-                        remote.data.isNullOrEmpty() -> item {
+                        remote.isInitialLoading -> items(4, key = { "sk$it" }, contentType = { "skeleton" }) {
+                            Box(Modifier.fillMaxWidth().height(96.dp).shimmer(RoundedCornerShape(18.dp)))
+                        }
+                        remote.isEmptyError -> item(key = "error", contentType = "error") {
+                            ErrorState(remote.error.orEmpty(), onRetry = { vm.onEvent(SharesEvent.Refresh) })
+                        }
+                        remote.data.isNullOrEmpty() -> item(key = "empty", contentType = "empty") {
                             EmptyState(Icons.Rounded.Link, stringResource(R.string.shares_empty_title), stringResource(R.string.shares_empty_body))
                         }
-                        else -> items(
-                            remote.data.orEmpty().filter { when (filter) { 0 -> it.enabled; 1 -> !it.enabled; else -> true } },
-                            key = { it.id },
-                        ) { s ->
+                        else -> items(filteredShares, key = { it.id }, contentType = { "share" }) { s ->
                             ShareCard(
                                 s, accountId,
                                 canManage = canShare,
@@ -461,12 +473,16 @@ fun CollectionsScreen(
         SimpleTopBar(stringResource(R.string.shares_collections), projectName, onBack)
         LazyColumn(contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
-                remote.isInitialLoading -> items(4) { Box(Modifier.fillMaxWidth().height(72.dp).shimmer(RoundedCornerShape(16.dp))) }
-                remote.isEmptyError -> item { ErrorState(remote.error.orEmpty(), onRetry = vm::load) }
-                remote.data.isNullOrEmpty() -> item {
+                remote.isInitialLoading -> items(4, key = { "sk$it" }, contentType = { "skeleton" }) {
+                    Box(Modifier.fillMaxWidth().height(72.dp).shimmer(RoundedCornerShape(16.dp)))
+                }
+                remote.isEmptyError -> item(key = "error", contentType = "error") {
+                    ErrorState(remote.error.orEmpty(), onRetry = vm::load)
+                }
+                remote.data.isNullOrEmpty() -> item(key = "empty", contentType = "empty") {
                     EmptyState(Icons.Rounded.ViewCarousel, stringResource(R.string.shares_collections_empty_title), stringResource(R.string.shares_collections_empty_body))
                 }
-                else -> items(remote.data.orEmpty(), key = { it.id }) { c ->
+                else -> items(remote.data.orEmpty(), key = { it.id }, contentType = { "collection" }) { c ->
                     Row(
                         Modifier
                             .fillMaxWidth()

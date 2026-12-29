@@ -69,8 +69,11 @@ class ViewerViewModel(
                 true
             } else false
         }
+        p.onReady = { ensureScrubPrepared() }
     }
     val scrub = ScrubPreviewer(http, app.cacheDir)
+    private var pendingScrub: Triple<String, String?, String?>? = null
+    private var scrubJob: Job? = null
 
     private val session: ViewerSession = ViewerSession(app, viewModelScope, repo, player)
     private val _state = session.state
@@ -171,6 +174,8 @@ class ViewerViewModel(
         recoveries = 0
         fileJob?.cancel()
         preparingJob?.cancel()
+        scrubJob?.cancel()
+        pendingScrub = null
         metadata.load(fileId)
         fileJob = viewModelScope.launch {
             repo.file(account, fileId).collect { r ->
@@ -201,14 +206,16 @@ class ViewerViewModel(
 
     private fun startPlayback(f: Asset) {
         renditionsProbe.probe(f)
-        // Scrub previews cost a small download per video: optionally only on Wi-Fi.
-        if (f.kind == MediaKind.Video && (settingsStore.settings.value.scrubOnMobileData || !isMetered())) {
-            viewModelScope.launch {
-                // The tiny 180p rendition is the scrub source (efficient as a fallback).
-                scrub.prepare(f.id, f.mediaLinks?.video180?.streamUrl ?: f.mediaLinks?.efficient?.streamUrl)
-            }
-        }
         val local = _state.value.offlinePath
+        // Defer scrub-proxy download/decode until the player is ready or the user starts dragging
+        // the timeline, and never fall back to downloading a heavy 720p efficient stream over the
+        // network when the tiny 180p proxy isn't available.
+        pendingScrub = if (f.kind == MediaKind.Video) {
+            val proxyUrl = f.mediaLinks?.video180?.streamUrl?.takeIf {
+                settingsStore.settings.value.scrubOnMobileData || !isMetered()
+            }
+            if (local != null || proxyUrl != null) Triple(f.id, proxyUrl, local) else null
+        } else null
         if (f.kind == MediaKind.Image) {
             val unavailable = mediaState(f, hasLink = local != null || imageStreamUrl(f) != null) == MediaState.Unavailable
             if (unavailable) dev.finalish.core.util.AppLog.i("No image link although ${f.media.status}: media withheld")
@@ -499,7 +506,18 @@ class ViewerViewModel(
         }
     }
 
+    /** Lazily starts preparing scrub thumbnails (called on player STATE_READY or first timeline drag). */
+    fun ensureScrubPrepared() {
+        val (fileId, proxyUrl, localPath) = pendingScrub ?: return
+        if (scrubJob?.isActive == true) return
+        pendingScrub = null
+        scrubJob = viewModelScope.launch {
+            scrub.prepare(fileId, proxyUrl, localPath)
+        }
+    }
+
     override fun onCleared() {
+        scrubJob?.cancel()
         scrub.close()
         player.release()
     }

@@ -2,7 +2,6 @@ package dev.finalish.core.network
 
 import android.content.Context
 import androidx.annotation.StringRes
-import dev.finalish.BuildConfig
 import dev.finalish.R
 import dev.finalish.core.auth.AuthManager
 import kotlinx.coroutines.runBlocking
@@ -11,6 +10,8 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Authenticator
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -18,7 +19,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import okhttp3.Route
-import okhttp3.logging.HttpLoggingInterceptor
 import retrofit2.HttpException
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
@@ -37,24 +37,37 @@ object Network {
 
     /** Plain client: IMS token calls, S3 uploads, media downloads. */
     fun baseClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 12
+        })
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(120, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .build()
 
+    /** Shares the connection pool with [base] on its own dispatcher so image thumbnails never queue behind streams or uploads. */
+    fun imageClient(base: OkHttpClient): OkHttpClient = base.newBuilder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 32
+            maxRequestsPerHost = 12
+        })
+        .build()
+
     fun apiClient(base: OkHttpClient, auth: AuthManager): OkHttpClient = base.newBuilder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 48
+            maxRequestsPerHost = 12
+        })
         .addInterceptor(UserAgentInterceptor())
         .addInterceptor(DemoInterceptor { auth.isDemo })
         .addInterceptor(AuthInterceptor(auth))
         .addInterceptor(RateLimitRetryInterceptor())
         .addInterceptor(ErrorLogInterceptor())
         .authenticator(TokenAuthenticator(auth))
-        .apply {
-            if (BuildConfig.DEBUG) {
-                addInterceptor(HttpLoggingInterceptor().apply { level = HttpLoggingInterceptor.Level.BASIC })
-            }
-        }
+        .addDebugLogging()
         .build()
 
     fun api(client: OkHttpClient): FrameioApi = Retrofit.Builder()

@@ -45,15 +45,22 @@ object FeedbackLauncher {
 /** Shake the phone (two firm shakes) to report a bug. */
 class ShakeDetector(context: Context, private val onShake: () -> Unit) : SensorEventListener {
     private val sm = context.getSystemService(SensorManager::class.java)
+    private var started = false
     private var lastPeak = 0L
     private var peaks = 0
     private var lastTrigger = 0L
 
     fun start() {
-        sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        if (started) return
+        val sensor = sm?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) ?: return
+        if (sm.registerListener(this, sensor, SensorManager.SENSOR_DELAY_UI)) started = true
     }
 
-    fun stop() = sm?.unregisterListener(this)
+    fun stop() {
+        if (!started) return
+        started = false
+        sm?.unregisterListener(this)
+    }
 
     override fun onSensorChanged(e: SensorEvent) {
         val g = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2]) / SensorManager.GRAVITY_EARTH

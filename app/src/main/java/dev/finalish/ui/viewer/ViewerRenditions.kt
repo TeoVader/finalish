@@ -85,7 +85,7 @@ internal class Renditions(private val http: OkHttpClient, private val scope: Cor
         }
         sources.filter { (src, _) -> src != RenditionSource.Original && _list.value.first { it.source == src }.height == null }.forEach { (src, url) ->
             scope.launch(Dispatchers.IO) {
-                val height = encodeHeightBehindRedirect(url) ?: headerHeight(url)
+                val height = encodeHeightBehindRedirect(url)
                 // Only for the version still on screen: another one's height would mislabel its renditions.
                 if (height != null && probedFor == f.id) {
                     _list.update { list -> list.map { if (it.source == src && it.height == null) it.copy(height = height) else it } }
@@ -98,20 +98,6 @@ internal class Renditions(private val http: OkHttpClient, private val scope: Cor
     private fun encodeHeightBehindRedirect(url: String): Int? = runCatching {
         val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
         client.newCall(okhttp3.Request.Builder().url(url).head().build()).execute().use { Rendition.heightFromUrl(it.header("Location")) }
-    }.getOrNull()
-
-    /** Last resort: the container header's frame size. */
-    private fun headerHeight(url: String): Int? = runCatching {
-        val mmr = android.media.MediaMetadataRetriever()
-        try {
-            mmr.setDataSource(url, emptyMap())
-            Rendition.nominalHeight(
-                mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0,
-                mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0,
-            )
-        } finally {
-            mmr.release()
-        }
     }.getOrNull()
 
     /** The link to stream [f] from at [quality]; [metered] is asked only for Auto. */

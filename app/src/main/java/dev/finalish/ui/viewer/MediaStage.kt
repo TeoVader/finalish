@@ -474,10 +474,17 @@ fun ImageStage(
                     contentDescription = null, contentScale = ContentScale.Fit, modifier = Modifier.fillMaxSize(),
                 )
             }
+            val imageRequest = remember(context, url) {
+                ImageRequest.Builder(context).data(url).apply {
+                    (url as? String)?.let {
+                        val k = stableImageKey(it)
+                        memoryCacheKey(k)
+                        diskCacheKey(k)
+                    }
+                }.build()
+            }
             AsyncImage(
-                model = ImageRequest.Builder(context).data(url).apply {
-                    (url as? String)?.let { memoryCacheKey(stableImageKey(it)); diskCacheKey(stableImageKey(it)) }
-                }.build(),
+                model = imageRequest,
                 contentDescription = file.name,
                 contentScale = ContentScale.Fit,
                 onState = { s ->
@@ -518,7 +525,10 @@ fun PdfStage(
         value = withContext(Dispatchers.IO) {
             offlinePath?.let { File(it) }?.takeIf { it.exists() }?.let { return@withContext Result.success(it) }
             val target = File(context.cacheDir, "pdf/${file.id}.pdf").apply { parentFile?.mkdirs() }
-            if (target.exists()) return@withContext Result.success(target)
+            if (target.exists()) {
+                target.setLastModified(System.currentTimeMillis())
+                return@withContext Result.success(target)
+            }
             // No link yet (still the listing's copy): wait for the full file, which restarts this.
             // Still none after a while (downloads turned off on the project): give up.
             val link = url ?: run {
@@ -533,6 +543,9 @@ fun PdfStage(
                     r.body.byteStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
                 }
                 if (!tmp.renameTo(target)) error("Could not save the PDF")
+                target.parentFile?.let { dir ->
+                    dev.finalish.core.data.JsonCache.trimDir(dir, maxBytes = dev.finalish.AppContainer.CACHE_DIR_MAX_BYTES)
+                }
                 target
             }.also {
                 tmp.delete()
@@ -552,40 +565,80 @@ fun PdfStage(
         return
     }
     val f = result.getOrThrow()
-    val renderer = remember(f) {
-        runCatching { PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)) }.getOrNull()
-    }
-    val closed = remember(renderer) { java.util.concurrent.atomic.AtomicBoolean(false) }
-    DisposableEffect(renderer) {
-        onDispose {
-            if (renderer != null) {
-                closed.set(true)
-                // A page may still be rendering on IO, and closing with a page open throws:
-                // close under the same lock, off the main thread.
-                Dispatchers.IO.asExecutor().execute { synchronized(renderer) { renderer.close() } }
-            }
-        }
-    }
-    if (renderer == null) {
-        OtherStage(file, modifier)
-        return
-    }
-    val count = renderer.pageCount
-    // Page sizes in PDF points, to place search highlights on the rendered bitmaps. Opening every
-    // page takes a while on long documents: measured on IO, under the renderer's lock.
-    val measured by produceState<List<androidx.compose.ui.geometry.Size>?>(null, renderer) {
+    // Open PdfRenderer and measure page 0 off the main thread so opening a PDF never stalls UI.
+    val handleResult by produceState<Result<PdfHandle>?>(null, f) {
+        value = null
         value = withContext(Dispatchers.IO) {
-            synchronized(renderer) {
-                if (closed.get()) null
-                else List(count) { i -> renderer.openPage(i).use { androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) } }
+            runCatching {
+                val pfd = ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)
+                val r = try {
+                    PdfRenderer(pfd)
+                } catch (t: Throwable) {
+                    runCatching { pfd.close() }
+                    throw t
+                }
+                val pageCount = r.pageCount
+                val firstSize = if (pageCount > 0) {
+                    r.openPage(0).use { androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
+                } else {
+                    androidx.compose.ui.geometry.Size(612f, 792f)
+                }
+                PdfHandle(r, pageCount, firstSize)
             }
         }
     }
-    val pageSizes = measured ?: run {
+    val loadedHandle = handleResult
+    if (loadedHandle == null) {
         Box(modifier, contentAlignment = Alignment.Center) {
             CircularProgressIndicator(Modifier.size(32.dp), strokeWidth = 2.dp)
         }
         return
+    }
+    val handle = loadedHandle.getOrNull()
+    if (handle == null || handle.pageCount <= 0) {
+        OtherStage(file, modifier)
+        return
+    }
+    val renderer = handle.renderer
+    val count = handle.pageCount
+    val closed = remember(handle) { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val pageCache = remember(handle) {
+        object : android.util.LruCache<Int, Bitmap>(PDF_CACHE_MAX_KB) {
+            override fun sizeOf(key: Int, value: Bitmap): Int = (value.allocationByteCount / 1024).coerceAtLeast(1)
+        }
+    }
+    val pageSizes = remember(handle) {
+        androidx.compose.runtime.mutableStateMapOf<Int, androidx.compose.ui.geometry.Size>().apply {
+            put(0, handle.firstPageSize)
+        }
+    }
+    DisposableEffect(handle) {
+        onDispose {
+            closed.set(true)
+            pageCache.evictAll()
+            // A page may still be rendering on IO, and closing with a page open throws:
+            // close under the same lock, off the main thread.
+            Dispatchers.IO.asExecutor().execute { synchronized(renderer) { runCatching { renderer.close() } } }
+        }
+    }
+    // Measure remaining pages lazily in the background without blocking page 0 display.
+    LaunchedEffect(handle) {
+        if (count <= 1) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            for (i in 1 until count) {
+                if (closed.get()) break
+                if (pageSizes.containsKey(i)) continue
+                val measured = synchronized(renderer) {
+                    if (closed.get()) null
+                    else runCatching {
+                        renderer.openPage(i).use { androidx.compose.ui.geometry.Size(it.width.toFloat(), it.height.toFloat()) }
+                    }.getOrNull()
+                } ?: break
+                withContext(Dispatchers.Main) {
+                    if (!closed.get()) pageSizes[i] = measured
+                }
+            }
+        }
     }
     var singlePage by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
@@ -601,24 +654,46 @@ fun PdfStage(
         matches.firstOrNull()?.let { onPageChange(it.page + 1) }
     }
     val highlights = remember(matches, current) { matches.mapIndexed { i, m -> Triple(m.page, m.rects, i == current) }.groupBy { it.first } }
+    var containerWidthPx by remember { mutableIntStateOf(0) }
+    val padPx = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
+    val targetRenderWidth = (containerWidthPx - 2 * padPx).takeIf { it > 0 }?.coerceIn(400, PDF_MAX_RENDER_WIDTH) ?: PDF_DEFAULT_RENDER_WIDTH
 
     val renderPage: @Composable (Int, Modifier) -> Unit = { index, m ->
-        val bmp by produceState<Bitmap?>(null, index) {
-            value = withContext(Dispatchers.IO) {
+        val cached = remember(handle, index) { pageCache.get(index) }
+        val bmp by produceState<Bitmap?>(cached, handle, index, targetRenderWidth) {
+            pageCache.get(index)?.let {
+                value = it
+                return@produceState
+            }
+            val rendered = withContext(Dispatchers.IO) {
                 synchronized(renderer) {
                     if (closed.get()) return@withContext null
                     renderer.openPage(index).use { p ->
-                        val w = 1400
-                        val h = (w * p.height.toFloat() / p.width).roundToInt()
-                        createBitmap(w, h).also { b ->
-                            b.eraseColor(android.graphics.Color.WHITE)
-                            p.render(b, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val pageSize = androidx.compose.ui.geometry.Size(p.width.toFloat(), p.height.toFloat())
+                        val w = targetRenderWidth
+                        val h = (w * p.height.toFloat() / p.width.coerceAtLeast(1)).roundToInt().coerceAtLeast(1)
+                        val argb = createBitmap(w, h)
+                        argb.eraseColor(android.graphics.Color.WHITE)
+                        p.render(argb, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                        val rgb565 = runCatching { argb.copy(Bitmap.Config.RGB_565, false) }.getOrNull()
+                        val finalBmp = if (rgb565 != null) {
+                            argb.recycle()
+                            rgb565
+                        } else {
+                            argb
                         }
+                        finalBmp to pageSize
                     }
                 }
+            } ?: return@produceState
+            val (bitmap, measuredSize) = rendered
+            if (!closed.get()) {
+                pageSizes[index] = measuredSize
+                pageCache.put(index, bitmap)
+                value = bitmap
             }
         }
-        val size = pageSizes[index]
+        val size = pageSizes[index] ?: handle.firstPageSize
         Box(m.aspectRatio(size.width / size.height).clip(RoundedCornerShape(6.dp)).background(Color.White)) {
             bmp?.let { Image(it.asImageBitmap(), stringResource(R.string.viewer_pdf_page, index + 1), Modifier.fillMaxSize()) }
             highlights[index]?.let { hits ->
@@ -649,7 +724,7 @@ fun PdfStage(
         }
     }
 
-    Box(modifier.background(Palette.Surface1)) {
+    Box(modifier.background(Palette.Surface1).onSizeChanged { containerWidthPx = it.width }) {
         if (singlePage) {
             val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = (page - 1).coerceIn(0, count - 1)) { count }
             LaunchedEffect(page) { if (pager.currentPage != page - 1) pager.animateScrollToPage((page - 1).coerceIn(0, count - 1)) }
@@ -659,8 +734,6 @@ fun PdfStage(
             }
         } else {
             val listState = rememberLazyListState()
-            var widthPx by remember { mutableIntStateOf(0) }
-            val padPx = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.roundToPx() }
             LaunchedEffect(page) {
                 if (listState.firstVisibleItemIndex != page - 1) listState.animateScrollToItem((page - 1).coerceAtLeast(0))
             }
@@ -668,15 +741,16 @@ fun PdfStage(
             LaunchedEffect(matches, current) {
                 val m = matches.getOrNull(current) ?: return@LaunchedEffect
                 val top = m.rects.minOfOrNull { it.top } ?: return@LaunchedEffect
-                val k = (widthPx - 2 * padPx) / pageSizes[m.page].width
-                listState.animateScrollToItem(m.page, (top * k).toInt() - widthPx / 3)
+                val pageWidth = (pageSizes[m.page] ?: handle.firstPageSize).width
+                val k = (containerWidthPx - 2 * padPx) / pageWidth
+                listState.animateScrollToItem(m.page, (top * k).toInt() - containerWidthPx / 3)
             }
             LaunchedEffect(listState) {
                 snapshotFlow { listState.firstVisibleItemIndex + 1 }.distinctUntilChanged().collect(onPageChange)
             }
             LazyColumn(
                 state = listState,
-                modifier = Modifier.fillMaxSize().onSizeChanged { widthPx = it.width },
+                modifier = Modifier.fillMaxSize(),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 // Room at the top for the floating tools, so they don't sit on the first page.
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 12.dp, top = 62.dp, bottom = 12.dp),
@@ -726,6 +800,16 @@ fun PdfStage(
         )
     }
 }
+
+private class PdfHandle(
+    val renderer: PdfRenderer,
+    val pageCount: Int,
+    val firstPageSize: androidx.compose.ui.geometry.Size,
+)
+
+private const val PDF_CACHE_MAX_KB = 28 * 1024
+private const val PDF_MAX_RENDER_WIDTH = 1200
+private const val PDF_DEFAULT_RENDER_WIDTH = 1080
 
 /** One search hit: its page (0-based) and highlight boxes in PDF points. */
 private class PdfMatch(val page: Int, val rects: List<android.graphics.RectF>)

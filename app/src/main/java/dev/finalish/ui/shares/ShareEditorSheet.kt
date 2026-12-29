@@ -60,7 +60,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.unit.dp
-import androidx.core.graphics.set
 import androidx.core.net.toUri
 import androidx.core.graphics.toColorInt
 import dev.finalish.FinalishApp
@@ -781,11 +780,25 @@ internal fun WatermarkTemplateList(
 
 @Composable
 private fun QrDialog(url: String, name: String?, onDismiss: () -> Unit) {
-    val bitmap = remember(url) {
-        val m = com.google.zxing.qrcode.QRCodeWriter().encode(url, com.google.zxing.BarcodeFormat.QR_CODE, 512, 512, mapOf(com.google.zxing.EncodeHintType.MARGIN to 1))
-        androidx.core.graphics.createBitmap(m.width, m.height).apply {
-            for (x in 0 until m.width) for (y in 0 until m.height) this[x, y] = if (m[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-        }.asImageBitmap()
+    val bitmap by androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, url) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            val m = com.google.zxing.qrcode.QRCodeWriter().encode(
+                url, com.google.zxing.BarcodeFormat.QR_CODE, 0, 0,
+                mapOf(com.google.zxing.EncodeHintType.MARGIN to 1),
+            )
+            val w = m.width
+            val h = m.height
+            val pixels = IntArray(w * h)
+            for (y in 0 until h) {
+                val row = y * w
+                for (x in 0 until w) {
+                    pixels[row + x] = if (m[x, y]) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+                }
+            }
+            androidx.core.graphics.createBitmap(w, h).apply {
+                setPixels(pixels, 0, w, 0, 0, w, h)
+            }.asImageBitmap()
+        }
     }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
@@ -793,11 +806,16 @@ private fun QrDialog(url: String, name: String?, onDismiss: () -> Unit) {
         title = { Text(name ?: stringResource(R.string.shares_share_link), maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                androidx.compose.foundation.Image(
-                    bitmap, stringResource(R.string.shares_qr_code_for, url),
-                    modifier = Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)),
-                    filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
-                )
+                val bmp = bitmap
+                if (bmp != null) {
+                    androidx.compose.foundation.Image(
+                        bmp, stringResource(R.string.shares_qr_code_for, url),
+                        modifier = Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)),
+                        filterQuality = androidx.compose.ui.graphics.FilterQuality.None,
+                    )
+                } else {
+                    Box(Modifier.size(240.dp).clip(RoundedCornerShape(12.dp)).background(Color.White))
+                }
                 Spacer(Modifier.size(10.dp))
                 Text(url, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
             }

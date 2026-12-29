@@ -59,10 +59,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.finalish.FinalishApp
 import dev.finalish.R
@@ -122,8 +124,12 @@ fun HomeScreen(
     }
     val running by runningCount.second.collectAsStateWithLifecycle(runningCount.first)
     val projectsVm: ProjectsViewModel = viewModel(factory = ProjectsViewModel.Factory)
-    val prefs by container.settings.settings.collectAsStateWithLifecycle()
-    if (!prefs.permissionsAsked) {
+    val permissionsAskedState = remember {
+        container.settings.settings.value.permissionsAsked to
+            container.settings.settings.map { it.permissionsAsked }.distinctUntilChanged()
+    }
+    val permissionsAsked by permissionsAskedState.second.collectAsStateWithLifecycle(permissionsAskedState.first)
+    if (!permissionsAsked) {
         // One-time step right after the first sign-in.
         dev.finalish.ui.onboarding.PermissionsScreen(onDone = { container.settings.update { it.copy(permissionsAsked = true) } })
         return
@@ -283,6 +289,7 @@ internal fun FloatingNav(current: Int, badge: Int, onSelect: (Int) -> Unit, modi
                     .height(48.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(bg)
+                    .testTag("home_tab_${t.name.lowercase()}")
                     .pressable({ onSelect(i) }, scaleTo = 0.92f),
                 contentAlignment = Alignment.Center,
             ) {
@@ -335,6 +342,7 @@ private fun VerticalNav(current: Int, badge: Int, onSelect: (Int) -> Unit, modif
                     .size(54.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(bg)
+                    .testTag("home_tab_${t.name.lowercase()}")
                     .pressable({ onSelect(i) }, scaleTo = 0.92f),
                 contentAlignment = Alignment.Center,
             ) {

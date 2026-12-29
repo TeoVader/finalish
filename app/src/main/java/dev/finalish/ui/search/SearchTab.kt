@@ -50,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -236,8 +237,10 @@ fun SearchTab(
     val opened = remember(accountId, ui.results == null) { accountId?.let { container.activityWatch.recentlyOpened(it) }.orEmpty() }
     // Project names for "Recently opened" and result subtitles (looked up once per project).
     val projectNames = remember { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-    val wanted = (opened.map { it.projectId } + ui.results.orEmpty().mapNotNull { (it as? SearchResult.AssetHit)?.asset?.projectId })
-        .filter { it.isNotBlank() }.distinct()
+    val wanted = remember(opened, ui.results) {
+        (opened.map { it.projectId } + ui.results.orEmpty().mapNotNull { (it as? SearchResult.AssetHit)?.asset?.projectId })
+            .filter { it.isNotBlank() }.distinct()
+    }
     LaunchedEffect(wanted, accountId) {
         val acc = accountId ?: return@LaunchedEffect
         wanted.filterNot { it in projectNames }.take(20).forEach { id ->
@@ -275,7 +278,7 @@ fun SearchTab(
                         cursorBrush = SolidColor(Palette.Accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { vm.onEvent(SearchEvent.Submit) }),
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.fillMaxWidth().testTag("search_input"),
                     )
                 }
                 if (ui.query.isNotEmpty()) {
@@ -308,7 +311,7 @@ fun SearchTab(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.padding(top = 10.dp),
         ) {
-            items(SearchFilter.entries.toList()) { f -> dev.finalish.ui.home.Chip(stringResource(f.labelRes), ui.filter == f) { vm.onEvent(SearchEvent.SetFilter(f)) } }
+            items(SearchFilter.entries, key = { it.name }) { f -> dev.finalish.ui.home.Chip(stringResource(f.labelRes), ui.filter == f) { vm.onEvent(SearchEvent.SetFilter(f)) } }
         }
 
         AnimatedContent(
@@ -325,15 +328,15 @@ fun SearchTab(
                 modifier = Modifier.fillMaxSize(),
             ) {
                 when (mode) {
-                    0 -> items(6) { ResultSkeleton() }
+                    0 -> items(6, key = { "sk$it" }, contentType = { "skeleton" }) { ResultSkeleton() }
                     1 -> {
-                        if (ui.error != null) item { EmptyState(Icons.Rounded.SearchOff, stringResource(R.string.search_failed), ui.error) }
+                        if (ui.error != null) item(key = "error", contentType = "empty") { EmptyState(Icons.Rounded.SearchOff, stringResource(R.string.search_failed), ui.error) }
                         else if (opened.isNotEmpty() || ui.recent.isNotEmpty()) {
                             if (opened.isNotEmpty()) {
-                                item {
+                                item(key = "opened-header", contentType = "header") {
                                     Text(stringResource(R.string.search_recently_opened), style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary, modifier = Modifier.padding(8.dp))
                                 }
-                                items(opened, key = { "o" + it.fileId }) { w ->
+                                items(opened, key = { "o" + it.fileId }, contentType = { "opened" }) { w ->
                                     val kind = dev.finalish.core.model.MediaKind.of(null, w.name)
                                     Row(
                                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -360,7 +363,7 @@ fun SearchTab(
                                 }
                             }
                             if (ui.recent.isNotEmpty()) {
-                            item { Text(stringResource(R.string.search_recent_searches), style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary, modifier = Modifier.padding(8.dp)) }
+                            item(key = "recent-header", contentType = "header") { Text(stringResource(R.string.search_recent_searches), style = MaterialTheme.typography.labelSmall, color = Palette.TextTertiary, modifier = Modifier.padding(8.dp)) }
                             items(ui.recent, key = { "recent:$it" }, contentType = { "recent" }) { r ->
                                 Row(
                                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).pressable({ vm.onEvent(SearchEvent.SetQuery(r)) }, scaleTo = 0.98f).padding(12.dp),
@@ -372,20 +375,20 @@ fun SearchTab(
                                 }
                             }
                             }
-                        } else item {
+                        } else item(key = "empty", contentType = "empty") {
                             EmptyState(Icons.Rounded.Search, stringResource(R.string.search_everything), stringResource(R.string.search_everything_message))
                         }
                     }
                     else -> {
                         val results = ui.results.orEmpty()
-                        if (results.isEmpty()) item { EmptyState(Icons.Rounded.SearchOff, stringResource(R.string.search_no_results), stringResource(if (!ui.smart) R.string.search_try_different_smart else R.string.search_try_different)) }
-                        items(results, key = ::resultKey) { r ->
+                        if (results.isEmpty()) item(key = "no-results", contentType = "empty") { EmptyState(Icons.Rounded.SearchOff, stringResource(R.string.search_no_results), stringResource(if (!ui.smart) R.string.search_try_different_smart else R.string.search_try_different)) }
+                        items(results, key = ::resultKey, contentType = { if (it is SearchResult.AssetHit) "asset" else "project" }) { r ->
                             when (r) {
                                 is SearchResult.AssetHit -> AssetResult(r.asset, projectNames[r.asset.projectId], accountId) { vm.onEvent(SearchEvent.Submit); onOpenAsset(r.asset) }
                                 is SearchResult.ProjectHit -> ProjectResult(r.project) { vm.onEvent(SearchEvent.Submit); onOpenProject(r.project) }
                             }
                         }
-                        if (ui.next != null) item(key = "more") {
+                        if (ui.next != null) item(key = "more", contentType = "more") {
                             androidx.compose.runtime.LaunchedEffect(results.size) { vm.onEvent(SearchEvent.LoadMore) }
                             Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                                 androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
@@ -431,12 +434,13 @@ private fun AssetResult(hit: Asset, projectName: String?, accountId: String?, on
 
 @Composable
 private fun ProjectResult(project: Project, onClick: () -> Unit) {
+    val gradient = remember(project.id) { projectGradient(project.id) }
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).pressable(onClick, scaleTo = 0.98f).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
-            Modifier.width(88.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp)).background(projectGradient(project.id)),
+            Modifier.width(88.dp).aspectRatio(16f / 10f).clip(RoundedCornerShape(10.dp)).background(gradient),
             contentAlignment = Alignment.Center,
         ) {
             Text(Format.initials(project.name), style = MaterialTheme.typography.titleMedium)

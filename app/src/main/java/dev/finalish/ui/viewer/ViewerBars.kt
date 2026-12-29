@@ -206,7 +206,10 @@ fun TransportBar(
             selectedMarker = state.selectedCommentId,
             scrubSheet = state.file?.mediaLinks?.scrubSheet,
             timeLabel = timeLabel,
-            onScrubStart = { controller.pause() },
+            onScrubStart = {
+                vm.ensureScrubPrepared()
+                controller.pause()
+            },
             onScrub = { ms, exact -> controller.scrubTo(ms, exact) },
             onMarkerTap = { m -> state.comments.firstOrNull { it.id == m.id }?.let(vm::selectComment) },
             rangeStartMs = composer.rangeStartMs,

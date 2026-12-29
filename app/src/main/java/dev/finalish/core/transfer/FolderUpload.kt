@@ -177,6 +177,7 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
         // Sign-out deletes saved jobs and moves to a new session: a run that WorkManager didn't stop in
         // time must neither queue uploads into the next session nor write its job back. Run as work of
         // the session, so sign-out stops it and waits for it before clearing the transfers.
+        c.transfers.awaitLoaded()
         val session = c.transferManager.session()
         val file = File(folderUploadJobDir(applicationContext), inputData.getString(KEY_JOB) ?: return Result.failure())
         return c.transferManager.sessionWork { run(file, session) }
@@ -226,12 +227,12 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
                 if (!current()) return Result.failure()
                 val folder = job.folders[i]
                 val (versions, plain) = folder.files.partition { it.stackOntoId != null }
-                // One file at a time, checking the session before each: a sign-out landing meanwhile
-                // stops the queuing (a big folder takes a while to list).
-                for (f in plain) {
+                // Batch plain files in chunks to reduce store emissions and disk writes while still
+                // checking the session frequently so a sign-out stops queuing promptly.
+                for (chunk in plain.chunked(UPLOAD_BATCH_SIZE)) {
                     coroutineContext.ensureActive()
                     if (!current()) return Result.failure()
-                    c.transferManager.upload(job.account, job.created[i]!!, folder.name, listOf(Uri.parse(f.uri)), grantUri = treeUri)
+                    c.transferManager.upload(job.account, job.created[i]!!, folder.name, chunk.map { Uri.parse(it.uri) }, grantUri = treeUri)
                 }
                 // A new version goes on its own: stacking applies to single-file uploads.
                 for (f in versions) {
@@ -270,5 +271,6 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
     companion object {
         const val KEY_JOB = "job"
         const val KEY_TITLE = "title"
+        private const val UPLOAD_BATCH_SIZE = 32
     }
 }
