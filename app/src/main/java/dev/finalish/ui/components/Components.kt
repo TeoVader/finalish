@@ -152,10 +152,15 @@ private class PressScaleNode(
 
     private fun animateScale(target: Float) {
         if (!isAttached) return
-        val a = anim ?: if (target == 1f) return else Animatable(1f).also { anim = it }
+        val a = anim ?: if (target == 1f) return else Animatable(1f).also {
+            anim = it
+            invalidateDraw()
+        }
         animJob?.cancel()
         animJob = coroutineScope.launch {
-            a.animateTo(target, Motion.snappy())
+            a.animateTo(target, Motion.snappy()) {
+                if (isAttached) invalidateDraw()
+            }
         }
     }
 
