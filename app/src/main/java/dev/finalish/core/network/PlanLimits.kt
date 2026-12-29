@@ -75,6 +75,12 @@ object PlanLimits {
         }
     }
 
+    /** Clears all per-account plan hints (called on sign-out). */
+    fun clear() {
+        free.clear()
+        _missing.value = emptyMap()
+    }
+
     fun lacks(accountId: String?, feature: String): Boolean = accountId != null && feature in _missing.value[accountId].orEmpty()
 
     fun label(feature: String): String = NAMES[feature] ?: feature.replace('_', ' ')

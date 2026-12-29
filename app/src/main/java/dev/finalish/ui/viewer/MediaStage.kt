@@ -536,7 +536,7 @@ fun PdfStage(
                 target
             }.also {
                 tmp.delete()
-                it.exceptionOrNull()?.let { e -> android.util.Log.w("PdfStage", "PDF download failed: ${e.message}") }
+                it.exceptionOrNull()?.let { e -> dev.finalish.core.util.AppLog.w("PDF download failed: ${e.message}", e) }
             }
         }
     }

@@ -44,7 +44,7 @@ sealed interface LinkTarget {
 object FrameLinks {
     val HOSTS = setOf("next.frame.io", "f.io")
 
-    fun handles(uri: Uri): Boolean = uri.host in HOSTS
+    fun handles(uri: Uri): Boolean = uri.scheme.equals("https", ignoreCase = true) && uri.host in HOSTS
 
     /** The pieces of a next.frame.io path, without touching the network. */
     sealed interface Parsed {
@@ -63,8 +63,9 @@ object FrameLinks {
 
     /** f.io short links answer with a redirect to the full share URL. */
     suspend fun expand(url: String, http: OkHttpClient): String = withContext(Dispatchers.IO) {
-        if (url.toUri().host != "f.io") return@withContext url
-        runCatching {
+        val parsed = url.toUri()
+        if (!parsed.scheme.equals("https", ignoreCase = true) || parsed.host != "f.io") return@withContext url
+        runCatchingCancellable {
             val client = http.newBuilder().followRedirects(false).followSslRedirects(false).build()
             client.newCall(Request.Builder().url(url).head().build()).execute().use { it.header("Location") }
         }.getOrNull()?.takeIf { it.startsWith("https://") } ?: url
@@ -74,8 +75,8 @@ object FrameLinks {
     suspend fun resolve(url: String, account: String, repo: FrameioRepository, http: OkHttpClient, others: List<String> = emptyList()): LinkTarget {
         val full = expand(url, http)
         val uri = full.toUri()
-        if (uri.host != "next.frame.io") return LinkTarget.Browser(url)
-        return runCatching {
+        if (!uri.scheme.equals("https", ignoreCase = true) || uri.host != "next.frame.io") return LinkTarget.Browser(url)
+        return runCatchingCancellable {
             when (val p = parse(uri.pathSegments)) {
                 // A view link can point at a version stack too: the viewer needs to know which.
                 is Parsed.View -> LinkTarget.File(p.assetId, if (repo.isVersionStack(account, p.assetId)) "version_stack" else "file")

@@ -106,6 +106,10 @@ internal data class WatchState(
 class ActivityWatch(private val context: Context) {
     private val file = File(context.filesDir, "watch.json")
     private val lock = Any()
+    private val sessionEpoch = java.util.concurrent.atomic.AtomicInteger()
+
+    internal fun session(): Int = sessionEpoch.get()
+    internal fun isSession(epoch: Int): Boolean = sessionEpoch.get() == epoch
 
     private fun read(): WatchState = synchronized(lock) {
         runCatching { AppJson.decodeFromString(WatchState.serializer(), file.readText()) }.getOrDefault(WatchState())
@@ -178,15 +182,24 @@ class ActivityWatch(private val context: Context) {
 
     /**
      * End of session: forgets the watched files and links, the events and muted projects (watch.json),
-     * and removes the notifications already posted, so the next account sees none of them.
+     * cancels all scheduled background check workers and removes posted notifications, so the next
+     * account sees none of them.
      */
     fun clearAll() {
+        sessionEpoch.incrementAndGet()
         synchronized(lock) {
             file.delete()
             _unread.value = emptyMap()
             _events.value = emptyList()
             _muted.value = emptySet()
         }
+        runCatching {
+            val wm = WorkManager.getInstance(context)
+            wm.cancelUniqueWork(WORK)
+            wm.cancelUniqueWork("$WORK-now")
+            wm.cancelUniqueWork("$WORK-upload")
+        }
+        runCatching { prefs(context).edit(commit = true) { clear() } }
         runCatching { NotificationManagerCompat.from(context).cancelAll() }
     }
 
@@ -194,6 +207,10 @@ class ActivityWatch(private val context: Context) {
     fun recentlyOpened(accountId: String, limit: Int = 8): List<WatchedFile> =
         read().files.filter { it.accountId == accountId }.sortedByDescending { it.touchedAt }.take(limit)
     internal fun update(block: (WatchState) -> WatchState) = synchronized(lock) { write(block(read())) }
+    /** Updates watch state only if [epoch] is still the active session (guards background passes against sign-out). */
+    internal fun updateIfSession(epoch: Int, block: (WatchState) -> WatchState) = synchronized(lock) {
+        if (sessionEpoch.get() == epoch) write(block(read()))
+    }
 
     companion object {
         const val MAX_FILES = 30
@@ -297,9 +314,11 @@ class ActivityCheck(private val context: Context) {
     }
 
     private suspend fun pass() = withContext(Dispatchers.IO) {
+        val epoch = c.activityWatch.session()
         val settings = c.settings.current()
-        if (!settings.notifications || c.auth.state.value !is dev.finalish.core.auth.AuthState.SignedIn) return@withContext
+        if (!settings.notifications || !isSessionActive(epoch)) return@withContext
         val me = runCatchingCancellable { c.repository.me() }.getOrNull()
+        if (!isSessionActive(epoch)) return@withContext
         // While the app is on screen, comments show up live: record them, but don't buzz.
         val foreground = withContext(Dispatchers.Main) {
             ProcessLifecycleOwner.get().lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
@@ -307,8 +326,9 @@ class ActivityCheck(private val context: Context) {
         // Only watch items from the accounts this user can still reach (e.g. after switching Adobe IDs);
         // anything else would just 401 every 15 minutes, so it's dropped.
         val reachable = runCatchingCancellable { c.repository.accounts().map { it.id }.toSet() }.getOrNull()
+        if (!isSessionActive(epoch)) return@withContext
         if (reachable != null) {
-            c.activityWatch.update { s -> s.copy(files = s.files.filter { it.accountId in reachable }, shares = s.shares.filter { it.accountId in reachable }) }
+            c.activityWatch.updateIfSession(epoch) { s -> s.copy(files = s.files.filter { it.accountId in reachable }, shares = s.shares.filter { it.accountId in reachable }) }
         }
         val state = c.activityWatch.snapshot()
         val quiet = { projectId: String -> foreground || projectId in state.muted }
@@ -316,42 +336,52 @@ class ActivityCheck(private val context: Context) {
         backfill = state.events.isEmpty()
 
         for (w in state.files) {
-            if (settings.notifyComments || w.awaitingReady) runCatchingCancellable { checkFile(w, me, quiet, settings.notifyComments, settings.notifyUploads) }
+            if (!isSessionActive(epoch)) return@withContext
+            if (settings.notifyComments || w.awaitingReady) runCatchingCancellable { checkFile(epoch, w, me, quiet, settings.notifyComments, settings.notifyUploads) }
         }
         if (settings.notifyShareViews) {
-            for (s in state.shares) runCatchingCancellable { checkShare(s, me?.id, quiet(s.projectId)) }
+            for (s in state.shares) {
+                if (!isSessionActive(epoch)) return@withContext
+                runCatchingCancellable { checkShare(epoch, s, me?.id, quiet(s.projectId)) }
+            }
         }
     }
+
+    private fun isSessionActive(epoch: Int): Boolean =
+        c.activityWatch.isSession(epoch) && c.auth.state.value is dev.finalish.core.auth.AuthState.SignedIn
 
     private var backfill = false
 
-    private fun record(events: List<ActivityEvent>) {
-        if (events.isEmpty()) return
-        c.activityWatch.update { s -> s.copy(events = events + s.events.filterNot { e -> events.any { it.id == e.id } }) }
+    private fun record(epoch: Int, events: List<ActivityEvent>) {
+        if (events.isEmpty() || !isSessionActive(epoch)) return
+        c.activityWatch.updateIfSession(epoch) { s -> s.copy(events = events + s.events.filterNot { e -> events.any { it.id == e.id } }) }
     }
 
     /** [quietFor] is asked per project, after an upload's project is known (so muting it applies). */
-    private suspend fun checkFile(watched: WatchedFile, me: dev.finalish.core.model.User?, quietFor: (String) -> Boolean, comments: Boolean, uploads: Boolean) {
+    private suspend fun checkFile(epoch: Int, watched: WatchedFile, me: dev.finalish.core.model.User?, quietFor: (String) -> Boolean, comments: Boolean, uploads: Boolean) {
         var w = watched
         if (w.awaitingReady || w.projectId.isBlank()) {
             val f = try {
                 c.api.file(w.accountId, w.fileId).data
             } catch (e: retrofit2.HttpException) {
                 // Deleted before it was processed: stop asking about it every 15 minutes.
-                if (e.code() == 404) c.activityWatch.update { s -> s.copy(files = s.files.filterNot { it.fileId == w.fileId }) }
+                if (e.code() == 404 && isSessionActive(epoch)) {
+                    c.activityWatch.updateIfSession(epoch) { s -> s.copy(files = s.files.filterNot { it.fileId == w.fileId }) }
+                }
                 throw e
             }
+            if (!isSessionActive(epoch)) return
             // Uploads are watched before their project is known: keep it as soon as Frame.io reports it,
             // ready or not, so comments on a file still processing count for (and link to) its project.
             if (f.projectId.isNotBlank() && f.projectId != w.projectId) {
-                c.activityWatch.update { s -> s.copy(files = s.files.map { if (it.fileId == w.fileId) it.copy(projectId = f.projectId) else it }) }
+                c.activityWatch.updateIfSession(epoch) { s -> s.copy(files = s.files.map { if (it.fileId == w.fileId) it.copy(projectId = f.projectId) else it }) }
                 w = w.copy(projectId = f.projectId)
             }
             val ready = f.media.status == null || f.media.status == "transcoded"
             if (w.awaitingReady && ready) {
                 if (uploads) {
-                    record(listOf(ActivityEvent("ready:${w.fileId}", ActivityEvent.Kind.UploadReady, w.accountId, w.projectId, w.name, fileId = w.fileId, at = Instant.now().toString())))
-                    if (!quietFor(w.projectId)) {
+                    record(epoch, listOf(ActivityEvent("ready:${w.fileId}", ActivityEvent.Kind.UploadReady, w.accountId, w.projectId, w.name, fileId = w.fileId, at = Instant.now().toString())))
+                    if (!quietFor(w.projectId) && isSessionActive(epoch)) {
                         val link = Notifier.viewLink(w.projectId, w.fileId)
                         Notifier.post(
                             context, "ready:${w.fileId}",
@@ -364,46 +394,48 @@ class ActivityCheck(private val context: Context) {
                         )
                     }
                 }
-                c.activityWatch.update { s -> s.copy(files = s.files.map { if (it.fileId == w.fileId) it.copy(awaitingReady = false) else it }) }
+                c.activityWatch.updateIfSession(epoch) { s -> s.copy(files = s.files.map { if (it.fileId == w.fileId) it.copy(awaitingReady = false) else it }) }
                 w = w.copy(awaitingReady = false)
             }
         }
         val quiet = quietFor(w.projectId)
-        if (!comments) return
+        if (!comments || !isSessionActive(epoch)) return
         val page = allPages(
             first = { c.api.comments(w.accountId, w.fileId) },
             next = { c.api.comments(w.accountId, w.fileId, after = it) },
         )
+        if (!isSessionActive(epoch)) return
         val all = page + page.flatMap { it.replies }
         val since = ActivityWatch.parse(w.seenUntil)
         val fresh = all.filter { ActivityWatch.parse(it.createdAt).isAfter(since) && it.owner?.id != me?.id }
         val newest = all.mapNotNull { it.createdAt }.maxByOrNull { ActivityWatch.parse(it) }
-        record(eventsFor(w, page, fresh, me?.id))
+        record(epoch, eventsFor(w, page, fresh, me?.id))
         if (backfill) {
             val cutoff = Instant.now().minusMillis(ActivityWatch.MAX_AGE_MS)
             val earlier = all.filter { cm ->
                 val t = ActivityWatch.parse(cm.createdAt)
                 cm.owner?.id != me?.id && t.isAfter(cutoff) && !t.isAfter(since)
             }
-            record(eventsFor(w, page, earlier, me?.id).map { it.copy(read = true) })
+            record(epoch, eventsFor(w, page, earlier, me?.id).map { it.copy(read = true) })
         }
-        if (fresh.isNotEmpty() && !quiet) Notifier.comments(context, w, fresh)
-        if (newest != null && ActivityWatch.parse(newest).isAfter(since)) {
-            c.activityWatch.update { s ->
+        if (fresh.isNotEmpty() && !quiet && isSessionActive(epoch)) Notifier.comments(context, w, fresh)
+        if (newest != null && ActivityWatch.parse(newest).isAfter(since) && isSessionActive(epoch)) {
+            c.activityWatch.updateIfSession(epoch) { s ->
                 s.copy(files = s.files.map { if (it.fileId == w.fileId) it.copy(seenUntil = newest, unread = it.unread + fresh.size) else it })
             }
         }
     }
 
-    private suspend fun checkShare(w: WatchedShare, me: String?, quiet: Boolean) {
+    private suspend fun checkShare(epoch: Int, w: WatchedShare, me: String?, quiet: Boolean) {
         val events = c.api.shareActivities(w.accountId, w.shareId).data
+        if (!isSessionActive(epoch)) return
         val since = ActivityWatch.parse(w.seenUntil)
         val views = events.filter { it.type == "share_viewed" && ActivityWatch.parse(it.insertedAt).isAfter(since) && it.user?.id != me }
         if (views.isNotEmpty()) {
             val who = views.mapNotNull { it.user?.displayName }.distinct()
             val newestView = views.mapNotNull { it.insertedAt }.maxByOrNull { ActivityWatch.parse(it) } ?: Instant.now().toString()
-            record(listOf(ActivityEvent("share:${w.shareId}:$newestView", ActivityEvent.Kind.ShareViewed, w.accountId, w.projectId, w.name, shareId = w.shareId, actors = who, count = views.size, at = newestView)))
-            if (!quiet) {
+            record(epoch, listOf(ActivityEvent("share:${w.shareId}:$newestView", ActivityEvent.Kind.ShareViewed, w.accountId, w.projectId, w.name, shareId = w.shareId, actors = who, count = views.size, at = newestView)))
+            if (!quiet && isSessionActive(epoch)) {
                 val res = context.resources
                 val text = when {
                     who.isEmpty() && views.size == 1 -> context.getString(R.string.core_notify_share_opened_someone)
@@ -415,8 +447,8 @@ class ActivityCheck(private val context: Context) {
             }
         }
         val newest = events.mapNotNull { it.insertedAt }.maxByOrNull { ActivityWatch.parse(it) }
-        if (newest != null && ActivityWatch.parse(newest).isAfter(since)) {
-            c.activityWatch.update { s -> s.copy(shares = s.shares.map { if (it.shareId == w.shareId) it.copy(seenUntil = newest) else it }) }
+        if (newest != null && ActivityWatch.parse(newest).isAfter(since) && isSessionActive(epoch)) {
+            c.activityWatch.updateIfSession(epoch) { s -> s.copy(shares = s.shares.map { if (it.shareId == w.shareId) it.copy(seenUntil = newest) else it }) }
         }
     }
 

@@ -2,8 +2,12 @@ package dev.finalish.core.auth
 
 import android.net.Uri
 import androidx.core.net.toUri
+import dev.finalish.BuildConfig
+import java.io.IOException
 import java.net.InetAddress
+import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.URI
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -17,6 +21,27 @@ import kotlinx.coroutines.withTimeout
  */
 object LoopbackReceiver {
 
+    private const val BACKLOG = 8
+
+    /**
+     * Opens and binds the loopback [ServerSocket] before the browser tab is launched, so a busy
+     * port fails immediately and the listener is already accepting when Adobe redirects back.
+     */
+    fun open(redirectUri: String): ServerSocket {
+        val port = runCatching { URI(redirectUri.trim()).port }.getOrDefault(-1)
+            .takeIf { it in 1024..65535 }
+            ?: throw IOException("Invalid loopback redirect port")
+        val server = ServerSocket()
+        return try {
+            server.reuseAddress = true
+            server.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), port), BACKLOG)
+            server
+        } catch (e: IOException) {
+            runCatching { server.close() }
+            throw IOException("Loopback port $port is already in use", e)
+        }
+    }
+
     /**
      * Waits for the redirect of the sign-in whose authorize URL carried [expectedState]. A request
      * with a code or error but another state (another app on the phone hitting the port) is answered
@@ -24,52 +49,66 @@ object LoopbackReceiver {
      */
     suspend fun awaitRedirect(redirectUri: String, expectedState: String, timeoutMs: Long = 5 * 60_000L): Uri =
         withContext(Dispatchers.IO) {
-            val port = redirectUri.toUri().port.takeIf { it > 0 } ?: 80
-            ServerSocket(port, 1, InetAddress.getByName("127.0.0.1")).use { server ->
-                server.soTimeout = 1_000
-                withTimeout(timeoutMs) {
-                    while (true) {
-                        coroutineContext.ensureActive()
-                        val socket = try {
-                            server.accept()
-                        } catch (_: java.net.SocketTimeoutException) {
-                            continue
-                        }
-                        socket.use { s ->
-                            // Browsers open speculative connections that never send a request, and
-                            // another app could trickle bytes or send huge lines: each connection gets
-                            // a total deadline and bounded lines, so none can hold up the real redirect.
-                            val requestLine = readRequest(s)
-                            val path = requestLine.split(" ").getOrNull(1).orEmpty()
-                            val callback = "http://127.0.0.1:$port$path"
-                            val verdict = classify(requestLine, callback, redirectUri, expectedState)
-                            val ok = verdict == Verdict.ACCEPT
-                            val body = when (verdict) {
-                                Verdict.ACCEPT -> SUCCESS_HTML
-                                Verdict.WRONG_STATE -> "Bad request"
-                                Verdict.NOT_FOUND -> "Not found"
-                            }
-                            val status = when (verdict) {
-                                Verdict.ACCEPT -> "200 OK"
-                                Verdict.WRONG_STATE -> "400 Bad Request"
-                                Verdict.NOT_FOUND -> "404 Not Found"
-                            }
-                            s.getOutputStream().apply {
-                                write(
-                                    ("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
-                                        "Content-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body")
-                                        .toByteArray(),
-                                )
-                                flush()
-                            }
-                            if (ok) return@withTimeout callback.toUri()
-                        }
+            awaitRedirect(open(redirectUri), redirectUri, expectedState, timeoutMs)
+        }
+
+    /** Waits for the redirect on an already bound [server] and always closes it before returning. */
+    suspend fun awaitRedirect(
+        server: ServerSocket,
+        redirectUri: String,
+        expectedState: String,
+        timeoutMs: Long = 5 * 60_000L,
+        returnScheme: String = BuildConfig.APPLICATION_ID,
+    ): Uri = try {
+        withContext(Dispatchers.IO) {
+            val port = server.localPort
+            val successPage = successHtml(returnScheme)
+            server.soTimeout = 1_000
+            withTimeout(timeoutMs) {
+                while (true) {
+                    coroutineContext.ensureActive()
+                    val socket = try {
+                        server.accept()
+                    } catch (_: java.net.SocketTimeoutException) {
+                        continue
                     }
-                    @Suppress("UNREACHABLE_CODE")
-                    error("unreachable")
+                    socket.use { s ->
+                        // Browsers open speculative connections that never send a request, and
+                        // another app could trickle bytes or send huge lines: each connection gets
+                        // a total deadline and bounded lines, so none can hold up the real redirect.
+                        val requestLine = readRequest(s)
+                        val path = requestLine.split(" ").getOrNull(1).orEmpty()
+                        val callback = "http://127.0.0.1:$port$path"
+                        val verdict = classify(requestLine, callback, redirectUri, expectedState)
+                        val ok = verdict == Verdict.ACCEPT
+                        val body = when (verdict) {
+                            Verdict.ACCEPT -> successPage
+                            Verdict.WRONG_STATE -> "Bad request"
+                            Verdict.NOT_FOUND -> "Not found"
+                        }
+                        val status = when (verdict) {
+                            Verdict.ACCEPT -> "200 OK"
+                            Verdict.WRONG_STATE -> "400 Bad Request"
+                            Verdict.NOT_FOUND -> "404 Not Found"
+                        }
+                        s.getOutputStream().apply {
+                            write(
+                                ("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\n" +
+                                    "Content-Length: ${body.toByteArray().size}\r\nConnection: close\r\n\r\n$body")
+                                    .toByteArray(),
+                            )
+                            flush()
+                        }
+                        if (ok) return@withTimeout callback.toUri()
+                    }
                 }
+                @Suppress("UNREACHABLE_CODE")
+                error("unreachable")
             }
         }
+    } finally {
+        runCatching { server.close() }
+    }
 
     /**
      * Reads the request line, then the headers up to the blank line (closing with unread input makes
@@ -89,20 +128,20 @@ object LoopbackReceiver {
                 val b = input.read()
                 if (b == -1) return if (bytes.size() == 0) null else bytes.toString(Charsets.UTF_8.name())
                 if (b == '\n'.code) return bytes.toString(Charsets.UTF_8.name()).removeSuffix("\r")
-                if (bytes.size() >= MAX_LINE_BYTES) throw java.io.IOException("line too long")
+                if (bytes.size() >= MAX_LINE_BYTES) throw IOException("line too long")
                 bytes.write(b)
             }
         }
         val line = try {
             readLine().orEmpty()
-        } catch (_: java.io.IOException) {
+        } catch (_: IOException) {
             return ""
         }
         if (line.isNotEmpty()) {
             try {
                 var headers = 0
                 while (headers++ < MAX_HEADER_LINES && readLine()?.isNotEmpty() == true) Unit
-            } catch (_: java.io.IOException) {
+            } catch (_: IOException) {
                 // Headers cut short, too slow or too long: the request line is still enough.
             }
         }
@@ -128,14 +167,17 @@ object LoopbackReceiver {
         else -> Verdict.ACCEPT
     }
 
-    private val SUCCESS_HTML = """
-        <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>body{background:#0A0A0E;color:#F4F4F8;font-family:sans-serif;display:flex;min-height:100vh;
-        align-items:center;justify-content:center;margin:0;text-align:center}
-        a{display:inline-block;margin-top:24px;padding:14px 28px;border-radius:14px;background:#7C6CFF;
-        color:#fff;text-decoration:none;font-weight:600}</style></head>
-        <body><div><h2>Signed in</h2><p>You can return to Final(ish).</p>
-        <a href="finalish://auth-done">Back to Final(ish)</a></div>
-        <script>setTimeout(function(){location.href='finalish://auth-done'},300)</script></body></html>
-    """.trimIndent()
+    internal fun successHtml(returnScheme: String = BuildConfig.APPLICATION_ID): String {
+        val returnUrl = "$returnScheme://auth-done"
+        return """
+            <!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+            <style>body{background:#0A0A0E;color:#F4F4F8;font-family:sans-serif;display:flex;min-height:100vh;
+            align-items:center;justify-content:center;margin:0;text-align:center}
+            a{display:inline-block;margin-top:24px;padding:14px 28px;border-radius:14px;background:#7C6CFF;
+            color:#fff;text-decoration:none;font-weight:600}</style></head>
+            <body><div><h2>Signed in</h2><p>You can return to Final(ish).</p>
+            <a href="$returnUrl">Back to Final(ish)</a></div>
+            <script>setTimeout(function(){location.href='$returnUrl'},300)</script></body></html>
+        """.trimIndent()
+    }
 }

@@ -97,6 +97,8 @@ sealed interface SharesEvent {
 class SharesViewModel(app: Application, private val repo: FrameioRepository) : AndroidViewModel(app) {
     private val _state = MutableStateFlow<Remote<List<Share>>>(Remote.loading())
     val state: StateFlow<Remote<List<Share>>> = _state.asStateFlow()
+    private val _access = MutableStateFlow(dev.finalish.core.model.FileAccess.Full)
+    val access: StateFlow<dev.finalish.core.model.FileAccess> = _access.asStateFlow()
     private val _messages = messageFlow(capacity = 2)
     val messages = _messages.asSharedFlow()
     private var account = ""
@@ -116,6 +118,8 @@ class SharesViewModel(app: Application, private val repo: FrameioRepository) : A
     private fun bind(a: String, p: String) {
         if (account == a && project == p) return
         account = a; project = p
+        _access.value = repo.cachedFileAccess(a, p) ?: dev.finalish.core.model.FileAccess.Full
+        viewModelScope.launch { _access.value = repo.fileAccess(a, p) }
         refresh()
     }
 
@@ -128,6 +132,7 @@ class SharesViewModel(app: Application, private val repo: FrameioRepository) : A
     }
 
     private fun setEnabled(s: Share, enabled: Boolean) {
+        if (!_access.value.share) return
         _state.update { r -> r.copy(data = r.data?.map { if (it.id == s.id) it.copy(enabled = enabled) else it }) }
         viewModelScope.launch {
             _messages.report { repo.setShareEnabled(account, s, enabled) }
@@ -138,6 +143,7 @@ class SharesViewModel(app: Application, private val repo: FrameioRepository) : A
     private fun replace(s: Share) = _state.update { r -> r.copy(data = r.data?.map { if (it.id == s.id) s else it }) }
 
     private fun delete(s: Share) {
+        if (!_access.value.share) return
         _state.update { r -> r.copy(data = r.data?.filterNot { it.id == s.id }) }
         viewModelScope.launch {
             _messages.report({ getApplication<Application>().getString(R.string.shares_deleted) }) { repo.deleteShare(account, project, s.id) }
@@ -154,6 +160,8 @@ class SharesViewModel(app: Application, private val repo: FrameioRepository) : A
 fun SharesScreen(accountId: String, projectId: String, projectName: String, onBack: () -> Unit, vm: SharesViewModel = viewModel(factory = SharesViewModel.Factory)) {
     LaunchedEffect(accountId, projectId) { vm.onEvent(SharesEvent.Bind(accountId, projectId)) }
     val remote by vm.state.collectAsStateWithLifecycle()
+    val access by vm.access.collectAsStateWithLifecycle()
+    val canShare = access.share
     val context = LocalContext.current
     val res = androidx.compose.ui.platform.LocalResources.current
     val snackbar = rememberMessageSnackbar(vm.messages)
@@ -169,8 +177,8 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
             PullToRefreshBox(remote.loading && remote.data != null, onRefresh = { vm.onEvent(SharesEvent.Refresh) }, Modifier.weight(1f)) {
                 LazyColumn(
                     Modifier.fillMaxSize(),
-                    // Room for the floating "New link" button.
-                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 96.dp),
+                    // Room for the floating "New link" button when the role can manage shares.
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (canShare) 96.dp else 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     item {
@@ -209,7 +217,8 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
                         ) { s ->
                             ShareCard(
                                 s, accountId,
-                                onOpen = { editing = s },
+                                canManage = canShare,
+                                onOpen = { if (canShare) editing = s },
                                 onCopy = { s.shortUrl?.let { copyToClipboard(context, it) } },
                                 onShare = { s.shortUrl?.let { shareText(context, it, s.name) } },
                                 onToggle = { vm.onEvent(SharesEvent.SetEnabled(s, it)) },
@@ -220,16 +229,18 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
                 }
             }
         }
-        dev.finalish.ui.components.PrimaryButton(
-            stringResource(R.string.shares_new_link),
-            onClick = { picking = true },
-            icon = Icons.Rounded.Add,
-            modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
-        )
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 72.dp))
+        if (canShare) {
+            dev.finalish.ui.components.PrimaryButton(
+                stringResource(R.string.shares_new_link),
+                onClick = { picking = true },
+                icon = Icons.Rounded.Add,
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(16.dp),
+            )
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (canShare) 72.dp else 16.dp))
     }
 
-    if (picking) {
+    if (canShare && picking) {
         dev.finalish.ui.browser.AssetPickerSheet(
             accountId = accountId,
             projectId = projectId,
@@ -238,7 +249,7 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
             onDismiss = { picking = false },
         )
     }
-    newLinkAssets?.let { list ->
+    if (canShare) newLinkAssets?.let { list ->
         CreateShareSheet(
             accountId, projectId, list,
             onDismiss = { newLinkAssets = null },
@@ -247,7 +258,7 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
         )
     }
 
-    editing?.let { s ->
+    if (canShare) editing?.let { s ->
         ShareEditorSheet(
             accountId = accountId,
             initial = s,
@@ -259,7 +270,7 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
         )
     }
 
-    confirm?.let { s ->
+    if (canShare) confirm?.let { s ->
         AlertDialog(
             onDismissRequest = { confirm = null },
             containerColor = Palette.Surface2,
@@ -272,7 +283,16 @@ fun SharesScreen(accountId: String, projectId: String, projectName: String, onBa
 }
 
 @Composable
-private fun ShareCard(s: Share, accountId: String, onOpen: () -> Unit, onCopy: () -> Unit, onShare: () -> Unit, onToggle: (Boolean) -> Unit, onDelete: () -> Unit) {
+private fun ShareCard(
+    s: Share,
+    accountId: String,
+    canManage: Boolean,
+    onOpen: () -> Unit,
+    onCopy: () -> Unit,
+    onShare: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onDelete: () -> Unit,
+) {
     var menu by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -280,7 +300,7 @@ private fun ShareCard(s: Share, accountId: String, onOpen: () -> Unit, onCopy: (
             .graphicsLayer { alpha = if (s.enabled) 1f else 0.6f }
             .clip(RoundedCornerShape(22.dp))
             .background(Palette.Surface2)
-            .pressable(onOpen, scaleTo = 0.985f)
+            .then(if (canManage) Modifier.pressable(onOpen, scaleTo = 0.985f) else Modifier)
             .padding(14.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -296,10 +316,12 @@ private fun ShareCard(s: Share, accountId: String, onOpen: () -> Unit, onCopy: (
                     style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, maxLines = 1,
                 )
             }
-            Switch(
-                checked = s.enabled, onCheckedChange = onToggle,
-                colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
-            )
+            if (canManage) {
+                Switch(
+                    checked = s.enabled, onCheckedChange = onToggle,
+                    colors = SwitchDefaults.colors(checkedTrackColor = Palette.Accent, checkedThumbColor = Palette.OnAccent),
+                )
+            }
         }
         Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (!s.enabled) Pill(stringResource(R.string.shares_status_turned_off), Palette.TextSecondary, Palette.Surface3)
@@ -326,18 +348,22 @@ private fun ShareCard(s: Share, accountId: String, onOpen: () -> Unit, onCopy: (
                 )
                 androidx.compose.material3.DropdownMenu(menu, onDismissRequest = { menu = false }, shape = dev.finalish.ui.theme.MenuShape) {
                     androidx.compose.material3.DropdownMenuItem(text = { Text(stringResource(R.string.shares_send)) }, leadingIcon = { Icon(Icons.Rounded.IosShare, null) }, onClick = { menu = false; onShare() })
-                    androidx.compose.material3.DropdownMenuItem(
-                        text = { Text(stringResource(R.string.shares_delete), color = Palette.Red) },
-                        leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Palette.Red) },
-                        onClick = { menu = false; onDelete() },
-                    )
+                    if (canManage) {
+                        androidx.compose.material3.DropdownMenuItem(
+                            text = { Text(stringResource(R.string.shares_delete), color = Palette.Red) },
+                            leadingIcon = { Icon(Icons.Rounded.DeleteOutline, null, tint = Palette.Red) },
+                            onClick = { menu = false; onDelete() },
+                        )
+                    }
                 }
             }
-            Spacer(Modifier.width(6.dp))
-            Text(
-                stringResource(R.string.shares_edit), style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Surface3).pressable(onOpen, scaleTo = 0.94f).padding(horizontal = 12.dp, vertical = 9.dp),
-            )
+            if (canManage) {
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    stringResource(R.string.shares_edit), style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Surface3).pressable(onOpen, scaleTo = 0.94f).padding(horizontal = 12.dp, vertical = 9.dp),
+                )
+            }
             Spacer(Modifier.width(8.dp))
             Row(
                 Modifier.clip(RoundedCornerShape(12.dp)).background(Palette.Text).pressable(onCopy, scaleTo = 0.94f).padding(horizontal = 12.dp, vertical = 9.dp),

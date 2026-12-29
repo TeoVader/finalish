@@ -50,10 +50,14 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         }
     }
 
-    /** Export always needs a fresh online grant, even when an offline copy already exists. */
-    private suspend fun requireDownload(fileId: String): String =
-        repo.fileNow(account, fileId).mediaLinks?.original?.downloadUrl
+    /** Export always needs a fresh online grant and role download access, even when an offline copy exists. */
+    private suspend fun requireDownload(fileId: String): Pair<Asset, String> {
+        if (!state.value.access.download) error(session.str(R.string.viewer_msg_downloads_disabled))
+        val fresh = repo.fileNow(account, fileId)
+        val url = fresh.mediaLinks?.original?.downloadUrl
             ?: error(session.str(R.string.viewer_msg_downloads_disabled))
+        return fresh to url
+    }
 
     private fun saveImage(bitmap: android.graphics.Bitmap, name: String) {
         if (android.os.Build.VERSION.SDK_INT >= 29) {
@@ -171,7 +175,8 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         val f = state.value.file ?: return
         scope.launch {
             runCatching {
-                dev.finalish.core.transfer.saveToDevice(app, repo, account, f)
+                val (fresh, _) = requireDownload(f.id)
+                dev.finalish.core.transfer.saveToDevice(app, repo, account, f, prefetched = fresh)
             }.onSuccess { messages.emit(session.str(R.string.viewer_msg_downloading, f.name)) }
                 .onFailure { messages.emit(it.message ?: it.userMessage()) }
         }
@@ -186,7 +191,7 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         val context = activityContext.applicationContext
         scope.launch {
             runCatching {
-                val downloadUrl = requireDownload(f.id)
+                val (_, downloadUrl) = requireDownload(f.id)
                 val uri = snapshot.offlinePath?.let { File(it) }?.takeIf { it.exists() }?.let {
                     androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", it)
                 } ?: downloadUrl.toUri()
@@ -204,8 +209,7 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         val f = state.value.file ?: return
         scope.launch {
             runCatching {
-                val fresh = repo.fileNow(account, f.id)
-                if (fresh.mediaLinks?.original?.downloadUrl == null) error(session.str(R.string.viewer_msg_downloads_disabled))
+                val (fresh, _) = requireDownload(f.id)
                 transferManager.download(account, fresh)
             }.onSuccess { messages.emit(session.str(R.string.viewer_msg_saving_offline, f.name)) }
                 .onFailure { messages.emit(it.message ?: it.userMessage()) }

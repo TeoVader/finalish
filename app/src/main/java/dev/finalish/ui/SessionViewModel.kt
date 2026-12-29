@@ -54,6 +54,9 @@ class SessionViewModel(app: Application, val container: AppContainer) : AndroidV
                     // A load still running would fill the account back in after sign-out.
                     loadJob?.cancel()
                     _state.value = SessionState()
+                    _incomingUploads.value = emptyList()
+                    incomingSource = null
+                    _deepLink.value = null
                 }
             }
         }
@@ -99,10 +102,17 @@ class SessionViewModel(app: Application, val container: AppContainer) : AndroidV
         private set
 
     fun offerUploads(shared: List<Uri>, source: String? = null) {
-        // Another app could "share" our own private files (file:// paths or our FileProvider):
-        // only accept content it can actually give us.
-        val ownFiles = "${getApplication<Application>().packageName}.files"
-        val uris = shared.filterNot { it.scheme == "file" || it.authority == ownFiles }
+        // Strict allowlist: only accept content:// URIs whose provider does not belong to our own
+        // app (rejecting file://, userinfo@ authority tricks like 0@dev.finalish.files, and any
+        // ContentProvider owned by this package).
+        val app = getApplication<Application>()
+        val pkg = app.packageName
+        val pm = app.packageManager
+        val uris = shared.filter { uri ->
+            isSafeSharedUploadUri(uri, pkg) { authority ->
+                runCatching { pm.resolveContentProvider(authority, 0)?.packageName }.getOrNull()
+            }
+        }
         if (uris.isEmpty()) return
         incomingSource = source
         _incomingUploads.value = uris
@@ -123,4 +133,24 @@ class SessionViewModel(app: Application, val container: AppContainer) : AndroidV
     companion object {
         val Factory = viewModelFactory { initializer { SessionViewModel(application, container) } }
     }
+}
+
+/**
+ * Allowlist check for URIs shared into the app via ACTION_SEND / ACTION_SEND_MULTIPLE.
+ * Accepts only `content://` URIs whose authority (with any `userinfo@` prefix stripped) is
+ * neither our own FileProvider (`$packageName.files`) nor any ContentProvider owned by [packageName].
+ */
+internal fun isSafeSharedUploadUri(
+    uri: Uri,
+    packageName: String,
+    resolveProviderPackage: (String) -> String?,
+): Boolean {
+    if (!uri.scheme.equals("content", ignoreCase = true)) return false
+    val rawAuthority = uri.authority?.takeIf { it.isNotBlank() } ?: return false
+    val cleanAuthority = rawAuthority.substringAfterLast('@')
+    if (cleanAuthority.isBlank()) return false
+    val ownFiles = "$packageName.files"
+    if (cleanAuthority.equals(ownFiles, ignoreCase = true)) return false
+    if (resolveProviderPackage(cleanAuthority)?.equals(packageName, ignoreCase = true) == true) return false
+    return true
 }

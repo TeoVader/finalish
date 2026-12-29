@@ -36,7 +36,14 @@ sealed interface AuthState {
 /** Where the OAuth client configuration comes from. */
 data class ImsConfig(val clientId: String, val redirectUri: String) {
     val isValid: Boolean get() = clientId.isNotBlank() && redirectUri.isNotBlank()
-    val isLoopback: Boolean get() = redirectUri.startsWith("http://127.0.0.1") || redirectUri.startsWith("http://localhost")
+    val isLoopback: Boolean
+        get() {
+            val uri = runCatching { java.net.URI(redirectUri.trim()) }.getOrNull() ?: return false
+            return uri.scheme.equals("http", ignoreCase = true) &&
+                uri.userInfo == null &&
+                uri.host?.lowercase() in setOf("127.0.0.1", "localhost") &&
+                uri.port in 1024..65535
+        }
 
     /** Custom-scheme redirects only work if the scheme was compiled into the manifest. */
     val schemeSupported: Boolean
@@ -190,6 +197,7 @@ class AuthManager(
     private suspend fun exchangeCode(code: String, pending: PendingSignIn) {
         // The previous session's data must be gone before the next account's arrives.
         awaitSessionCleanup()
+        val generation = session
         val body = FormBody.Builder()
             .add("grant_type", "authorization_code")
             .add("client_id", config.clientId)
@@ -197,7 +205,11 @@ class AuthManager(
             .add("code_verifier", pending.verifier)
             .add("redirect_uri", pending.redirectUri)
             .build()
-        saveTokens(postToken(body))
+        val tokens = postToken(body)
+        // A sign-out during the token exchange wins: never write stale tokens after it.
+        refreshMutex.withLock {
+            if (generation == session) saveTokens(tokens)
+        }
     }
 
     suspend fun signInDemo() {

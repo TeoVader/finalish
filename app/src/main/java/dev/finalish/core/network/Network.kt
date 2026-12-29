@@ -81,9 +81,10 @@ private class AuthInterceptor(private val auth: AuthManager) : Interceptor {
     }
 }
 
-private class TokenAuthenticator(private val auth: AuthManager) : Authenticator {
+internal class TokenAuthenticator(private val auth: AuthManager) : Authenticator {
     override fun authenticate(route: Route?, response: Response): Request? {
         if (response.priorResponse != null) return null // already retried once
+        if (!response.request.isHttps) return null
         if (response.request.url.host !in TOKEN_HOSTS) return null
         val stale = response.request.header("Authorization")?.removePrefix("Bearer ")
         val fresh = runBlocking { auth.refresh(stale) } ?: return null

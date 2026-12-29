@@ -151,6 +151,7 @@ class TransferManager(
     fun downloadFolder(accountId: String, folderName: String, items: List<PlannedDownload>, retryOf: String? = null) {
         if (items.isEmpty()) return
         askForNotificationsIfNeeded()
+        val session = session()
         val name = "${UUID.randomUUID()}.json"
         val entryId = retryOf ?: name
         if (retryOf != null) {
@@ -165,11 +166,21 @@ class TransferManager(
             )
         }
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val job = FolderDownloadJob(accountId, folderName, items, allowMetered = settings.current().cellularTransfers, entryId = entryId)
-            File(folderJobDir(context).apply { mkdirs() }, name).writeText(folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
+            val allowMetered = settings.current().cellularTransfers
+            val workConstraints = constraints()
+            fun stillActive() = isSession(session) &&
+                store.deviceDownload(entryId)?.state in setOf(TransferState.Queued, TransferState.Running)
+            if (!stillActive()) return@launch
+            val jobFile = File(folderJobDir(context), name)
+            val job = FolderDownloadJob(accountId, folderName, items, allowMetered = allowMetered, entryId = entryId)
+            writeFolderJobAtomically(jobFile, job)
+            if (!stillActive()) {
+                jobFile.delete()
+                return@launch
+            }
             val req = OneTimeWorkRequestBuilder<FolderDownloadWorker>()
                 .setInputData(workDataOf(FolderDownloadWorker.KEY_JOB to name, FolderDownloadWorker.KEY_TITLE to folderName))
-                .setConstraints(constraints())
+                .setConstraints(workConstraints)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, dev.finalish.core.network.SERVER_ERROR_BACKOFF_S, TimeUnit.SECONDS)
                 .addTag(TAG_DOWNLOAD)
                 .build()
@@ -183,10 +194,11 @@ class TransferManager(
         val d = store.deviceDownload(id) ?: return
         if (d.folder) {
             wm.cancelUniqueWork("fdl:$id")
+            cancelSystemDownloads(context, d.systemIds)
         } else {
             runCatching { context.getSystemService(android.app.DownloadManager::class.java).remove(*d.systemIds.toLongArray()) }
         }
-        store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled) }
+        store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled, systemIds = emptyList()) }
     }
 
     fun cancelDownload(fileId: String) {
@@ -420,12 +432,26 @@ class TransferManager(
     /** No sign-out happened since [session] was taken. */
     internal fun isSession(session: Int): Boolean = sessionEpoch.get() == session
 
+    /** Drops expired presigned part URLs from stored uploads so signed S3 links don't linger on disk. */
+    internal fun pruneExpiredPartUrls(now: Long = System.currentTimeMillis()) {
+        store.uploads.value.forEach { item ->
+            val created = item.partsCreatedAt
+            if (item.partUrls != null && created != null && now - created >= UploadWorker.RESUME_WINDOW_MS) {
+                store.updateUploadIf(
+                    item.id,
+                    mine = { it.partUrls != null && it.partsCreatedAt == created },
+                ) { it.copy(partUrls = null) }
+            }
+        }
+    }
+
     /**
      * After process death, re-starts uploads that show as queued but have no work behind them:
      * ones killed while their shared file was being copied, before any work was enqueued.
      */
     fun reconcileUploads() {
         scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            pruneExpiredPartUrls()
             store.uploads.value
                 .filter { it.state == TransferState.Queued && it.remoteSource == null }
                 .forEach { item ->

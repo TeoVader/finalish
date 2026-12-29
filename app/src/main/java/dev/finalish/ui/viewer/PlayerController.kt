@@ -308,10 +308,17 @@ class PlayerController(context: Context) {
         /**
          * Static files on assets.frame.io are uniquely identified by their path, so the rotating
          * signature is ignored. On-the-fly streams (stream-download.frame.io/manifest/...) share
-         * one path for every file and quality, so they must be keyed by the full URL.
+         * one path for every file and quality, so they are keyed by a SHA-256 digest of the full
+         * URL rather than persisting raw signed URLs in Media3's SQLite cache index.
          */
         fun cacheKey(uri: Uri): String =
-            if (uri.host == "assets.frame.io") "${uri.host}${uri.path}" else uri.toString()
+            if (uri.host == "assets.frame.io") "${uri.host}${uri.path}"
+            else "stream:" + sha256Hex(uri.toString())
+
+        private fun sha256Hex(value: String): String =
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(value.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
     }
 }
 

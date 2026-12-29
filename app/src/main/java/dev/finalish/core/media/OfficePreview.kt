@@ -243,8 +243,11 @@ object OfficePreview {
                     "c" -> {
                         val raw = value.toString()
                         val text = if (type == "s") raw.toIntOrNull()?.let { shared.getOrNull(it) }.orEmpty() else raw
-                        if (row > MAX_ROWS || col >= MAX_COLS) truncated = true
-                        else if (text.isNotEmpty()) rows.getOrPut(row) { mutableMapOf() }[col] = text
+                        if (row !in 1..MAX_ROWS || col !in 0 until MAX_COLS) {
+                            if (row > MAX_ROWS || col >= MAX_COLS) truncated = true
+                        } else if (text.isNotEmpty()) {
+                            rows.getOrPut(row) { mutableMapOf() }[col] = text
+                        }
                     }
                 }
             }
@@ -253,9 +256,13 @@ object OfficePreview {
         return rows.values.map { r -> List(width) { r[it].orEmpty() } } to truncated
     }
 
-    /** "C12" → 2 (A = 0). */
-    private fun columnIndex(ref: String): Int =
-        ref.takeWhile { it.isLetter() }.uppercase().fold(0) { acc, ch -> acc * 26 + (ch - 'A' + 1) } - 1
+    /** "C12" → 2 (A = 0); invalid or missing column returns -1, overly wide columns cap at [MAX_COLS]. */
+    private fun columnIndex(ref: String): Int {
+        val letters = ref.takeWhile { it.isLetter() }.uppercase()
+        if (letters.isEmpty()) return -1
+        if (letters.length > 4) return MAX_COLS
+        return letters.fold(0) { acc, ch -> acc * 26 + (ch - 'A' + 1) } - 1
+    }
 
     /** PowerPoint: a slide's paragraphs, in order. */
     internal fun slideText(xml: String): List<String> {

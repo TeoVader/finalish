@@ -326,8 +326,10 @@ internal class ViewerComments(
             result
                 .onSuccess { created ->
                     failedDrafts.remove(tempId)
-                    replaceComment(tempId) { created.copy(owner = created.owner ?: state.value.me) }
-                    state.update { it.copy(selectedCommentId = created.id) }
+                    if (state.value.file?.id == fileId) {
+                        replaceComment(tempId) { created.copy(owner = created.owner ?: state.value.me) }
+                        state.update { s -> if (s.file?.id == fileId) s.copy(selectedCommentId = created.id) else s }
+                    }
                     if (attachments.isNotEmpty()) uploadAttachments(created.id, attachments)
                 }
                 .onFailure { err ->
@@ -337,19 +339,23 @@ internal class ViewerComments(
                         failedDrafts.remove(tempId)
                         val queued = transferManager.queueOfflineComment(account, fileId, draft)
                         // Becomes the queued comment, so it isn't shown twice and leaves once it's sent.
-                        replaceComment(tempId) { it.copy(id = queued.localId) }
-                        state.update { s -> if (s.selectedCommentId == tempId) s.copy(selectedCommentId = queued.localId) else s }
+                        if (state.value.file?.id == fileId) {
+                            replaceComment(tempId) { it.copy(id = queued.localId) }
+                            state.update { s -> if (s.file?.id == fileId && s.selectedCommentId == tempId) s.copy(selectedCommentId = queued.localId) else s }
+                        }
                         messages.emit(session.str(R.string.viewer_msg_offline_comment_queued))
                     } else {
                         failedDrafts[tempId] = draft to attachments
-                        replaceComment(tempId) { it.copy(pending = false, failed = true) }
+                        if (state.value.file?.id == fileId) {
+                            replaceComment(tempId) { it.copy(pending = false, failed = true) }
+                        }
                         messages.emit(
                             if (err is IOException) session.str(R.string.viewer_msg_offline_comment_retry)
                             else err.userMessage(),
                         )
                     }
                 }
-            persistComments()
+            if (state.value.file?.id == fileId) persistComments()
         }
     }
 

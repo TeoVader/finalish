@@ -68,4 +68,23 @@ class OfficePreviewTest {
         val rels = """<Relationships><Relationship Id="rId1" Target="worksheets/missing.xml"/></Relationships>"""
         assertEquals("xl/worksheets/sheet2.xml", OfficePreview.firstSheetPath("rId1", rels, entries))
     }
+
+    @Test fun cellsIgnoreOutOfBoundsRowsAndColumns() {
+        val xml = """
+            <worksheet><sheetData>
+                <row r="0"><c r="A0"><v>badRow0</v></c></row>
+                <row r="-5"><c r="A1"><v>badNegRow</v></c></row>
+                <row r="1">
+                    <c><v>missingRef</v></c>
+                    <c r="123"><v>noColLetters</v></c>
+                    <c r="A1"><v>good</v></c>
+                    <c r="ZZZZZZ1"><v>hugeCol</v></c>
+                </row>
+                <row r="301"><c r="A301"><v>tooFar</v></c></row>
+            </sheetData></worksheet>
+        """.trimIndent()
+        val (rows, truncated) = OfficePreview.cells(xml, emptyList())
+        assertEquals(listOf(listOf("good")), rows)
+        assertTrue(truncated)
+    }
 }

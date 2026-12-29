@@ -73,4 +73,69 @@ class SignOutCleanupTest {
         assertTrue(ran)
         assertNull(store().get("cleanup_pending"))
     }
+
+    @Test fun `isLoopback requires http, exact loopback host and unprivileged port`() {
+        assertTrue(ImsConfig("cid", "http://127.0.0.1:8765/callback").isLoopback)
+        assertTrue(ImsConfig("cid", "http://localhost:8765/callback").isLoopback)
+        assertTrue(ImsConfig("cid", "HTTP://LOCALHOST:65535/callback").isLoopback)
+
+        org.junit.Assert.assertFalse(ImsConfig("cid", "http://127.0.0.1.evil.com:8765/callback").isLoopback)
+        org.junit.Assert.assertFalse(ImsConfig("cid", "http://localhost.evil.com:8765/callback").isLoopback)
+        org.junit.Assert.assertFalse(ImsConfig("cid", "http://127.0.0.1:80/callback").isLoopback)
+        org.junit.Assert.assertFalse(ImsConfig("cid", "http://127.0.0.1/callback").isLoopback)
+        org.junit.Assert.assertFalse(ImsConfig("cid", "https://127.0.0.1:8765/callback").isLoopback)
+        org.junit.Assert.assertFalse(ImsConfig("cid", "http://user@127.0.0.1:8765/callback").isLoopback)
+    }
+
+    @Test fun `sign-out helpers clear plan limits, remembered frame plan, activity session and expired upload partUrls`(): Unit = runBlocking {
+        // PlanLimits & FramePlan
+        dev.finalish.core.network.PlanLimits.seed("acc-free", 2_000_000_000L)
+        assertTrue(dev.finalish.core.network.PlanLimits.isFreeAccount("acc-free"))
+        assertTrue(dev.finalish.core.network.PlanLimits.lacks("acc-free", "watermark"))
+        dev.finalish.core.feedback.FramePlan.remember(app, dev.finalish.core.feedback.FramePlan.Pro)
+        assertEquals(dev.finalish.core.feedback.FramePlan.Pro, dev.finalish.core.feedback.FramePlan.remembered(app, "acc-free"))
+
+        dev.finalish.core.network.PlanLimits.clear()
+        dev.finalish.core.feedback.FramePlan.clear(app)
+        org.junit.Assert.assertFalse(dev.finalish.core.network.PlanLimits.isFreeAccount("acc-free"))
+        org.junit.Assert.assertFalse(dev.finalish.core.network.PlanLimits.lacks("acc-free", "watermark"))
+        assertEquals(dev.finalish.core.feedback.FramePlan.Unknown, dev.finalish.core.feedback.FramePlan.remembered(app, "acc-free"))
+
+        // ActivityWatch session epoch fence
+        val watch = dev.finalish.core.notify.ActivityWatch(app)
+        val epoch = watch.session()
+        watch.watchFile("acc", "proj", "f1", "clip.mp4", null)
+        watch.clearAll()
+        org.junit.Assert.assertFalse(watch.isSession(epoch))
+        watch.updateIfSession(epoch) { s ->
+            s.copy(files = listOf(dev.finalish.core.notify.WatchedFile("stale", "acc", "proj", "stale.mp4")))
+        }
+        assertTrue(watch.snapshot().files.isEmpty())
+
+        // TransferManager.pruneExpiredPartUrls clears expired presigned URLs only
+        val root = java.io.File(app.cacheDir, "prune-test-${System.nanoTime()}").apply { mkdirs() }
+        val transferStore = dev.finalish.core.transfer.TransferStore(root)
+        val now = 100_000_000L
+        val parts = listOf(dev.finalish.core.model.UploadUrl(url = "https://s3.invalid/p1?sig=1", size = 100L))
+        transferStore.addUpload(
+            dev.finalish.core.transfer.UploadItem(
+                id = "expired", accountId = "a", folderId = "f", uri = "content://x/1", name = "a.mp4",
+                mimeType = "video/mp4", totalBytes = 100, partUrls = parts,
+                partsCreatedAt = now - dev.finalish.core.transfer.UploadWorker.RESUME_WINDOW_MS - 1,
+            ),
+        )
+        transferStore.addUpload(
+            dev.finalish.core.transfer.UploadItem(
+                id = "fresh", accountId = "a", folderId = "f", uri = "content://x/2", name = "b.mp4",
+                mimeType = "video/mp4", totalBytes = 100, partUrls = parts,
+                partsCreatedAt = now - 60_000L,
+            ),
+        )
+        val settings = dev.finalish.core.data.SettingsStore(app, scope)
+        val tm = dev.finalish.core.transfer.TransferManager(app, transferStore, settings, scope)
+        tm.pruneExpiredPartUrls(now)
+        assertNull(transferStore.upload("expired")?.partUrls)
+        assertEquals(parts, transferStore.upload("fresh")?.partUrls)
+        root.deleteRecursively()
+    }
 }

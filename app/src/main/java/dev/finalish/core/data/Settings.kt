@@ -155,45 +155,48 @@ class SettingsStore(private val context: Context, scope: CoroutineScope) {
     suspend fun current(): AppSettings = context.dataStore.data.first().toSettings()
 
     fun update(block: (AppSettings) -> AppSettings) {
-        launchScope.launch {
-            context.dataStore.edit { prefs ->
-                val next = block(prefs.toSettings())
-                next.accountId?.let { prefs[K_ACCOUNT] = it } ?: prefs.remove(K_ACCOUNT)
-                prefs[K_QUALITY] = next.quality.name
-                prefs[K_LAYOUT] = next.layout.name
-                prefs[K_SORT] = next.sort.name
-                prefs[K_CELL] = next.cellularTransfers
-                prefs[K_LOOP] = next.loopPlayback
-                prefs[K_TIME] = next.timeFormat.name
-                prefs[K_AUTOPLAY] = next.autoplay
-                prefs[K_PAUSE_ON_COMMENT] = next.pauseOnComment
-                prefs[K_PIP] = next.pictureInPicture
-                prefs[K_SCRUB_CELLULAR] = next.scrubOnMobileData
-                prefs[K_NOTIFY] = next.notifications
-                prefs[K_SHAKE] = next.shakeToReport
-                prefs[K_NOTIFY_COMMENTS] = next.notifyComments
-                prefs[K_NOTIFY_UPLOADS] = next.notifyUploads
-                prefs[K_NOTIFY_SHARES] = next.notifyShareViews
-                prefs[K_CARD_SIZE] = next.cardSize.name
-                prefs[K_CARD_ASPECT] = next.cardAspect.name
-                prefs[K_THUMB_FIT] = next.thumbFit
-                prefs[K_TITLE_LINES] = next.titleLines.toString()
-                prefs[K_CARD_INFO] = next.showCardInfo
-                prefs[K_PROJECTS_LARGE] = next.projectsLarge
-                prefs[K_GROUP] = next.groupSections
-                next.sortField?.let { prefs[K_SORT_FIELD] = it } ?: prefs.remove(K_SORT_FIELD)
-                prefs[K_SORT_REVERSED] = next.sortReversed
-                prefs[K_CARD_FIELDS] = next.cardFields.joinToString("\n")
-                prefs[K_FLATTEN] = next.flattenFolders
-                prefs[K_ACCENT] = next.accent
-                prefs[K_MATCH_ICON] = next.matchIcon
-                prefs[K_DYNAMIC] = next.dynamicAccent
-                prefs[K_BLACK] = next.pureBlack
-                prefs[K_INTRO] = next.introSeen
-                prefs[K_PERMS] = next.permissionsAsked
-                next.lastUpload?.let { prefs[K_LAST_UPLOAD] = settingsJson.encodeToString(UploadDestination.serializer(), it) }
-                    ?: prefs.remove(K_LAST_UPLOAD)
-            }
+        launchScope.launch { updateNow(block) }
+    }
+
+    /** Applies [transform] and suspends until DataStore has persisted the change. */
+    suspend fun updateNow(transform: (AppSettings) -> AppSettings) {
+        context.dataStore.edit { prefs ->
+            val next = transform(prefs.toSettings())
+            next.accountId?.let { prefs[K_ACCOUNT] = it } ?: prefs.remove(K_ACCOUNT)
+            prefs[K_QUALITY] = next.quality.name
+            prefs[K_LAYOUT] = next.layout.name
+            prefs[K_SORT] = next.sort.name
+            prefs[K_CELL] = next.cellularTransfers
+            prefs[K_LOOP] = next.loopPlayback
+            prefs[K_TIME] = next.timeFormat.name
+            prefs[K_AUTOPLAY] = next.autoplay
+            prefs[K_PAUSE_ON_COMMENT] = next.pauseOnComment
+            prefs[K_PIP] = next.pictureInPicture
+            prefs[K_SCRUB_CELLULAR] = next.scrubOnMobileData
+            prefs[K_NOTIFY] = next.notifications
+            prefs[K_SHAKE] = next.shakeToReport
+            prefs[K_NOTIFY_COMMENTS] = next.notifyComments
+            prefs[K_NOTIFY_UPLOADS] = next.notifyUploads
+            prefs[K_NOTIFY_SHARES] = next.notifyShareViews
+            prefs[K_CARD_SIZE] = next.cardSize.name
+            prefs[K_CARD_ASPECT] = next.cardAspect.name
+            prefs[K_THUMB_FIT] = next.thumbFit
+            prefs[K_TITLE_LINES] = next.titleLines.toString()
+            prefs[K_CARD_INFO] = next.showCardInfo
+            prefs[K_PROJECTS_LARGE] = next.projectsLarge
+            prefs[K_GROUP] = next.groupSections
+            next.sortField?.let { prefs[K_SORT_FIELD] = it } ?: prefs.remove(K_SORT_FIELD)
+            prefs[K_SORT_REVERSED] = next.sortReversed
+            prefs[K_CARD_FIELDS] = next.cardFields.joinToString("\n")
+            prefs[K_FLATTEN] = next.flattenFolders
+            prefs[K_ACCENT] = next.accent
+            prefs[K_MATCH_ICON] = next.matchIcon
+            prefs[K_DYNAMIC] = next.dynamicAccent
+            prefs[K_BLACK] = next.pureBlack
+            prefs[K_INTRO] = next.introSeen
+            prefs[K_PERMS] = next.permissionsAsked
+            next.lastUpload?.let { prefs[K_LAST_UPLOAD] = settingsJson.encodeToString(UploadDestination.serializer(), it) }
+                ?: prefs.remove(K_LAST_UPLOAD)
         }
     }
 

@@ -29,4 +29,11 @@ class TransientTest {
         assertFalse(http(404).isTransient())
         assertFalse(IllegalStateException("bug").isTransient())
     }
+
+    @Test fun `missing files and full disk are not transient`() {
+        assertFalse(java.io.FileNotFoundException("Source gone").isTransient())
+        assertFalse(IOException("Wrapped", java.io.FileNotFoundException("Gone")).isTransient())
+        assertFalse(IOException("write failed: ENOSPC (No space left on device)").isTransient())
+        assertFalse(IOException("No space left").isTransient())
+    }
 }
