@@ -37,17 +37,18 @@ die() { echo "error: $*" >&2; exit 1; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --repo) REPO="$2"; shift 2 ;;
-    --months) MONTHS="$2"; shift 2 ;;
-    --before) BEFORE="$2"; shift 2 ;;
-    --issue) REQUESTED_ISSUES+=("$2"); shift 2 ;;
-    --folder) REQUESTED_FOLDERS+=("${2%/}"); shift 2 ;;
+    --repo) [ $# -ge 2 ] || die "missing value for $1"; REPO="$2"; shift 2 ;;
+    --months) [ $# -ge 2 ] || die "missing value for $1"; MONTHS="$2"; shift 2 ;;
+    --before) [ $# -ge 2 ] || die "missing value for $1"; BEFORE="$2"; shift 2 ;;
+    --issue) [ $# -ge 2 ] || die "missing value for $1"; REQUESTED_ISSUES+=("$2"); shift 2 ;;
+    --folder) [ $# -ge 2 ] || die "missing value for $1"; REQUESTED_FOLDERS+=("${2%/}"); shift 2 ;;
     --apply) APPLY=1; shift ;;
     -h|--help) awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) die "unknown option $1 (see --help)" ;;
   esac
 done
 
+[[ "$REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] && [[ ! "$REPO" =~ (^|/)\.{1,2}(/|$) ]] || die "--repo must be owner/name: $REPO"
 [[ "$MONTHS" =~ ^[0-9]+$ ]] || die "--months takes a number"
 for n in "${REQUESTED_ISSUES[@]}"; do [[ "$n" =~ ^[0-9]+$ ]] || die "--issue takes a number"; done
 for f in "${REQUESTED_FOLDERS[@]}"; do [[ "$f" =~ ^${FOLDER_RE}$ ]] || die "not a report folder: $f"; done
@@ -67,11 +68,37 @@ trap 'rm -rf "$WORK"' EXIT
 echo "Repository: $REPO, branch: $BRANCH"
 echo "Cutoff: in-app reports closed before $BEFORE (and unreferenced folders uploaded before it)"
 
-# number <TAB> state <TAB> closedAt <TAB> space-separated folders linked from the body
+# number <TAB> state <TAB> closedAt <TAB> space-separated folders linked from relay-managed sections
 #   <TAB> 1 if the in-app reporter created the issue, else 0
+# Scan only the relay-managed attachment sections (### Screenshots and ### Attachments, before the
+# fenced sections that follow) so untrusted text in the description or logs cannot pin or forge
+# folder links (see issueBody() in relay/src/worker.js).
+JQ_FILTER='
+def attachment_sections:
+  gsub("\r"; "")
+  | split("\n")
+  | reduce .[] as $raw ({sec: "", stop: false, lines: []};
+      ($raw | sub("[ \t]+$"; "")) as $l |
+      if .stop then .
+      elif $l == "### Screenshots" or $l == "### Attachments" then .sec = $l
+      elif ($l == "### Attachments not stored" or $l == "### Recent screens" or $l == "### Device and app" or $l == "### Log excerpt") then .sec = "" | .stop = true
+      elif ($l | test("^### ")) then .sec = ""
+      elif .sec == "### Screenshots" or .sec == "### Attachments" then .lines += [$l]
+      else .
+      end
+    )
+  | .lines | join("\n");
+.[] | [
+  .number,
+  .state,
+  (.closedAt // ""),
+  ([(.body // "" | attachment_sections) | scan("'"${FOLDER_RE}"'")] | unique | join(" ")),
+  (if (.body // "" | test("'"${APP_MARKER_RE}"'")) then 1 else 0 end)
+] | @tsv
+'
 gh issue list --repo "$REPO" --state all --limit 100000 \
   --json number,state,closedAt,body \
-  --jq ".[] | [.number, .state, (.closedAt // \"\"), ([.body // \"\" | scan(\"${FOLDER_RE}\")] | unique | join(\" \")), (if (.body // \"\" | test(\"${APP_MARKER_RE}\")) then 1 else 0 end)] | @tsv" \
+  --jq "$JQ_FILTER" \
   > "$WORK/issues.tsv"
 [ "$(wc -l < "$WORK/issues.tsv")" -lt 100000 ] || die "issue list hit --limit 100000; refusing to guess which folders are orphaned"
 
@@ -92,7 +119,7 @@ done
 # Every folder that ever existed on the branch, from its full history (not only the current tree).
 gh repo clone "$REPO" "$WORK/assets" -- --quiet --single-branch --branch "$BRANCH" --no-tags \
   || die "could not clone $BRANCH of $REPO"
-git -C "$WORK/assets" log --format= --name-only HEAD -- reports/ \
+git -C "$WORK/assets" -c core.quotePath=false log --format= --name-only HEAD -- reports/ \
   | grep -oE "^${FOLDER_RE}" | sort -u > "$WORK/history-folders.txt" || true
 
 # Folders still linked from an issue that stays.

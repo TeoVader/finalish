@@ -1,5 +1,5 @@
-# Runs tests and builds the debug APK on pushes to main and pull requests; tags and manual runs also
-# build the signed release, the only builds that get the signing key.
+# Runs tests and builds the debug APK on pushes to main and pull requests; tags and manual runs on
+# main also build the signed release, the only builds that get the signing key.
 # Works on GitHub Actions and on Forgejo/Gitea Actions (use a runner image that has Docker, e.g. catthehacker/ubuntu:act-latest).
 name: Android
 
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       HAS_KEY: ${{ secrets.KEYSTORE_BASE64 != '' }}
-      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}
+      RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -83,8 +83,8 @@ jobs:
           FINALISH_REPORTRELAY: ${{ vars.FINALISH_REPORTRELAY }}
         run: ./gradlew --no-daemon assembleDebug
 
-      # The release key and its passwords reach only tag and manual release builds, never pull
-      # requests or pushes to main, in the steps below.
+      # The release key and its passwords reach only tag and manual release builds on main, never
+      # pull requests, pushes to main or manual runs on other branches, in the steps below.
       - name: Decode signing key
         if: env.HAS_KEY == 'true' && env.RELEASE == 'true'
         env:

@@ -18,9 +18,9 @@
  *   per client IP (IPv6 by /64), so a fresh install id alone does not reset it;
  * - a daily cap across all installations;
  * - optionally, Cloudflare's rate limiter per client IP on /challenge and /report;
- * - attachments up to 10 MB each and 20 MB per report, counted while the body streams in (whatever
- *   Content-Length says); the report JSON must come first and its ticket and proof of work are
- *   checked before the relay reads any attachment.
+ * - attachments up to 10 files, 10 MB each and 20 MB per report, counted while the body streams in
+ *   (whatever Content-Length says); the report JSON must come first and its ticket and proof of
+ *   work are checked before the relay reads any attachment.
  * Used tickets, counters and the daily total live in one Durable Object (`Meter`), so checking and
  * recording them is atomic: the same ticket sent twice in parallel opens one issue, not two.
  *
@@ -35,6 +35,7 @@
 import { DurableObject } from 'cloudflare:workers';
 
 const ASSETS_BRANCH = 'feedback-assets';
+const MAX_FILES = 10;
 const MAX_FILE = 10 * 1024 * 1024;
 const MAX_TOTAL = 20 * 1024 * 1024;
 const MAX_FORM = MAX_TOTAL + 1024 * 1024; // the report JSON and multipart overhead on top
@@ -206,6 +207,7 @@ function collectFiles(form) {
     if (field === 'report' || typeof value === 'string') continue;
     const type = value.type || 'application/octet-stream';
     if (!/^(image\/(png|jpeg|webp|gif)|video\/(mp4|webm|3gpp|quicktime)|text\/plain)$/.test(type)) continue;
+    if (out.length >= MAX_FILES) throw new HttpError(413, 'too many files');
     if (value.size > MAX_FILE) throw new HttpError(413, `${field} too large`);
     total += value.size;
     if (total > MAX_TOTAL) throw new HttpError(413, 'too large');
@@ -608,7 +610,10 @@ const nowSeconds = () => Math.floor(Date.now() / 1000);
 const validInstallId = (v) => typeof v === 'string' && /^[0-9a-f-]{16,64}$/i.test(v);
 const hex = (bytes) => [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
 const randomHex = (n) => hex(crypto.getRandomValues(new Uint8Array(n)));
-const safeName = (n) => n.replace(/[^A-Za-z0-9._-]/g, '_').slice(-80) || 'file';
+export function safeName(n) {
+  const clean = String(n ?? '').replace(/[^A-Za-z0-9._-]/g, '_').slice(-80).replace(/^\.+/, '');
+  return !clean || clean === '.' || clean === '..' ? 'file' : clean;
+}
 const encodePath = (p) => p.split('/').map(encodeURIComponent).join('/');
 const formatSize = (b) => (b >= 1048576 ? `${(b / 1048576).toFixed(1)} MB` : `${Math.ceil(b / 1024)} KB`);
 

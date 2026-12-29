@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import worker, { Meter, fenced, ipPrefix, issueBody, issueTitle, powOk, leadingZeroBits, sanitizeReport, verify } from '../src/worker.js';
+import worker, { Meter, fenced, ipPrefix, issueBody, issueTitle, powOk, leadingZeroBits, safeName, sanitizeReport, verify } from '../src/worker.js';
 
 /** A Durable Object's `ctx.storage.sql`, on Node's SQLite. */
 function sqlStorage() {
@@ -504,5 +504,80 @@ test('a branch moved by another report is retried once', async () => {
     const res = await sendReport(e, reportForm(t, await solve(t.seed, t.bits)));
     assert.equal(res.status, 201);
     assert.doesNotMatch(calls.find((c) => c.url.endsWith('/issues')).body.body, /not stored/);
+  });
+});
+
+test('more than 10 attachments are refused with 413 without spending the ticket', async () => {
+  const e = env();
+  const calls = mockGitHub();
+  const t = await ticketFor(e);
+  await later(10_000, async () => {
+    const nonce = await solve(t.seed, t.bits);
+    const form = new FormData();
+    form.set('report', JSON.stringify({
+      installId: INSTALL, ticket: t.ticket, powNonce: nonce, kind: 'bug', title: 'Too many files',
+    }));
+    for (let i = 0; i < 11; i++) {
+      form.append(`attachment-${i}`, new Blob([new Uint8Array([1])], { type: 'image/png' }), `f${i}.png`);
+    }
+    const res = await sendReport(e, form);
+    assert.equal(res.status, 413);
+    assert.deepEqual(await res.json(), { error: 'too many files' });
+    assert.equal(calls.length, 0);
+    // Ticket was not spent: a valid report with the same ticket still goes through.
+    const ok = await sendReport(e, reportForm(t, nonce));
+    assert.equal(ok.status, 201);
+  });
+});
+
+test('10 attachments within the total size limit are accepted', async () => {
+  const e = env();
+  const calls = mockGitHub();
+  const t = await ticketFor(e);
+  await later(10_000, async () => {
+    const form = new FormData();
+    form.set('report', JSON.stringify({
+      installId: INSTALL, ticket: t.ticket, powNonce: await solve(t.seed, t.bits), kind: 'bug', title: 'Ten files',
+    }));
+    for (let i = 0; i < 10; i++) {
+      form.append(`attachment-${i}`, new Blob([new Uint8Array([i])], { type: 'image/png' }), `f${i}.png`);
+    }
+    const res = await sendReport(e, form);
+    assert.equal(res.status, 201);
+    assert.equal(calls.filter((c) => c.method === 'PUT').length, 10);
+  });
+});
+
+test('safeName strips leading dots and never produces dot segments or traversal', async () => {
+  assert.equal(safeName('..'), 'file');
+  assert.equal(safeName('.'), 'file');
+  assert.equal(safeName('...'), 'file');
+  assert.equal(safeName('...secret'), 'secret');
+  assert.equal(safeName('..hidden.png'), 'hidden.png');
+  assert.equal(safeName('../etc/passwd'), '_etc_passwd');
+  assert.equal(safeName(`x${'.'.repeat(80)}`), 'file');
+  assert.equal(safeName(''), 'file');
+
+  const e = env();
+  const calls = mockGitHub();
+  const t = await ticketFor(e);
+  await later(10_000, async () => {
+    const form = new FormData();
+    form.set('report', JSON.stringify({
+      installId: INSTALL, ticket: t.ticket, powNonce: await solve(t.seed, t.bits), kind: 'bug', title: 'Dot names',
+    }));
+    form.append('attachment-0', new Blob([new Uint8Array([1])], { type: 'image/png' }), '..');
+    form.append('attachment-1', new Blob([new Uint8Array([2])], { type: 'image/png' }), '.');
+    form.append('attachment-2', new Blob([new Uint8Array([3])], { type: 'image/png' }), '...secret');
+    form.append('attachment-3', new Blob([new Uint8Array([4])], { type: 'image/png' }), '..hidden.png');
+    const res = await sendReport(e, form);
+    assert.equal(res.status, 201);
+    const putUrls = calls.filter((c) => c.method === 'PUT').map((c) => c.url);
+    const segments = putUrls.map((u) => u.split('/').pop());
+    assert.deepEqual(segments, ['file', 'file-2', 'secret', 'hidden.png']);
+    for (const u of putUrls) {
+      assert.doesNotMatch(u, /\/\.{1,2}(\/|$)/);
+      assert.match(u, /\/contents\/reports\/\d{4}-\d{2}-\d{2}-[0-9a-f]+\/(file|file-2|secret|hidden\.png)$/);
+    }
   });
 });
