@@ -1002,7 +1002,7 @@ fun CommentComposer(
                 )
                 Spacer(Modifier.width(4.dp))
             }
-            val canSend = (composer.text.isNotBlank() || composer.shapes.isNotEmpty() || composer.attachments.isNotEmpty() || !composer.editing?.attachments.isNullOrEmpty()) && !composer.sending
+            val canSend = composer.text.isNotBlank() && !composer.sending
             val sendScale by animateFloatAsState(if (canSend) 1f else 0.86f, label = "send")
             Box(
                 Modifier

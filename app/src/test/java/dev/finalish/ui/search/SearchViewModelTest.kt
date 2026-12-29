@@ -127,4 +127,57 @@ class SearchViewModelTest : ViewModelTest() {
         vm.onEvent(SearchEvent.SetProject("p2"))
         assertEquals(listOf("f1", "f3"), vm.ui.value.filteredResults?.map { (it as dev.finalish.core.data.SearchResult.AssetHit).asset.id })
     }
+
+    @Test fun `changing query clears stale pagination cursor immediately before debounce fires`() {
+        frameio.on(
+            "POST accounts/acc1/search",
+            """{"data":[${hit("f1", "clip.mov")}],"links":{"next":"/v4/accounts/acc1/search?after=old_cur"}}""",
+        )
+        vm.onEvent(SearchEvent.SetAccount("acc1"))
+        vm.onEvent(SearchEvent.SetQuery("clip"))
+        vm.onEvent(SearchEvent.Submit)
+        awaitValue(vm.ui) { it.next == "old_cur" }
+
+        // Typing a new query must immediately invalidate `next` before the 350ms debounce elapses.
+        vm.onEvent(SearchEvent.SetQuery("drone"))
+        assertNull(vm.ui.value.next)
+        val callsBefore = frameio.calls.size
+        vm.onEvent(SearchEvent.LoadMore)
+        assertEquals(callsBefore, frameio.calls.size)
+    }
+
+    @Test fun `AutoLoadMore caps consecutive pages when client-side filters are active and manual LoadMore resumes`() {
+        var pageNum = 0
+        frameio.duringCall = { route ->
+            if (route == "POST accounts/acc1/search") {
+                val n = ++pageNum
+                frameio.on(
+                    "POST accounts/acc1/search",
+                    """{"data":[{"type":"file_result","result":{"id":"f$n","type":"file","name":"still$n.jpg","media_type":"image/jpeg","project_id":"p1"}}],"links":{"next":"/v4/accounts/acc1/search?after=c$n"}}""",
+                )
+            }
+        }
+        vm.onEvent(SearchEvent.SetAccount("acc1"))
+        vm.onEvent(SearchEvent.SetQuery("still"))
+        vm.onEvent(SearchEvent.Submit)
+        awaitValue(vm.ui) { it.results?.size == 1 && it.next == "c1" }
+
+        // Active client-side filter yields 0 matching hits on every page.
+        vm.onEvent(SearchEvent.SetMediaKind(dev.finalish.core.model.MediaKind.Video))
+        repeat(3) { step ->
+            vm.onEvent(SearchEvent.AutoLoadMore)
+            awaitValue(vm.ui) { it.autoLoadPages == step + 1 && !it.loadingMore }
+        }
+        assertTrue(vm.ui.value.autoLoadCapped)
+        val callsAtCap = frameio.calls.size
+
+        // A 4th automatic trigger is ignored.
+        vm.onEvent(SearchEvent.AutoLoadMore)
+        assertEquals(callsAtCap, frameio.calls.size)
+
+        // Manual LoadMore explicitly continues and resets the auto-load counter.
+        vm.onEvent(SearchEvent.LoadMore)
+        awaitValue(vm.ui) { it.results?.size == 5 && !it.loadingMore }
+        assertEquals(0, vm.ui.value.autoLoadPages)
+    }
 }

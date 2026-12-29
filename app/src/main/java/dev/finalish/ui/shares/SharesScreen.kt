@@ -190,7 +190,7 @@ fun SharesScreen(
             editing = found
             initialOpened = true
         } else if (!remote.loading) {
-            runCatching { dev.finalish.FinalishApp.container(context).repository.share(accountId, initialShareId) }
+            dev.finalish.core.util.runCatchingCancellable { dev.finalish.FinalishApp.container(context).repository.share(accountId, initialShareId) }
                 .onSuccess { editing = it; initialOpened = true }
                 .onFailure { initialOpened = true }
         }

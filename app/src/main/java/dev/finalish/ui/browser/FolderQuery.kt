@@ -13,6 +13,7 @@ import dev.finalish.ui.viewer.prettyValue
 import dev.finalish.ui.viewer.userIds
 import java.time.Instant
 import java.time.LocalDate
+import java.time.OffsetDateTime
 import java.time.ZoneOffset
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonObject
@@ -162,7 +163,8 @@ fun Asset.fieldText(
         }
     }
 
-private fun Asset.fieldNumber(name: String): Double? = field(name)?.let { it.doubleValue ?: it.intValue?.toDouble() }
+private fun Asset.fieldNumber(name: String): Double? =
+    field(name)?.let { it.doubleValue ?: it.intValue?.toDouble() }?.takeIf { it.isFinite() }
 
 private fun Asset.fieldDateInstant(name: String): Instant? =
     field(name)?.takeIf { it.fieldType == "date" }?.textValue?.let(::parseDateInstant)
@@ -170,27 +172,31 @@ private fun Asset.fieldDateInstant(name: String): Instant? =
 private fun Asset.isFieldEmpty(name: String): Boolean =
     if (name == NAME_FIELD) this.name.isBlank() else field(name)?.isEmpty() ?: true
 
-/** Parses an ISO-8601 instant or date (`yyyy-MM-dd`, `yyyy/MM/dd`) into a UTC [Instant]. */
+/** Parses an ISO-8601 instant, offset datetime or date (`yyyy-MM-dd`, `yyyy/MM/dd`) into a UTC [Instant]. */
 internal fun parseDateInstant(raw: String?): Instant? {
     val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    runCatching { OffsetDateTime.parse(s).toInstant() }.getOrNull()?.let { return it }
     runCatching { Instant.parse(s) }.getOrNull()?.let { return it }
     val normalized = s.take(10).replace('/', '-')
     return runCatching { LocalDate.parse(normalized).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
 }
 
-/** Parses an ISO date or instant into its UTC [LocalDate]. */
+/** Parses an ISO instant, offset datetime or date into its UTC [LocalDate]. */
 internal fun parseLocalDate(raw: String?): LocalDate? {
     val s = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    runCatching { OffsetDateTime.parse(s).atZoneSameInstant(ZoneOffset.UTC).toLocalDate() }.getOrNull()?.let { return it }
     runCatching { Instant.parse(s).atOffset(ZoneOffset.UTC).toLocalDate() }.getOrNull()?.let { return it }
     val normalized = s.take(10).replace('/', '-')
     return runCatching { LocalDate.parse(normalized) }.getOrNull()
 }
 
 /**
- * Tolerant human-unit parser for numeric filter values:
- * - Duration / Start Time / End Time: `"1:30"` (90s), `"01:02:03"` (3723s), `"90s"`, `"2m"`, `"1.5h"`, `"90"`
- * - Bit Rate: `"15"` / `"15 mbps"` (15_000_000 bps), `"500 kbps"` (500_000 bps), `"10000000"` (raw bps when >= 100_000)
- * - File Size: `"500 MB"` (500_000_000 B), `"2.5 GB"` (2_500_000_000 B), `"500 KB"`, `"500"` (MB when < 100_000, else raw bytes)
+ * Tolerant human-unit parser for numeric filter values.
+ * Scales values ONLY when the user supplies an explicit unit (or `mm:ss` / `hh:mm:ss` for duration);
+ * pure unitless numbers are left untouched so raw numeric fields are never unexpectedly multiplied:
+ * - Duration / Start Time / End Time: `"1:30"` (90s), `"01:02:03"` (3723s), `"90s"`, `"2m"`, `"1.5h"`, `"90"` (90)
+ * - Bit Rate: `"15 mbps"` (15_000_000 bps), `"500 kbps"` (500_000 bps), `"15000000"` (15_000_000)
+ * - File Size: `"500 MB"` (500_000_000 B), `"2.5 GB"` (2_500_000_000 B), `"500 KB"`, `"500"` (500)
  */
 fun parseNumericFilterValue(fieldName: String, raw: String): Double? {
     val s = raw.trim().lowercase()
@@ -221,8 +227,7 @@ fun parseNumericFilterValue(fieldName: String, raw: String): Double? {
         val m = NUM_UNIT_REGEX.matchEntire(s) ?: return null
         val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
         return when (m.groupValues[2].trim()) {
-            "" -> if (n >= 100_000.0) n else n * 1_000_000.0
-            "bps", "b/s" -> n
+            "", "bps", "b/s" -> n
             "k", "kb", "kbps", "kb/s" -> n * 1_000.0
             "m", "mb", "mbps", "mb/s" -> n * 1_000_000.0
             "g", "gb", "gbps", "gb/s" -> n * 1_000_000_000.0
@@ -230,12 +235,11 @@ fun parseNumericFilterValue(fieldName: String, raw: String): Double? {
         }
     }
 
-    if ("file size" in fn || fn == "size") {
+    if ("file size" in fn) {
         val m = NUM_UNIT_REGEX.matchEntire(s) ?: return null
         val n = m.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
         return when (m.groupValues[2].trim()) {
-            "" -> if (n >= 100_000.0) n else n * 1_000_000.0
-            "b", "byte", "bytes" -> n
+            "", "b", "byte", "bytes" -> n
             "k", "kb", "kib" -> n * 1_000.0
             "m", "mb", "mib" -> n * 1_000_000.0
             "g", "gb", "gib" -> n * 1_000_000_000.0
@@ -337,24 +341,35 @@ private fun FilterOp.testText(text: String?, value: String): Boolean {
     }
 }
 
-/** Sort by a field: numbers as numbers, dates chronologically, everything else as text; files without a value go last either way. */
+/**
+ * Sort by a field: numbers as numbers, dates chronologically, everything else as text; files without
+ * a value go last either way. Orders by type bucket first (number < date < text < empty) so the
+ * comparator is strictly transitive for TimSort even on mixed valid/unparseable values.
+ */
 fun fieldComparator(name: String, descending: Boolean): Comparator<Asset> = Comparator { a, b ->
     val na = a.fieldNumber(name); val nb = b.fieldNumber(name)
-    val da = a.fieldDateInstant(name); val db = b.fieldDateInstant(name)
-    val ta = a.fieldText(name); val tb = b.fieldText(name)
-    val emptyA = na == null && da == null && ta.isNullOrBlank()
-    val emptyB = nb == null && db == null && tb.isNullOrBlank()
-    when {
-        emptyA && emptyB -> 0
-        emptyA -> 1
-        emptyB -> -1
-        else -> {
-            val c = when {
-                na != null && nb != null -> na.compareTo(nb)
-                da != null && db != null -> da.compareTo(db)
-                else -> ta.orEmpty().compareTo(tb.orEmpty(), ignoreCase = true)
-            }
-            if (descending) -c else c
-        }
+    val da = if (na == null) a.fieldDateInstant(name) else null
+    val db = if (nb == null) b.fieldDateInstant(name) else null
+    val ta = if (na == null && da == null) a.fieldText(name)?.takeIf { it.isNotBlank() } else null
+    val tb = if (nb == null && db == null) b.fieldText(name)?.takeIf { it.isNotBlank() } else null
+    val bucketA = when {
+        na != null -> 0
+        da != null -> 1
+        ta != null -> 2
+        else -> 3
     }
+    val bucketB = when {
+        nb != null -> 0
+        db != null -> 1
+        tb != null -> 2
+        else -> 3
+    }
+    if (bucketA != bucketB) return@Comparator bucketA.compareTo(bucketB)
+    val c = when (bucketA) {
+        0 -> na!!.compareTo(nb!!)
+        1 -> da!!.compareTo(db!!)
+        2 -> ta!!.compareTo(tb!!, ignoreCase = true)
+        else -> 0
+    }
+    if (descending) -c else c
 }

@@ -459,6 +459,7 @@
     <string name="browser_truncated_flatten">Showing up to 500 files across 40 folders. Use Search for the full project.</string>
     <string name="browser_open_search">Search</string>
     <string name="search_all_projects">All projects</string>
+    <string name="search_load_more">Load more</string>
     <string name="notifications_new_version_one">A new version was added to %1$s</string>
     <plurals name="notifications_new_versions_many">
         <item quantity="one">%1$d new version was added to %2$s</item>

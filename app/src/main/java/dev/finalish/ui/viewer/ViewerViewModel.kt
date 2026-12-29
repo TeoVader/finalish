@@ -122,11 +122,21 @@ class ViewerViewModel(
     private var bound = false
     private var pendingInitialCommentId: String? = null
     private var pendingInitialMs: Long? = null
+    private var pendingInitialPause: Boolean = false
+    private var initialCommentJob: Job? = null
     /** The asset this viewer was opened on (a version stack's id for a stack). */
     val boundAssetId: String get() = session.boundId
     /** "file" or "version_stack": what the viewer was opened on. */
     val boundType: String get() = session.boundType
     private var fileJob: Job? = null
+
+    private fun clearPendingInitial() {
+        initialCommentJob?.cancel()
+        initialCommentJob = null
+        pendingInitialCommentId = null
+        pendingInitialMs = null
+        pendingInitialPause = false
+    }
 
     fun bind(
         accountId: String,
@@ -142,19 +152,41 @@ class ViewerViewModel(
         session.boundType = type
         pendingInitialCommentId = initialCommentId
         pendingInitialMs = initialMs
+        pendingInitialPause = initialMs != null
         player.setLoop(settings.value.loopPlayback)
         viewModelScope.launch { runCatching { repo.me() }.onSuccess { me -> _state.update { it.copy(me = me) } } }
-        // Apply deep-linked comment selection once the file's comments arrive.
+        // Apply deep-linked comment selection once the file's comments arrive, then stop collecting.
         if (initialCommentId != null) {
-            viewModelScope.launch {
-                _state.collect { s ->
-                    val targetId = pendingInitialCommentId ?: return@collect
-                    val match = s.comments.firstOrNull { c ->
-                        c.id == targetId || c.replies.any { r -> r.id == targetId }
-                    } ?: return@collect
-                    pendingInitialCommentId = null
-                    pendingInitialMs = null
-                    selectComment(match)
+            initialCommentJob?.cancel()
+            initialCommentJob = viewModelScope.launch {
+                val settled = _state.first { s ->
+                    val targetId = pendingInitialCommentId ?: return@first true
+                    val found = s.comments.any { c -> c.id == targetId || c.replies.any { r -> r.id == targetId } }
+                    found || !s.commentsLoading
+                }
+                val targetId = pendingInitialCommentId ?: return@launch
+                val match = settled.comments.firstOrNull { c ->
+                    c.id == targetId || c.replies.any { r -> r.id == targetId }
+                }
+                pendingInitialCommentId = null
+                if (match != null) {
+                    if (player.loadedUri == null) {
+                        // Comments arrived before repo.file() loaded the player: stash the seek
+                        // position and pause flag so startPlayback() loads straight at startMs paused.
+                        session.commentMs(match)?.let {
+                            pendingInitialMs = it
+                            pendingInitialPause = true
+                        }
+                        _state.update {
+                            it.copy(selectedCommentId = match.id, pdfPage = match.page ?: it.pdfPage)
+                        }
+                    } else {
+                        pendingInitialMs = null
+                        pendingInitialPause = false
+                        selectComment(match)
+                    }
+                } else {
+                    pendingInitialPause = pendingInitialMs != null
                 }
             }
         }
@@ -204,6 +236,7 @@ class ViewerViewModel(
      */
     fun showSibling(asset: Asset) {
         if (asset.id == _state.value.file?.id || session.boundType != "file") return
+        clearPendingInitial()
         repo.stash(asset)
         session.boundId = asset.id
         selectFile(asset.id)
@@ -214,6 +247,7 @@ class ViewerViewModel(
 
     fun selectVersion(asset: Asset) {
         if (asset.id == _state.value.file?.id) return
+        clearPendingInitial()
         autoHead = null
         selectFile(asset.id)
     }
@@ -320,8 +354,10 @@ class ViewerViewModel(
         preparingJob?.cancel()
         _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = false) }
         val jumpMs = pendingInitialMs
-        if (jumpMs != null) pendingInitialMs = null
-        val auto = settings.value.autoplay && f.kind == MediaKind.Video && jumpMs == null && pendingInitialCommentId == null
+        val startPaused = pendingInitialPause || jumpMs != null || pendingInitialCommentId != null
+        pendingInitialMs = null
+        pendingInitialPause = false
+        val auto = settings.value.autoplay && f.kind == MediaKind.Video && !startPaused
         player.load(url, startMs = jumpMs ?: 0L, autoplay = auto)
     }
 

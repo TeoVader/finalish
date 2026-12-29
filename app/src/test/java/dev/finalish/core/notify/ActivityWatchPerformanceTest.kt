@@ -156,16 +156,17 @@ class ActivityWatchPerformanceTest : ViewModelTest() {
         assertEquals("c99", ev.commentId)
     }
 
-    @Test fun `ActivityCheck pre-check skips comments fetch when commentCount and updatedAt match`() = runBlocking {
+    @Test fun `ActivityCheck always fetches comments directly without extra file call so replies are never missed`() = runBlocking {
         val watch = newWatch()
         val now = java.time.Instant.now()
         val recent = now.minusSeconds(3_600).toString()
+        val replyAt = now.minusSeconds(30).toString()
         val updated = now.minusSeconds(1_800).toString()
-        // Seed a recent event so prune() keeps it and backfill=false.
+        // Even with cached commentCount/updatedAt and an existing event (backfill=false), replies must be caught.
         watch.update {
             WatchState(
                 files = listOf(
-                    WatchedFile("f1", "acc", "p1", "Cut.mp4", seenUntil = recent, commentCount = 3, updatedAt = updated),
+                    WatchedFile("f1", "acc", "p1", "Cut.mp4", seenUntil = recent, commentCount = 1, updatedAt = updated),
                 ),
                 events = listOf(
                     ActivityEvent("old", ActivityEvent.Kind.UploadReady, "acc", "p1", "Cut.mp4", fileId = "f1", at = recent, read = true),
@@ -175,8 +176,10 @@ class ActivityWatchPerformanceTest : ViewModelTest() {
         frameio.on("GET me", data("""{"id":"me","name":"Noa"}"""))
         frameio.on("GET accounts", page("""{"id":"acc","display_name":"Studio"}"""))
         frameio.on(
-            "GET accounts/acc/files/f1",
-            data("""{"id":"f1","name":"Cut.mp4","project_id":"p1","updated_at":"$updated","metadata":[{"field_type":"number","field_definition_name":"Comment Count","value":3.0}]}"""),
+            "GET accounts/acc/files/f1/comments",
+            page(
+                """{"id":"c1","text":"Root","created_at":"$recent","owner":{"id":"me","name":"Noa"},"replies":[{"id":"r1","text":"New reply","created_at":"$replyAt","owner":{"id":"u2","name":"Sam"}}]}""",
+            ),
         )
 
         val check = ActivityCheck(
@@ -190,8 +193,11 @@ class ActivityWatchPerformanceTest : ViewModelTest() {
         )
         check.pass()
 
-        assertTrue("GET accounts/acc/files/f1" in frameio.calls)
-        assertFalse("GET accounts/acc/files/f1/comments" in frameio.calls)
+        assertFalse("Must not make an extra GET file call when awaitingReady=false", "GET accounts/acc/files/f1" in frameio.calls)
+        assertTrue("GET accounts/acc/files/f1/comments" in frameio.calls)
+        val replyEvent = watch.snapshot().events.single { it.kind == ActivityEvent.Kind.Replies }
+        assertEquals(listOf("Sam"), replyEvent.actors)
+        assertEquals("r1", replyEvent.commentId)
     }
 
     @Test fun `ActivityCheck detects new versions added to watched version stack`() = runBlocking {

@@ -132,7 +132,7 @@ class GuestAuthorsTest : ViewModelTest() {
         assertEquals(0, auditCalls())
     }
 
-    @Test fun `auditDateWindows clusters dates within 7 days and protects malformed or future dates`() {
+    @Test fun `auditDateWindows clusters dates within 6 days so from_date to to_date stays at most 7 days`() {
         val today = java.time.LocalDate.parse("2026-06-10")
         assertEquals(null, frameio.repository.parseAuditDay("not-a-date", today))
         // Clock skew past UTC midnight is clamped to today.
@@ -142,14 +142,16 @@ class GuestAuthorsTest : ViewModelTest() {
         val days = listOf(
             java.time.LocalDate.parse("2026-01-01"),
             java.time.LocalDate.parse("2026-01-05"),
-            java.time.LocalDate.parse("2026-01-08"),
+            java.time.LocalDate.parse("2026-01-07"), // +6 days from Jan 1 -> to_date=Jan 8 (7 days span)
+            java.time.LocalDate.parse("2026-01-08"), // +7 days from Jan 1 -> new window so to_date never exceeds 7 days
             java.time.LocalDate.parse("2026-06-05"),
             java.time.LocalDate.parse("2026-06-09"),
         )
         val windows = frameio.repository.auditDateWindows(days)
         assertEquals(
             listOf(
-                java.time.LocalDate.parse("2026-01-01") to java.time.LocalDate.parse("2026-01-08"),
+                java.time.LocalDate.parse("2026-01-01") to java.time.LocalDate.parse("2026-01-07"),
+                java.time.LocalDate.parse("2026-01-08") to java.time.LocalDate.parse("2026-01-08"),
                 java.time.LocalDate.parse("2026-06-05") to java.time.LocalDate.parse("2026-06-09"),
             ),
             windows,

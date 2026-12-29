@@ -129,8 +129,17 @@ object CommentExporter {
     }
 
     internal fun csvEscape(value: String): String {
-        val needsQuotes = value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
-        return if (!needsQuotes) value else "\"" + value.replace("\"", "\"\"") + "\""
+        val safe = if (isFormulaTrigger(value)) "'$value" else value
+        val needsQuotes = safe.any { it == ',' || it == '"' || it == '\n' || it == '\r' }
+        return if (!needsQuotes) safe else "\"" + safe.replace("\"", "\"\"") + "\""
+    }
+
+    /** Neutralizes CSV formula injection (`=`, `+`, `-`, `@`, `\t`, `\r`, even after leading spaces). */
+    private fun isFormulaTrigger(value: String): Boolean {
+        val first = value.firstOrNull() ?: return false
+        if (first == '\t' || first == '\r') return true
+        val lead = value.trimStart(' ', '\t', '\r').firstOrNull() ?: return false
+        return lead == '=' || lead == '+' || lead == '-' || lead == '@'
     }
 }
 

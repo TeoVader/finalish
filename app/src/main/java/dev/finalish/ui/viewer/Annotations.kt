@@ -124,6 +124,25 @@ private fun perpendicularDistance(p: Offset, a: Offset, b: Offset): Float {
 /** Default RDP tolerance in normalized 0..1 coordinates (~2.5 px on a 1000 px frame). */
 private const val RDP_EPSILON = 0.0025f
 
+/** Number of segments used when serializing an ellipse as a closed V4-compatible pen stroke. */
+private const val ELLIPSE_SEGMENTS = 32
+
+/** Samples a closed loop of normalized points along the ellipse bounded by [a] and [b]. */
+internal fun sampleEllipsePoints(a: Offset, b: Offset, segments: Int = ELLIPSE_SEGMENTS): List<Offset> {
+    val cx = (a.x + b.x) * 0.5f
+    val cy = (a.y + b.y) * 0.5f
+    val rx = abs(b.x - a.x) * 0.5f
+    val ry = abs(b.y - a.y) * 0.5f
+    if (rx < 1e-6f && ry < 1e-6f) return listOf(Offset(cx.coerceIn(0f, 1f), cy.coerceIn(0f, 1f)))
+    return List(segments + 1) { i ->
+        val theta = 2.0 * kotlin.math.PI * i / segments
+        Offset(
+            (cx + rx * cos(theta).toFloat()).coerceIn(0f, 1f),
+            (cy + ry * sin(theta).toFloat()).coerceIn(0f, 1f),
+        )
+    }
+}
+
 /**
  * Frame.io stores on-screen drawings as a stringified JSON array, e.g.
  * `[{"tool":"rect","color":"#F22237","size":8,"x":0.27,"y":0.12,"w":0.31,"h":0.53,...}]`.
@@ -224,7 +243,7 @@ object AnnotationCodec {
                 val maxX = pts.maxOf { it.x }
                 val maxY = pts.maxOf { it.y }
                 add(buildJsonObject {
-                    put("tool", s.tool.wire)
+                    put("tool", if (s.tool == DrawTool.Ellipse) DrawTool.Pen.wire else s.tool.wire)
                     put("color", hex(s.color))
                     put("size", s.size)
                     when (s.tool) {
@@ -241,8 +260,17 @@ object AnnotationCodec {
                             put("radius", 8)
                         }
                         DrawTool.Ellipse -> {
-                            put("x", minX); put("y", minY); put("w", maxX - minX); put("h", maxY - minY)
-                            put("ix", pts[0].x); put("iy", pts[0].y)
+                            // Frame.io V4 only accepts pen/line/arrow/rect; serialize ellipses as a closed
+                            // sampled pen loop so Web and iOS render them cleanly without 422 rejections.
+                            val ellipsePts = sampleEllipsePoints(pts.first(), pts.last())
+                            val eMinX = ellipsePts.minOf { it.x }
+                            val eMinY = ellipsePts.minOf { it.y }
+                            val eMaxX = ellipsePts.maxOf { it.x }
+                            val eMaxY = ellipsePts.maxOf { it.y }
+                            put("x", eMinX); put("y", eMinY); put("w", eMaxX - eMinX); put("h", eMaxY - eMinY)
+                            put("ix", ellipsePts.first().x); put("iy", ellipsePts.first().y)
+                            put("xs", buildJsonArray { ellipsePts.forEach { add(JsonPrimitive(it.x)) } })
+                            put("ys", buildJsonArray { ellipsePts.forEach { add(JsonPrimitive(it.y)) } })
                         }
                         DrawTool.Line -> {
                             // Lines use endpoint coordinates (validated by the V4 API).
@@ -413,14 +441,18 @@ fun DrawingLayer(
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val downId = down.id
-                    val startNorm = norm(down.position)
+                    val downPos = down.position
+                    val touchSlop = viewConfiguration.touchSlop
+                    val startNorm = norm(downPos)
                     var started = false
-                    var multiTouch = false
+                    var multiTouch = down.isConsumed
                     while (true) {
                         val event = awaitPointerEvent()
                         val pressed = event.changes.filter { it.pressed }
-                        if (pressed.size >= 2) {
-                            // 2+ fingers: cancel any in-progress stroke and leave events unconsumed for ZoomBox.
+                        val change = event.changes.firstOrNull { it.id == downId }
+                        if (pressed.size >= 2 || change?.isConsumed == true) {
+                            // 2+ fingers (including one on the letterbox consumed by ZoomBox on Initial pass):
+                            // cancel any in-progress stroke and leave the gesture to ZoomBox.
                             if (started) {
                                 activePoints.clear()
                                 activeTool = null
@@ -431,10 +463,10 @@ fun DrawingLayer(
                             continue
                         }
                         if (pressed.isEmpty()) break
-                        if (multiTouch) continue
-                        val change = event.changes.firstOrNull { it.id == downId } ?: continue
+                        if (multiTouch || change == null) continue
                         val p = norm(change.position)
                         if (!started) {
+                            if ((change.position - downPos).getDistance() < touchSlop) continue
                             activePoints.clear()
                             activePoints.add(startNorm)
                             activePoints.add(p)
@@ -462,12 +494,7 @@ fun DrawingLayer(
                     if (!multiTouch && started && activePoints.isNotEmpty()) {
                         val t = activeTool
                         if (t != null) {
-                            val finalPoints = if (t == DrawTool.Pen && activePoints.size > 1) {
-                                activePoints.subList(1, activePoints.size).toList()
-                            } else {
-                                activePoints.toList()
-                            }
-                            onShapeAdded(Shape(t, activeColor, 8f, finalPoints))
+                            onShapeAdded(Shape(t, activeColor, 8f, activePoints.toList()))
                         }
                     }
                     activePoints.clear()

@@ -118,7 +118,11 @@ data class SearchUi(
     val loadingMore: Boolean = false,
     val pageSeq: Int = 0,
     val loadMoreError: Boolean = false,
+    val autoLoadPages: Int = 0,
 ) {
+    val hasClientFilter: Boolean get() = mediaKind != null || projectId != null
+    val autoLoadCapped: Boolean get() = hasClientFilter && autoLoadPages >= MAX_AUTO_FILTER_PAGES
+
     /** Results narrowed by the client-side media kind and project filters. */
     val filteredResults: List<SearchResult>?
         get() = results?.filter { r ->
@@ -154,6 +158,7 @@ sealed interface SearchEvent {
     data class RememberRecent(val query: String) : SearchEvent
     data class RemoveRecent(val query: String) : SearchEvent
     data object LoadMore : SearchEvent
+    data object AutoLoadMore : SearchEvent
 }
 
 private data class SearchRequest(
@@ -200,7 +205,8 @@ class SearchViewModel(
             SearchEvent.Submit -> submit()
             is SearchEvent.RememberRecent -> rememberRecent(e.query)
             is SearchEvent.RemoveRecent -> removeRecent(e.query)
-            SearchEvent.LoadMore -> loadMore()
+            SearchEvent.LoadMore -> loadMore(auto = false)
+            SearchEvent.AutoLoadMore -> loadMore(auto = true)
         }
     }
 
@@ -217,6 +223,7 @@ class SearchViewModel(
                 loading = false,
                 loadingMore = false,
                 loadMoreError = false,
+                autoLoadPages = 0,
                 pageSeq = it.pageSeq + 1,
             )
         }
@@ -273,13 +280,13 @@ class SearchViewModel(
                 .collect { outcome ->
                     when (outcome) {
                         SearchOutcome.Cleared -> _ui.update {
-                            it.copy(results = null, next = null, loading = false, loadingMore = false, loadMoreError = false, error = null)
+                            it.copy(results = null, next = null, loading = false, loadingMore = false, loadMoreError = false, autoLoadPages = 0, error = null)
                         }
                         SearchOutcome.Loading -> _ui.update {
-                            it.copy(loading = true, error = null, next = null, loadingMore = false, loadMoreError = false)
+                            it.copy(loading = true, error = null, next = null, loadingMore = false, loadMoreError = false, autoLoadPages = 0)
                         }
                         is SearchOutcome.Ready -> _ui.update {
-                            it.copy(results = outcome.results, next = outcome.next, loading = false, error = null, pageSeq = it.pageSeq + 1)
+                            it.copy(results = outcome.results, next = outcome.next, loading = false, error = null, autoLoadPages = 0, pageSeq = it.pageSeq + 1)
                         }
                         is SearchOutcome.Error -> _ui.update {
                             it.copy(error = outcome.message, loading = false)
@@ -301,7 +308,11 @@ class SearchViewModel(
         val q = u.query.trim()
         moreJob?.cancel()
         if (q.length < 2 || account.isBlank()) {
-            _ui.update { it.copy(results = null, next = null, loading = false, loadingMore = false, loadMoreError = false, error = null) }
+            _ui.update { it.copy(results = null, next = null, loading = false, loadingMore = false, loadMoreError = false, autoLoadPages = 0, error = null) }
+        } else {
+            // Drop any cursor from the previous query immediately so scrolling during the debounce
+            // window can never paginate the old query's cursor under the new query text.
+            _ui.update { it.copy(next = null, loadingMore = false, loadMoreError = false, autoLoadPages = 0) }
         }
         requests.value = SearchRequest(
             account = account,
@@ -336,7 +347,7 @@ class SearchViewModel(
             val nextFilter = if (nextKind != null && (s.filter == SearchFilter.Folders || s.filter == SearchFilter.Projects)) {
                 SearchFilter.Files
             } else s.filter
-            s.copy(mediaKind = nextKind, filter = nextFilter)
+            s.copy(mediaKind = nextKind, filter = nextFilter, autoLoadPages = 0)
         }
         // Only re-query server if scope switched from Folders/Projects to Files.
         if (_ui.value.filter != requests.value.filter && _ui.value.query.trim().length >= 2) {
@@ -345,7 +356,7 @@ class SearchViewModel(
     }
 
     private fun setProject(projectId: String?) {
-        _ui.update { it.copy(projectId = if (it.projectId == projectId) null else projectId) }
+        _ui.update { it.copy(projectId = if (it.projectId == projectId) null else projectId, autoLoadPages = 0) }
     }
 
     private fun page(after: String?) = _ui.value.filter.let { f ->
@@ -360,11 +371,18 @@ class SearchViewModel(
         }
     }
 
-    private fun loadMore() {
+    private fun loadMore(auto: Boolean) {
         val ui = _ui.value
         val after = ui.next ?: return
         if (ui.loadingMore) return
-        _ui.update { it.copy(loadingMore = true, loadMoreError = false) }
+        if (auto && ui.autoLoadCapped) return
+        _ui.update {
+            it.copy(
+                loadingMore = true,
+                loadMoreError = false,
+                autoLoadPages = if (auto && it.hasClientFilter) it.autoLoadPages + 1 else 0,
+            )
+        }
         moreJob = viewModelScope.launch {
             runCatching { page(after)() }
                 .onSuccess { (r, next) ->
@@ -444,14 +462,27 @@ fun SearchTab(
     val opened = remember(accountId, ui.results == null) { accountId?.let { container.activityWatch.recentlyOpened(it) }.orEmpty() }
     // Project names for "Recently opened", result subtitles and the project filter picker.
     val projectNames = remember(accountId) { androidx.compose.runtime.mutableStateMapOf<String, String>() }
-    val wanted = remember(opened, ui.results) {
-        (opened.map { it.projectId } + ui.results.orEmpty().mapNotNull { (it as? SearchResult.AssetHit)?.asset?.projectId })
-            .filter { it.isNotBlank() }.distinct()
+    val wanted = remember(opened, ui.results, ui.projectId) {
+        (
+            opened.map { it.projectId } +
+                ui.results.orEmpty().mapNotNull {
+                    when (it) {
+                        is SearchResult.AssetHit -> it.asset.projectId
+                        is SearchResult.ProjectHit -> it.project.id
+                    }
+                } +
+                listOfNotNull(ui.projectId)
+            ).filter { it.isNotBlank() }.distinct()
     }
-    LaunchedEffect(wanted, accountId) {
+    LaunchedEffect(wanted, ui.results, accountId) {
         val acc = accountId ?: return@LaunchedEffect
         val cached = container.repository.cachedProjectNames(acc)
         if (cached.isNotEmpty()) projectNames.putAll(cached)
+        ui.results.orEmpty().forEach { r ->
+            if (r is SearchResult.ProjectHit && r.project.id.isNotBlank() && r.project.name.isNotBlank()) {
+                projectNames[r.project.id] = r.project.name
+            }
+        }
         val missing = wanted.filterNot { it in projectNames }.take(20)
         if (missing.isEmpty()) return@LaunchedEffect
         val gate = Semaphore(4)
@@ -534,16 +565,16 @@ fun SearchTab(
                 dev.finalish.ui.home.Chip(stringResource(f.labelRes), ui.filter == f) { vm.onEvent(SearchEvent.SetFilter(f)) }
             }
         }
-        if (ui.filter == SearchFilter.All || ui.filter == SearchFilter.Files || projectNames.isNotEmpty()) {
+        if (ui.filter == SearchFilter.All || ui.filter == SearchFilter.Files || projectNames.isNotEmpty() || ui.projectId != null) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.padding(top = 8.dp),
             ) {
-                if (projectNames.isNotEmpty()) {
+                if (projectNames.isNotEmpty() || ui.projectId != null) {
                     item(key = "project-scope") {
                         Box {
-                            val selectedName = ui.projectId?.let { projectNames[it] }
+                            val selectedName = ui.projectId?.let { projectNames[it] ?: stringResource(R.string.search_project) }
                             Row(
                                 Modifier
                                     .clip(RoundedCornerShape(50))
@@ -697,8 +728,19 @@ fun SearchTab(
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                     )
                                 }
+                            } else if (ui.autoLoadCapped) {
+                                Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                    Text(
+                                        stringResource(R.string.search_load_more),
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Palette.AccentBright,
+                                        modifier = Modifier.clip(RoundedCornerShape(10.dp))
+                                            .pressable({ vm.onEvent(SearchEvent.LoadMore) })
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    )
+                                }
                             } else {
-                                LaunchedEffect(results.size, ui.next, ui.pageSeq) { vm.onEvent(SearchEvent.LoadMore) }
+                                LaunchedEffect(results.size, ui.next, ui.pageSeq) { vm.onEvent(SearchEvent.AutoLoadMore) }
                                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                                     androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp)
                                 }
@@ -786,6 +828,8 @@ private fun kindLabel(kind: MediaKind): Int = when (kind) {
     MediaKind.Pdf -> R.string.search_kind_pdf
     MediaKind.Other -> R.string.search_kind_other
 }
+
+private const val MAX_AUTO_FILTER_PAGES = 3
 
 private fun resultKey(r: SearchResult): String = when (r) {
     is SearchResult.AssetHit -> r.asset.id

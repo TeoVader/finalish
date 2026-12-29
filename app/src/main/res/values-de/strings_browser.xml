@@ -459,6 +459,7 @@
     <string name="browser_truncated_flatten">Bis zu 500 Dateien aus 40 Ordnern werden angezeigt. Nutze die Suche für das gesamte Projekt.</string>
     <string name="browser_open_search">Suche</string>
     <string name="search_all_projects">Alle Projekte</string>
+    <string name="search_load_more">Mehr laden</string>
     <string name="notifications_new_version_one">Eine neue Version wurde zu %1$s hinzugefügt</string>
     <plurals name="notifications_new_versions_many">
         <item quantity="one">%1$d neue Version wurde zu %2$s hinzugefügt</item>

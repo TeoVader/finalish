@@ -496,6 +496,7 @@
     <string name="browser_truncated_flatten">Mostrando até 500 arquivos em 40 pastas. Use a Busca para todo o projeto.</string>
     <string name="browser_open_search">Buscar</string>
     <string name="search_all_projects">Todos os projetos</string>
+    <string name="search_load_more">Carregar mais</string>
     <string name="notifications_new_version_one">Uma nova versão foi adicionada a %1$s</string>
     <plurals name="notifications_new_versions_many">
         <item quantity="one">%1$d nova versão adicionada a %2$s</item>

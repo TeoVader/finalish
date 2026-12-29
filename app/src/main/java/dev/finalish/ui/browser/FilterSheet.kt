@@ -232,12 +232,12 @@ private fun ConditionPage(field: FieldInfo, onBack: () -> Unit, onDone: (FieldFi
             }
             else -> {
                 val fn = field.name.lowercase()
-                val hasHumanUnits = "bit rate" in fn || "bitrate" in fn || "duration" in fn || "file size" in fn || fn == "size"
+                val hasHumanUnits = "bit rate" in fn || "bitrate" in fn || "duration" in fn || "file size" in fn
                 val numeric = (field.type == "number" || field.type == "rating") && !hasHumanUnits
                 val placeholderRes = when {
                     "bit rate" in fn || "bitrate" in fn -> R.string.browser_hint_bitrate
                     "duration" in fn -> R.string.browser_hint_duration
-                    "file size" in fn || fn == "size" -> R.string.browser_hint_file_size
+                    "file size" in fn -> R.string.browser_hint_file_size
                     numeric -> R.string.browser_enter_number
                     else -> R.string.browser_enter_value
                 }

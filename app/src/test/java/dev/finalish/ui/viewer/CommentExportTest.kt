@@ -65,4 +65,27 @@ class CommentExportTest {
         assertTrue(csv.contains("\"Fix \"\"sky\"\", line 1\nline 2\""))
         assertTrue(csv.contains("\"Noa, Colorist\""))
     }
+
+    @Test fun `csvEscape neutralizes CSV formula injection prefixes including leading whitespace`() {
+        assertEquals("'=SUM(A1:A2)", CommentExporter.csvEscape("=SUM(A1:A2)"))
+        assertEquals("'+cmd|' /C calc'!A0", CommentExporter.csvEscape("+cmd|' /C calc'!A0"))
+        assertEquals("'-2+3", CommentExporter.csvEscape("-2+3"))
+        assertEquals("'@IMPORTXML", CommentExporter.csvEscape("@IMPORTXML"))
+        assertEquals("'\t=1+1", CommentExporter.csvEscape("\t=1+1"))
+        assertEquals("\"'  =1+1,2\"", CommentExporter.csvEscape("  =1+1,2"))
+        assertEquals("\"'\r=1+1\"", CommentExporter.csvEscape("\r=1+1"))
+        assertEquals("Normal note", CommentExporter.csvEscape("Normal note"))
+
+        // End-to-end check on Name, Notes and Author in Resolve CSV.
+        val c = Comment(
+            id = "c1",
+            text = "  =HYPERLINK(\"http://evil\")",
+            timestamp = JsonPrimitive(0),
+            owner = User(id = "u1", name = "@Admin"),
+        )
+        val csv = CommentExporter.toResolveCsv("=File.mov", listOf(c), fps = 24.0)
+        assertTrue(csv, csv.contains("'=File.mov"))
+        assertTrue(csv, csv.contains("\"'  =HYPERLINK(\"\"http://evil\"\")\""))
+        assertTrue(csv, csv.contains("'@Admin"))
+    }
 }

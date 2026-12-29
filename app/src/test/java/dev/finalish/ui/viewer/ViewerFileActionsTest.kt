@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
@@ -74,6 +75,68 @@ class ViewerFileActionsTest : ViewModelTest() {
 
         val state = awaitValue(vm.state) { !it.loading }
         assertEquals(app.getString(R.string.viewer_msg_empty_stack), state.error)
+    }
+
+    @Test fun `deep linked comment arriving from cache before file loads seeks paused at startMs`() {
+        // Pre-seed comments cache so comments arrive immediately before repo.file() completes.
+        runBlocking {
+            frameio.repository.storeComments(
+                "acc",
+                "vid1",
+                listOf(
+                    dev.finalish.core.model.Comment(
+                        id = "c99",
+                        text = "Check this frame",
+                        fileId = "vid1",
+                        timestamp = kotlinx.serialization.json.JsonPrimitive(48),
+                    ),
+                ),
+            )
+        }
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on("GET accounts/acc/files/vid1/comments", FakeFrameio.page("""{"id":"c99","text":"Check this frame","file_id":"vid1","timestamp":48}"""))
+        frameio.on(
+            "GET accounts/acc/files/vid1",
+            FakeFrameio.data(
+                """{"id":"vid1","type":"file","name":"Cut.mp4","media_type":"video/mp4","project_id":"p1","media_links":{"high_quality":{"url":"https://example.com/hq.mp4"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/vid1/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+
+        val commentsSelected = java.util.concurrent.CountDownLatch(1)
+        val loads = mutableListOf<Triple<String, Long, Boolean>>()
+        val fakePlayer = object : PlayerController(app) {
+            private var uri: String? = null
+            override val loadedUri: String? get() = uri
+            override fun load(uri: String, startMs: Long, autoplay: Boolean) {
+                this.uri = uri
+                loads += Triple(uri, startMs, autoplay)
+            }
+            override fun pause() = Unit
+            override fun seekTo(ms: Long) { positionMs = ms }
+        }
+        val container = FinalishApp.container(app)
+        val vm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { fakePlayer }
+
+        // Hold GET file until the cached comment has been matched while player.loadedUri == null.
+        val watchJob = testScope.launch {
+            vm.state.collect { if (it.selectedCommentId == "c99") commentsSelected.countDown() }
+        }
+        frameio.duringCall = { route ->
+            if (route == "GET accounts/acc/files/vid1") {
+                commentsSelected.await(2, java.util.concurrent.TimeUnit.SECONDS)
+            }
+        }
+
+        vm.bind("acc", "vid1", "file", initialCommentId = "c99")
+
+        awaitValue(vm.state) { it.selectedCommentId == "c99" && it.fileLoaded }
+        watchJob.cancel()
+        frameio.duringCall = null
+        assertEquals(listOf(Triple("https://example.com/hq.mp4", 2_000L, false)), loads)
     }
 
     @Test fun `PlayerController persists muted state across toggles`() {

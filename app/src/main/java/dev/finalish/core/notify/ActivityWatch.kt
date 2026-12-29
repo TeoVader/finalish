@@ -618,32 +618,6 @@ class ActivityCheck internal constructor(
         }
         val quiet = quietFor(w.projectId)
         if (!comments || !isSessionActive(epoch)) return
-        // Lightweight pre-check: when we have a baseline commentCount/updatedAt and aren't backfilling,
-        // inspect the file metadata first so quiet files skip paginated comments() requests.
-        var latestCommentCount: Int? = w.commentCount
-        var latestUpdatedAt: String? = w.updatedAt
-        if (!backfill && (w.commentCount != null || w.updatedAt != null)) {
-            val probe = try {
-                api.file(w.accountId, w.fileId, include = "metadata").data
-            } catch (e: retrofit2.HttpException) {
-                if (e.code() == 404 && isSessionActive(epoch)) {
-                    watch.updateIfSession(epoch, deferFlush = true) { s -> s.copy(files = s.files.filterNot { it.fileId == w.fileId }) }
-                    return
-                }
-                null
-            } catch (e: Throwable) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                null
-            }
-            if (!isSessionActive(epoch)) return
-            if (probe != null) {
-                val sameCount = w.commentCount != null && probe.commentCount != null && probe.commentCount == w.commentCount
-                val sameUpdated = w.updatedAt != null && probe.updatedAt != null && probe.updatedAt == w.updatedAt
-                latestCommentCount = probe.commentCount ?: latestCommentCount
-                latestUpdatedAt = probe.updatedAt ?: latestUpdatedAt
-                if (sameCount && sameUpdated) return
-            }
-        }
         val rawPage = try {
             allPages(
                 first = { api.comments(w.accountId, w.fileId) },
@@ -673,19 +647,13 @@ class ActivityCheck internal constructor(
             record(epoch, eventsFor(w, page, earlier, me?.id).map { it.copy(read = true) })
         }
         if (fresh.isNotEmpty() && !quiet && isSessionActive(epoch)) Notifier.comments(context, w, fresh)
-        val countNow = latestCommentCount ?: all.size
-        if ((newest != null && ActivityWatch.parse(newest).isAfter(since)) || countNow != w.commentCount || latestUpdatedAt != w.updatedAt) {
+        if (newest != null && ActivityWatch.parse(newest).isAfter(since)) {
             if (isSessionActive(epoch)) {
                 watch.updateIfSession(epoch, deferFlush = true) { s ->
                     s.copy(
                         files = s.files.map {
                             if (it.fileId == w.fileId) {
-                                it.copy(
-                                    seenUntil = if (newest != null && ActivityWatch.parse(newest).isAfter(since)) newest else it.seenUntil,
-                                    unread = it.unread + fresh.size,
-                                    commentCount = countNow,
-                                    updatedAt = latestUpdatedAt ?: it.updatedAt,
-                                )
+                                it.copy(seenUntil = newest, unread = it.unread + fresh.size)
                             } else it
                         },
                     )

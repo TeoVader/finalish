@@ -496,6 +496,7 @@
     <string name="browser_truncated_flatten">Affichage jusqu\'à 500 fichiers dans 40 dossiers. Utilisez la recherche pour tout le projet.</string>
     <string name="browser_open_search">Rechercher</string>
     <string name="search_all_projects">Tous les projets</string>
+    <string name="search_load_more">Charger plus</string>
     <string name="notifications_new_version_one">Une nouvelle version a été ajoutée à %1$s</string>
     <plurals name="notifications_new_versions_many">
         <item quantity="one">%1$d nouvelle version ajoutée à %2$s</item>

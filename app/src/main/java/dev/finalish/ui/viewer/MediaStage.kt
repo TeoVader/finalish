@@ -263,10 +263,12 @@ fun ZoomBox(
                         } else Modifier,
                     )
                     .pointerInput(multiTouchOnly) {
+                        val pass = if (multiTouchOnly) androidx.compose.ui.input.pointer.PointerEventPass.Initial
+                        else androidx.compose.ui.input.pointer.PointerEventPass.Main
                         awaitEachGesture {
-                            awaitFirstDown(requireUnconsumed = false)
+                            awaitFirstDown(requireUnconsumed = false, pass = pass)
                             do {
-                                val event = awaitPointerEvent()
+                                val event = awaitPointerEvent(pass = pass)
                                 val zoom = event.calculateZoom()
                                 val pan = event.calculatePan()
                                 val multi = event.changes.count { it.pressed } > 1
@@ -287,7 +289,9 @@ fun ZoomBox(
                                         offset = Offset(anchored.x.coerceIn(-maxX, maxX), anchored.y.coerceIn(-maxY, maxY))
                                         scale = newScale
                                     }
-                                    event.changes.forEach { if (it.positionChanged()) it.consume() }
+                                    // In multiTouchOnly (drawing mode), consume all changes on Initial pass
+                                    // so DrawingLayer cancels any incipient stroke even if one finger is on the letterbox.
+                                    event.changes.forEach { if (multiTouchOnly || it.positionChanged()) it.consume() }
                                 }
                             } while (event.changes.any { it.pressed })
                             if (scale < 1.02f && (scale != 1f || offset != Offset.Zero)) animateTo(1f, Offset.Zero)

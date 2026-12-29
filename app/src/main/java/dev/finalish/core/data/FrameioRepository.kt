@@ -592,7 +592,7 @@ class FrameioRepository(
     internal fun clampFromDate(day: java.time.LocalDate, today: java.time.LocalDate = java.time.LocalDate.now(java.time.ZoneOffset.UTC)): java.time.LocalDate =
         if (day.isAfter(today)) today else day
 
-    /** Groups dates into ascending clusters spanning at most [maxSpanDays] days each (default 7). */
+    /** Groups dates into ascending clusters spanning at most [maxSpanDays] days each (default 6, so `from_date..to_date` with +1 day is ≤7 days). */
     internal fun auditDateWindows(dates: List<java.time.LocalDate>, maxSpanDays: Long = AUDIT_WINDOW_DAYS): List<Pair<java.time.LocalDate, java.time.LocalDate>> {
         val sorted = dates.distinct().sorted()
         if (sorted.isEmpty()) return emptyList()
@@ -1229,7 +1229,7 @@ class FrameioRepository(
 
     private companion object {
         val SORT_API_KEYS = SortOrder.entries.map { it.api }.distinct()
-        const val AUDIT_WINDOW_DAYS = 7L
+        const val AUDIT_WINDOW_DAYS = 6L
         const val AUDIT_MAX_PAGES = 30
     }
 }

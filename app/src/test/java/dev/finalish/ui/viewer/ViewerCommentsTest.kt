@@ -144,12 +144,15 @@ class ViewerCommentsTest : ViewModelTest() {
         assertTrue(comments.composer.value.redoShapes.isEmpty())
     }
 
-    @Test fun `annotation-only comment can be sent without text`() {
-        frameio.on(create, FakeFrameio.data("""{"id":"c1","text":"","file_id":"f1","annotation":"[{\"tool\":\"rect\"}]"}"""))
+    @Test fun `blank text is not sent even with annotations to avoid V4 422 errors`() {
+        frameio.on(create, FakeFrameio.data("""{"id":"c1","text":"Check framing","file_id":"f1","annotation":"[{\"tool\":\"rect\"}]"}"""))
         val rect = Shape(DrawTool.Rect, androidx.compose.ui.graphics.Color.Red, 8f, listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.1f), androidx.compose.ui.geometry.Offset(0.4f, 0.4f)))
         comments.addShape(rect)
         comments.send()
+        assertTrue("Blank text must not trigger POST /comments", frameio.calls.isEmpty())
 
+        comments.setText("Check framing")
+        comments.send()
         assertEquals(listOf(create), frameio.calls)
         assertEquals(listOf("c1"), session.state.value.comments.map { it.id })
     }

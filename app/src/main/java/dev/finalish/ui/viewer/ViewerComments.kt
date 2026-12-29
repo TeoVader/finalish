@@ -263,9 +263,8 @@ internal class ViewerComments(
         val c = _composer.value
         val file = state.value.file ?: return
         val text = c.text.trim()
-        val hasEditContent = text.isNotEmpty() || c.shapes.isNotEmpty() || !c.editing?.attachments.isNullOrEmpty()
-        val hasNewContent = text.isNotEmpty() || c.shapes.isNotEmpty() || c.attachments.isNotEmpty()
-        if (c.sending || (c.editing != null && !hasEditContent) || (c.editing == null && !hasNewContent)) return
+        // Frame.io V4 requires non-empty comment text on POST and PATCH (returns 422 on empty text).
+        if (text.isEmpty() || c.sending) return
 
         c.editing?.let { editing ->
             _composer.update { it.copy(sending = true) }

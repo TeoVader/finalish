@@ -850,9 +850,9 @@ enum class KindFilter(@StringRes val labelRes: Int) {
     }
 
     companion object {
-        // Covers English, Italian, German, Spanish, French and Portuguese review/approval statuses
-        // after diacritic stripping (e.g. prüfung -> prufung, revisión/révision/revisão -> revision/revisao).
-        private val REVIEW_STEMS = listOf("review", "await", "pending", "revis", "approv", "attesa", "pruf", "aguard")
+        // Covers English, Italian, German, Spanish, French and Portuguese review/pending statuses
+        // after diacritic stripping without matching final "Approved"/"Approvato"/"Approuvé".
+        private val REVIEW_STEMS = listOf("review", "await", "pending", "revis", "attesa", "attente", "espera", "pruf", "aguard")
     }
 }
 

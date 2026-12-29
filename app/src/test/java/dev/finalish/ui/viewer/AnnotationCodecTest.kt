@@ -55,7 +55,7 @@ class AnnotationCodecTest {
         assertEquals(emptyList<Shape>(), AnnotationCodec.decode(null))
     }
 
-    @Test fun decodesCircleAndEllipseAndRoundTripsEllipse() {
+    @Test fun decodesCircleAndEllipseAndEncodesEllipseAsV4CompatibleClosedPen() {
         val webCircle = """[{"tool":"circle","color":"#00FF00","size":6,"x":0.2,"y":0.3,"w":0.4,"h":0.4}]"""
         val decoded = AnnotationCodec.decode(webCircle)
         assertEquals(1, decoded.size)
@@ -70,11 +70,26 @@ class AnnotationCodecTest {
         assertEquals(0.3f, decodedCenter[0].points[0].x, 1e-4f)
         assertEquals(0.6f, decodedCenter[0].points[1].y, 1e-4f)
 
+        // Frame.io V4 only accepts pen/line/arrow/rect: ellipses encode as a closed sampled pen loop.
         val encoded = AnnotationCodec.encode(decoded)!!
-        val back = AnnotationCodec.decode(encoded)
-        assertEquals(DrawTool.Ellipse, back.single().tool)
-        assertEquals(0.2f, back.single().points[0].x, 1e-4f)
-        assertEquals(0.7f, back.single().points[1].y, 1e-4f)
+        val wire = AppJson.parseToJsonElement(encoded).jsonArray[0].jsonObject
+        assertEquals("pen", wire["tool"]!!.jsonPrimitive.content)
+        val xs = wire["xs"]!!.jsonArray
+        val ys = wire["ys"]!!.jsonArray
+        assertEquals(33, xs.size)
+        assertEquals(33, ys.size)
+        // Closed loop: first point equals last point.
+        assertEquals(xs.first().jsonPrimitive.content.toFloat(), xs.last().jsonPrimitive.content.toFloat(), 1e-4f)
+        assertEquals(ys.first().jsonPrimitive.content.toFloat(), ys.last().jsonPrimitive.content.toFloat(), 1e-4f)
+        // Bounding box matches the original ellipse (x=0.2..0.6, y=0.3..0.7).
+        assertEquals(0.2, wire["x"]!!.jsonPrimitive.content.toDouble(), 1e-3)
+        assertEquals(0.3, wire["y"]!!.jsonPrimitive.content.toDouble(), 1e-3)
+        assertEquals(0.4, wire["w"]!!.jsonPrimitive.content.toDouble(), 1e-3)
+        assertEquals(0.4, wire["h"]!!.jsonPrimitive.content.toDouble(), 1e-3)
+
+        val back = AnnotationCodec.decode(encoded).single()
+        assertEquals(DrawTool.Pen, back.tool)
+        assertEquals(33, back.points.size)
     }
 
     @Test fun rdpSimplificationReducesDensePenStrokeWhilePreservingShape() {
