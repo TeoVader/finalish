@@ -24,6 +24,7 @@
     <string name="settings_notifications_hint">Wird etwa alle 15 Minuten im Hintergrund geprüft – für Dateien, die du kürzlich geöffnet oder hochgeladen hast, und für Links, die du erstellt hast.</string>
     <string name="settings_section_transfers">Übertragungen</string>
     <string name="settings_use_mobile_data">Mobile Daten verwenden</string>
+    <string name="settings_offline_quality">Offline-Qualität</string>
     <string name="settings_section_account">Konto</string>
     <string name="settings_groups">Gruppen</string>
     <string name="settings_metadata_fields">Metadatenfelder</string>

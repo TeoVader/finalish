@@ -51,4 +51,41 @@ class OfflineDownloadUrlTest {
         val wavOriginalOnly = wavWithAac.copy(mediaLinks = MediaLinks(original = MediaLink(downloadUrl = "https://example.com/master.wav")))
         assertEquals(OfflineDownloadTarget("https://example.com/master.wav", "wav"), offlineDownloadTarget(wavOriginalOnly))
     }
+
+    @Test fun originalOfflineQualityDownloadsSourceFileWithOriginalExtension() {
+        val proRes = Asset(
+            "v1", name = "Master_Cut.mov", mediaType = "video/quicktime",
+            mediaLinks = MediaLinks(
+                original = MediaLink(downloadUrl = "https://example.com/master.mov"),
+                highQuality = MediaLink(downloadUrl = "https://example.com/proxy_1080.mp4"),
+            ),
+        )
+        assertEquals(
+            OfflineDownloadTarget("https://example.com/proxy_1080.mp4", "mp4"),
+            offlineDownloadTarget(proRes, dev.finalish.core.data.OfflineQuality.Standard),
+        )
+        assertEquals(
+            OfflineDownloadTarget("https://example.com/master.mov", "mov"),
+            offlineDownloadTarget(proRes, dev.finalish.core.data.OfflineQuality.Original),
+        )
+
+        val wav = Asset(
+            "a1", name = "Stem.wav", mediaType = "audio/wav",
+            mediaLinks = MediaLinks(
+                original = MediaLink(downloadUrl = "https://example.com/stem.wav"),
+                highQuality = MediaLink(downloadUrl = "https://example.com/stem.m4a"),
+            ),
+        )
+        assertEquals(
+            OfflineDownloadTarget("https://example.com/stem.wav", "wav"),
+            offlineDownloadTarget(wav, dev.finalish.core.data.OfflineQuality.Original),
+        )
+
+        // Downloads disabled (no original.downloadUrl) still returns null even with Original quality.
+        val restricted = proRes.copy(mediaLinks = MediaLinks(
+            original = playback,
+            highQuality = MediaLink(downloadUrl = "https://example.com/proxy_1080.mp4"),
+        ))
+        assertNull(offlineDownloadTarget(restricted, dev.finalish.core.data.OfflineQuality.Original))
+    }
 }

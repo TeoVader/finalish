@@ -244,6 +244,14 @@ fun SettingsTab(
                 ToggleRow(Icons.Rounded.NetworkCell, stringResource(R.string.settings_use_mobile_data), settings.cellularTransfers) { v ->
                     container.settings.update { it.copy(cellularTransfers = v) }
                 }
+                Divider()
+                ChoiceRow(
+                    Icons.Rounded.Storage,
+                    stringResource(R.string.settings_offline_quality),
+                    settings.offlineQuality,
+                    dev.finalish.core.data.OfflineQuality.entries,
+                    { stringResource(it.labelRes) },
+                ) { q -> container.settings.update { it.copy(offlineQuality = q) } }
             }
         }
 

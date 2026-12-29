@@ -450,17 +450,20 @@ fun AssetThumbnail(asset: Asset, modifier: Modifier, scrubbable: Boolean, fit: B
     ) {
         // A picture exists (its link may be missing in a copy from the disk cache: the image cache shows it).
         val thumb = asset.thumbnail
+        val badge = remember(asset.id, asset.media.name, asset.media.metadata) {
+            dev.finalish.ui.components.placeholderExtensionBadge(asset)
+        }
         if (thumb != null) {
             dev.finalish.ui.components.RemoteImageChain(
                 asset.thumbnailCandidates, Modifier.fillMaxSize(),
                 contentScale = if (fit) androidx.compose.ui.layout.ContentScale.Fit else androidx.compose.ui.layout.ContentScale.Crop,
-                fallback = { KindPlaceholder(asset.kind, Modifier.fillMaxSize()) },
+                fallback = { KindPlaceholder(asset.kind, Modifier.fillMaxSize(), badge = badge) },
             )
         } else if (asset.kind == MediaKind.Audio) {
-            // Audio without a picture: just the waveform (drawn below), no file icon behind it.
+            // Audio without a picture: waveform bars + discreet format badge (e.g. WAV, FLAC).
             Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.linearGradient(listOf(Palette.Surface3, Palette.Surface2))))
         } else {
-            KindPlaceholder(asset.kind, Modifier.fillMaxSize())
+            KindPlaceholder(asset.kind, Modifier.fillMaxSize(), badge = badge)
         }
         if (scrubbing && meta != null && sheet.streamUrl != null) {
             ScrubFrame(sheet.streamUrl!!, meta, { scrub }, Modifier.fillMaxSize())
@@ -475,6 +478,20 @@ fun AssetThumbnail(asset: Asset, modifier: Modifier, scrubbable: Boolean, fit: B
         }
         if (asset.kind == MediaKind.Audio && thumb == null) {
             AudioBars(Modifier.align(Alignment.Center).fillMaxWidth(0.6f).fillMaxHeight(0.4f))
+            if (badge != null) {
+                Text(
+                    badge,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Palette.TextSecondary,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(6.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0x55000000))
+                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                )
+            }
         }
     }
 }

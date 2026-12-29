@@ -24,6 +24,7 @@
     <string name="settings_notifications_hint">Checked in the background about every 15 minutes, for files you opened or uploaded recently and links you created.</string>
     <string name="settings_section_transfers">Transfers</string>
     <string name="settings_use_mobile_data">Use mobile data</string>
+    <string name="settings_offline_quality">Offline quality</string>
     <string name="settings_section_account">Account</string>
     <string name="settings_groups">Groups</string>
     <string name="settings_metadata_fields">Metadata fields</string>

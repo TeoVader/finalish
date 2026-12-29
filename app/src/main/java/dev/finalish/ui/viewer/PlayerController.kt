@@ -105,7 +105,12 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     /** Nominal resolution of the rendition currently playing (1080 for 1080p). */
     var videoHeight by mutableIntStateOf(0); private set
 
+    private var unappliedRotationDegrees: Int = 0
+    private var pixelWidthHeightRatio: Float = 1f
     private var surface: TextureView? = null
+    private val surfaceLayoutListener = android.view.View.OnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+        applySurfaceTransform()
+    }
 
     /** Updated by the UI frame loop for buttery-smooth scrubber motion. */
     var positionMs by mutableLongStateOf(0L)
@@ -128,10 +133,18 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
 
         override fun onVideoSizeChanged(size: VideoSize) {
             if (size.width > 0 && size.height > 0) {
-                videoAspect = size.width * size.pixelWidthHeightRatio / size.height
+                @Suppress("DEPRECATION")
+                val rot = ((size.unappliedRotationDegrees % 360) + 360) % 360
+                unappliedRotationDegrees = rot
+                pixelWidthHeightRatio = size.pixelWidthHeightRatio.takeIf { it > 0f && it.isFinite() } ?: 1f
+                val rotated = rot % 180 != 0
+                val displayW = if (rotated) size.height.toFloat() else size.width * pixelWidthHeightRatio
+                val displayH = if (rotated) size.width * pixelWidthHeightRatio else size.height.toFloat()
+                videoAspect = (displayW / displayH).coerceIn(0.2f, 5f)
                 // Nominal "p": 1920×804 scope and vertical 1080×1920 are both 1080p.
                 videoHeight = Rendition.nominalHeight(size.width, size.height) ?: minOf(size.width, size.height)
                 hasVideo = true
+                applySurfaceTransform()
             }
         }
 
@@ -179,6 +192,8 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     fun reload(uri: String, positionMs: Long, play: Boolean) {
         currentUri = uri
         error = null
+        frameRate = 0f
+        unappliedRotationDegrees = 0
         player.setMediaItem(MediaItem.fromUri(uri.toUri()), positionMs)
         player.prepare()
         player.playWhenReady = play
@@ -190,18 +205,44 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
         val pos = if (keepPosition) player.currentPosition else startMs
         currentUri = uri
         error = null
-        // Another version can be shorter: don't clamp seeks to the previous one's length until this one is ready.
+        // Reset previous track metadata so another version doesn't inherit stale FPS/duration/rotation.
+        frameRate = 0f
+        unappliedRotationDegrees = 0
         durationMs = 0L
         player.setMediaItem(MediaItem.fromUri(uri.toUri()), pos)
         player.prepare()
         player.playWhenReady = autoplay || (keepPosition && player.playWhenReady)
     }
 
+    /** The URI currently loaded in the player, if any. */
+    val loadedUri: String? get() = currentUri
+
     fun attach(view: TextureView) {
+        surface?.removeOnLayoutChangeListener(surfaceLayoutListener)
         surface = view
+        view.addOnLayoutChangeListener(surfaceLayoutListener)
         player.setVideoTextureView(view)
+        applySurfaceTransform()
         // A new surface (after a rotation) stays black while paused or ended.
         redraw()
+    }
+
+    /** Applies a rotation Matrix to [TextureView] when Media3 reports non-zero unapplied rotation. */
+    private fun applySurfaceTransform() {
+        val view = surface ?: return
+        val w = view.width.toFloat()
+        val h = view.height.toFloat()
+        val matrix = android.graphics.Matrix()
+        val rot = unappliedRotationDegrees
+        if (rot != 0 && w > 0f && h > 0f) {
+            val cx = w / 2f
+            val cy = h / 2f
+            if (rot % 180 != 0) {
+                matrix.postScale(h / w, w / h, cx, cy)
+            }
+            matrix.postRotate(rot.toFloat(), cx, cy)
+        }
+        view.setTransform(matrix)
     }
 
     /** While paused or ended, seeks to the same spot so the decoder draws the frame again (at the end, just before it). */
@@ -215,16 +256,22 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     }
 
     fun detach(view: TextureView) {
+        view.removeOnLayoutChangeListener(surfaceLayoutListener)
         if (surface === view) surface = null
         player.clearVideoTextureView(view)
     }
 
-    /** Current frame at full decoded resolution (for "Download still"). */
+    /** Current frame at full decoded resolution, corrected for anamorphic PAR and rotation. */
     fun captureFrame(): android.graphics.Bitmap? {
         val view = surface ?: return null
         val size = player.videoSize
-        return if (size.width > 0 && size.height > 0) view.getBitmap(size.width, size.height) else view.bitmap
+        @Suppress("DEPRECATION")
+        val target = displayFrameSize(size.width, size.height, size.pixelWidthHeightRatio, size.unappliedRotationDegrees)
+        return if (target != null) view.getBitmap(target.first, target.second) else view.bitmap
     }
+
+    /** Pixel aspect ratio of the current video stream (1.0 for square pixels). */
+    val videoPixelAspectRatio: Float get() = pixelWidthHeightRatio
 
     fun toggle() {
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
@@ -256,9 +303,10 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
     private var steppedFrame = -1L
     private var steppedAt = -1L
 
-    fun stepFrames(frames: Int, fallbackFps: Double) {
+    fun stepFrames(frames: Int, fps: Double) {
         player.pause()
-        val frameMs = 1000.0 / fps(fallbackFps)
+        val effectiveFps = fps.takeIf { it > 1.0 } ?: fps()
+        val frameMs = 1000.0 / effectiveFps
         val pos = player.currentPosition
         // Frame numbers as the timecode counts them (Format.timecode rounds).
         val current = if (pos == steppedAt && steppedFrame >= 0) steppedFrame else (pos / frameMs).roundToLong()
@@ -329,6 +377,25 @@ class PlayerController(context: Context, private val maxBufferMs: Int = 40_000) 
                 .digest(value.toByteArray(Charsets.UTF_8))
                 .toHex()
     }
+}
+
+/**
+ * Target display dimensions for a captured video frame, accounting for anamorphic
+ * [pixelWidthHeightRatio] (stretching the shorter/wider axis without losing resolution) and
+ * [rotationDegrees] (swapping dimensions for 90°/270°).
+ */
+internal fun displayFrameSize(
+    width: Int,
+    height: Int,
+    pixelWidthHeightRatio: Float = 1f,
+    rotationDegrees: Int = 0,
+): Pair<Int, Int>? {
+    if (width <= 0 || height <= 0) return null
+    val pwr = pixelWidthHeightRatio.takeIf { it > 0f && it.isFinite() } ?: 1f
+    val correctedW = if (pwr >= 1f) (width * pwr).roundToLong().toInt().coerceAtLeast(1) else width
+    val correctedH = if (pwr < 1f) (height / pwr).roundToLong().toInt().coerceAtLeast(1) else height
+    val rotated = (((rotationDegrees % 360) + 360) % 360) % 180 != 0
+    return if (rotated) correctedH to correctedW else correctedW to correctedH
 }
 
 /**

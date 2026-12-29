@@ -166,9 +166,10 @@ fun TransportBar(
     fps: Double,
     onToggleFullscreen: () -> Unit,
     overlay: Boolean = false,
+    onDownloadStill: () -> Unit = vm::downloadStill,
 ) {
     // Frame.io gave no media to play: no controls that do nothing (the stage shows why).
-    if (state.mediaUnavailable) return
+    if (state.mediaUnavailable || state.unplayableFormat) return
     val view by vm.view.collectAsStateWithLifecycle()
     val markers = remember(state.comments, fps, view.showMarkers) {
         if (!view.showMarkers) emptyList() else state.comments.mapNotNull { c ->
@@ -288,14 +289,20 @@ fun TransportBar(
                             LiveText({ timeLabel(controller.positionMs) }, style = TimecodeStyle, color = Palette.Text)
                             Icon(Icons.Rounded.KeyboardArrowDown, stringResource(R.string.viewer_time_format), tint = Palette.TextTertiary, modifier = Modifier.size(16.dp))
                         }
+                        val sourceTc = remember(state.file, fps) { state.file?.sourceTimecode(fps) ?: SourceTimecode() }
+                        val timeFormats = remember(sourceTc.startFrame, settings.timeFormat) {
+                            dev.finalish.core.data.TimeFormat.entries.filter {
+                                it != dev.finalish.core.data.TimeFormat.SourceTimecode || sourceTc.startFrame > 0L || settings.timeFormat == it
+                            }
+                        }
                         DropdownMenu(timeMenu, onDismissRequest = { timeMenu = false }, shape = dev.finalish.ui.theme.MenuShape, containerColor = Palette.Surface3) {
-                            dev.finalish.core.data.TimeFormat.entries.forEach { f ->
+                            timeFormats.forEach { f ->
                                 DropdownMenuItem(
                                     text = {
                                         Column {
                                             Text(stringResource(f.labelRes))
                                             Text(
-                                                formatTime(controller.positionMs, fps, f),
+                                                formatTime(controller.positionMs, fps, f, sourceTc.startFrame, sourceTc.dropFrame),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = Palette.TextTertiary,
                                             )
@@ -380,7 +387,7 @@ fun TransportBar(
                         options = view,
                         onQuality = vm::setQuality,
                         onOptions = vm::setView,
-                        onDownloadStill = vm::downloadStill,
+                        onDownloadStill = onDownloadStill,
                         onDismiss = { optionsSheet = false },
                         canDownload = state.access.download && f.mediaLinks?.original?.hasDownload == true,
                         extraToggles = ExtraToggles(

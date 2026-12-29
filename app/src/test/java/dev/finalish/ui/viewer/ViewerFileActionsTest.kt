@@ -22,8 +22,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = FinalishApp::class)
 class ViewerFileActionsTest : ViewModelTest() {
 
@@ -111,5 +113,186 @@ class ViewerFileActionsTest : ViewModelTest() {
         offlineVm.bind("acc", "pdf-offline", "file")
         val offlineState = awaitValue(offlineVm.state) { !it.loading }
         assertFalse(offlineState.fileLoaded)
+    }
+
+    @Test fun `displayFrameSize corrects anamorphic PAR and 90-degree rotation`() {
+        // 2x anamorphic 1920x1080 -> 3840x1080
+        assertEquals(3840 to 1080, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 2.0f, rotationDegrees = 0))
+        // 0.5x vertical squeeze -> 1920x2160
+        assertEquals(1920 to 2160, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 0.5f, rotationDegrees = 0))
+        // 90-degree portrait rotation swaps display dimensions
+        assertEquals(1080 to 1920, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 1.0f, rotationDegrees = 90))
+        assertEquals(1080 to 1920, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 1.0f, rotationDegrees = 270))
+        assertEquals(1920 to 1080, displayFrameSize(1920, 1080, pixelWidthHeightRatio = 1.0f, rotationDegrees = 180))
+        assertNull(displayFrameSize(0, 1080))
+    }
+
+    @Test fun `burnAnnotationsOntoBitmap draws shapes onto a mutable copy without mutating source`() {
+        val src = android.graphics.Bitmap.createBitmap(100, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        src.eraseColor(android.graphics.Color.BLACK)
+        val shape = Shape(
+            tool = DrawTool.Line,
+            color = androidx.compose.ui.graphics.Color.Red,
+            size = 40f,
+            points = listOf(androidx.compose.ui.geometry.Offset(0.1f, 0.5f), androidx.compose.ui.geometry.Offset(0.9f, 0.5f)),
+        )
+        val burned = burnAnnotationsOntoBitmap(src, listOf(shape), listOf(androidx.compose.ui.geometry.Offset(0.5f, 0.5f)))
+        assertEquals(100, burned.width)
+        assertEquals(100, burned.height)
+        // Center pixel was painted over black, while source remains untouched.
+        assertEquals(android.graphics.Color.BLACK, src.getPixel(50, 50))
+        assertTrue(burned.getPixel(50, 50) != android.graphics.Color.BLACK)
+    }
+
+    @Test fun `ViewerSession fps prioritizes master metadata over transcoded proxy fps`() {
+        val player = PlayerController(app)
+        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        session.state.value = ViewerState(
+            file = Asset(
+                id = "v1", name = "Master.mov", mediaType = "video/quicktime",
+                metadata = listOf(
+                    dev.finalish.core.model.MetadataField(name = "Frame Rate", value = kotlinx.serialization.json.JsonPrimitive(23.976)),
+                    dev.finalish.core.model.MetadataField(name = "Start Time", value = kotlinx.serialization.json.JsonPrimitive("01:00:00:00")),
+                ),
+            ),
+        )
+        assertEquals(23.976, session.fps(), 0.001)
+        assertEquals(86_400L, session.startTimecodeFrame())
+    }
+
+    @Test fun `placeholderExtensionBadge identifies ProRes and raw extensions`() {
+        val proRes = Asset(
+            id = "1", name = "Cut.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Video Codec", value = kotlinx.serialization.json.JsonPrimitive("Apple ProRes 422 HQ"))),
+        )
+        assertEquals("PRORES", dev.finalish.ui.components.placeholderExtensionBadge(proRes))
+        assertEquals("BRAW", dev.finalish.ui.components.placeholderExtensionBadge(Asset("2", name = "A001.braw")))
+        assertEquals("R3D", dev.finalish.ui.components.placeholderExtensionBadge(Asset("3", name = "A002.R3D")))
+        assertEquals("PSD", dev.finalish.ui.components.placeholderExtensionBadge(Asset("4", name = "Poster.psd")))
+        assertEquals("WAV", dev.finalish.ui.components.placeholderExtensionBadge(Asset("5", name = "Boom.wav")))
+        assertNull(dev.finalish.ui.components.placeholderExtensionBadge(Asset("6", type = "folder", name = "Day 1.raw")))
+    }
+
+    @Test fun `downloadStill pauses player before requireDownload network call`() {
+        val player = PlayerController(app)
+        player.play()
+        assertTrue(player.player.playWhenReady)
+        val session = ViewerSession(app, CoroutineScope(SupervisorJob() + Dispatchers.Main), frameio.repository, player)
+        session.account = "acc"
+        session.state.value = ViewerState(
+            file = Asset(id = "v1", name = "Clip.mp4", mediaType = "video/mp4"),
+            access = dev.finalish.core.model.FileAccess(download = false),
+        )
+        val actions = ViewerFileActions(session, FinalishApp.container(app).transferManager)
+        actions.downloadStill()
+        // Player must already be paused synchronously before requireDownload fails/runs.
+        assertFalse(player.player.playWhenReady)
+    }
+
+    @Test fun `transcoding ProRes or H264 video stays Preparing and never marks unplayableFormat`() {
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on(
+            "GET accounts/acc/files/prores-transcoding",
+            FakeFrameio.data(
+                """{"id":"prores-transcoding","type":"file","name":"Master.mov","media_type":"video/quicktime","status":"transcoding","media_links":{"original":{"download_url":"https://assets.frame.io/orig/master.mov"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/prores-transcoding/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/prores-transcoding/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+
+        val container = FinalishApp.container(app)
+        val transcodingVm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { PlayerController(app) }
+
+        transcodingVm.bind("acc", "prores-transcoding", "file")
+        val preparingState = awaitValue(transcodingVm.state) { it.preparing }
+        assertTrue(preparingState.preparing)
+        assertFalse(preparingState.unplayableFormat)
+        assertFalse(preparingState.mediaUnavailable)
+
+        // Once transcoding finishes without proxies, ProRes original becomes unplayableFormat.
+        frameio.on(
+            "GET accounts/acc/files/prores-done",
+            FakeFrameio.data(
+                """{"id":"prores-done","type":"file","name":"Master.mov","media_type":"video/quicktime","status":"transcoded","media_links":{"original":{"download_url":"https://assets.frame.io/orig/master.mov"}}}""",
+            ),
+        )
+        frameio.on("GET accounts/acc/files/prores-done/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/prores-done/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+        val doneVm = ViewerViewModel(
+            app, SavedStateHandle(), frameio.repository, container.settings,
+            container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
+        ) { PlayerController(app) }
+
+        doneVm.bind("acc", "prores-done", "file")
+        val unplayableState = awaitValue(doneVm.state) { it.unplayableFormat }
+        assertTrue(unplayableState.unplayableFormat)
+        assertFalse(unplayableState.preparing)
+    }
+
+    @Test fun `pickHigherResStillUrl compares by cacheKey across rotated signatures`() {
+        val asset = Asset(
+            id = "v1", name = "Clip.mp4", mediaType = "video/mp4",
+            mediaLinks = dev.finalish.core.model.MediaLinks(
+                original = dev.finalish.core.model.MediaLink(inlineUrl = "https://assets.frame.io/encode/v1/orig.mp4?Signature=fresh"),
+                highQuality = dev.finalish.core.model.MediaLink(url = "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=fresh"),
+                efficient = dev.finalish.core.model.MediaLink(url = "https://assets.frame.io/encode/v1/h264_360.mp4?Signature=fresh"),
+            ),
+        )
+        // Playing the same HQ rendition with an older signature -> no redundant fetch!
+        assertNull(
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=old",
+                originalPlayable = false,
+            ),
+        )
+        // Playing 360p -> fetches HQ.
+        assertEquals(
+            "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=fresh",
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/h264_360.mp4?Signature=old",
+                originalPlayable = false,
+            ),
+        )
+        // Playing HQ when Original is hardware-playable -> fetches Original; same Original with old sig -> null.
+        assertEquals(
+            "https://assets.frame.io/encode/v1/orig.mp4?Signature=fresh",
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/h264_1080.mp4?Signature=old",
+                originalPlayable = true,
+            ),
+        )
+        assertNull(
+            pickHigherResStillUrl(
+                asset,
+                currentUri = "https://assets.frame.io/encode/v1/orig.mp4?Signature=old",
+                originalPlayable = true,
+            ),
+        )
+    }
+
+    @Test fun `sourceTimecode preserves explicit NDF vs DF flag on 29_97 clips`() {
+        val ndfClip = Asset(
+            id = "v1", name = "A.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Start Time", value = kotlinx.serialization.json.JsonPrimitive("01:00:00:00"))),
+        )
+        val tcNdf = ndfClip.sourceTimecode(29.97)
+        assertEquals(108_000L, tcNdf.startFrame)
+        assertEquals(false, tcNdf.dropFrame)
+        assertEquals("01:00:00:00", formatTime(0L, 29.97, dev.finalish.core.data.TimeFormat.SourceTimecode, tcNdf.startFrame, tcNdf.dropFrame))
+
+        val dfClip = Asset(
+            id = "v2", name = "B.mov", mediaType = "video/quicktime",
+            metadata = listOf(dev.finalish.core.model.MetadataField(name = "Start Time", value = kotlinx.serialization.json.JsonPrimitive("01:00:00;00"))),
+        )
+        val tcDf = dfClip.sourceTimecode(29.97)
+        assertEquals(107_892L, tcDf.startFrame)
+        assertEquals(true, tcDf.dropFrame)
+        assertEquals("01:00:00;00", formatTime(0L, 29.97, dev.finalish.core.data.TimeFormat.SourceTimecode, tcDf.startFrame, tcDf.dropFrame))
     }
 }

@@ -24,6 +24,7 @@
     <string name="settings_notifications_hint">Verificado em segundo plano a cada 15 minutos, aproximadamente, para arquivos que você abriu ou enviou recentemente e links que você criou.</string>
     <string name="settings_section_transfers">Transferências</string>
     <string name="settings_use_mobile_data">Usar dados móveis</string>
+    <string name="settings_offline_quality">Qualidade offline</string>
     <string name="settings_section_account">Conta</string>
     <string name="settings_groups">Grupos</string>
     <string name="settings_metadata_fields">Campos de metadados</string>

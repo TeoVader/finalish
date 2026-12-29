@@ -31,12 +31,18 @@ internal class ViewerSession(
 
     fun plural(@androidx.annotation.PluralsRes id: Int, n: Int): String = app.resources.getQuantityString(id, n, n)
 
-    /** Frames per second: decoder info first, then the file's metadata, then 24. */
+    /** Frames per second: master metadata first (exact 23.976/29.97), then decoder info, then 24. */
     fun fps(): Double {
+        state.value.file?.metadataFps()?.takeIf { it > 1.0 }?.let { return it }
         player.frameRate.takeIf { it > 1f }?.let { return it.toDouble() }
-        val meta = state.value.file?.metadata?.firstOrNull { it.name.contains("frame rate", true) || it.name.equals("fps", true) }
-        return meta?.doubleValue ?: meta?.textValue?.filter { it.isDigit() || it == '.' }?.toDoubleOrNull() ?: 24.0
+        return 24.0
     }
+
+    /** Source start timecode (frame offset + explicit NDF/DF flag) when present in metadata. */
+    fun sourceTimecode(): SourceTimecode = state.value.file?.sourceTimecode(fps()) ?: SourceTimecode()
+
+    /** Source start timecode offset in frames, or 0 when absent. */
+    fun startTimecodeFrame(): Long = sourceTimecode().startFrame
 
     fun commentMs(c: Comment): Long? {
         val fps = fps()

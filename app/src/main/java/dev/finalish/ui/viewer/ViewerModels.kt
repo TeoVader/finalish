@@ -68,6 +68,8 @@ data class ViewerState(
     val preparing: Boolean = false,
     /** Frame.io finished processing the file but gives this user no media for it: see [mediaState]. */
     val mediaUnavailable: Boolean = false,
+    /** Video only exists as an unplayable cinema/mezzanine codec (ProRes, BRAW, R3D…) with no transcode. */
+    val unplayableFormat: Boolean = false,
     /** What the user's role on the project allows (menus hide the rest). */
     val access: dev.finalish.core.model.FileAccess = dev.finalish.core.model.FileAccess.Full,
 ) {
@@ -93,6 +95,6 @@ enum class MediaState { Ready, Preparing, Unavailable }
  */
 internal fun mediaState(file: Asset, hasLink: Boolean): MediaState = when {
     hasLink -> MediaState.Ready
-    file.media.status == "transcoded" -> MediaState.Unavailable
+    file.media.status == "transcoded" || file.media.status == "failed" || file.media.status == "transcode_failed" -> MediaState.Unavailable
     else -> MediaState.Preparing
 }

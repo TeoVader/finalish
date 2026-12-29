@@ -24,6 +24,7 @@
     <string name="settings_notifications_hint">Controllate in background circa ogni 15 minuti, per i file che hai aperto o caricato di recente e per i link che hai creato.</string>
     <string name="settings_section_transfers">Trasferimenti</string>
     <string name="settings_use_mobile_data">Usa dati mobili</string>
+    <string name="settings_offline_quality">Qualità offline</string>
     <string name="settings_section_account">Account</string>
     <string name="settings_groups">Gruppi</string>
     <string name="settings_metadata_fields">Campi di metadati</string>

@@ -79,6 +79,7 @@
 
     <!-- Playback quality (core/data Settings) -->
     <string name="core_quality_auto">Auto</string>
+    <string name="core_quality_original">Original</string>
     <string name="core_quality_2160">2160p (4K)</string>
     <string name="core_quality_1080">1080p (HD)</string>
     <string name="core_quality_720">720p (HD)</string>
@@ -89,6 +90,9 @@
 
     <!-- Time format -->
     <string name="core_time_format_timecode">Timecode</string>
+    <string name="core_time_format_source_tc">TC source</string>
+    <string name="core_offline_quality_standard">Proxy standard</string>
+    <string name="core_offline_quality_original">Original</string>
     <string name="core_time_format_standard">Standard</string>
     <string name="core_time_format_frames">Images</string>
 

@@ -1,5 +1,6 @@
 package dev.finalish.ui.viewer
 
+import androidx.core.graphics.scale
 import androidx.core.net.toUri
 import dev.finalish.R
 import dev.finalish.core.model.Asset
@@ -32,21 +33,79 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
     private val app = session.app
     private val account get() = session.account
 
-    /** Saves the current frame as a full-resolution PNG in Pictures/Finalish. */
-    fun downloadStill() {
+    /**
+     * Saves the current frame as a PNG in Pictures/Finalish.
+     * Pauses playback immediately before the network check so the frame cannot advance, tries to
+     * extract a higher-resolution frame via [android.media.MediaMetadataRetriever] when playing a
+     * lower rendition, optionally burns in visible annotations, and reports the saved resolution.
+     */
+    fun downloadStill(
+        includeAnnotations: Boolean = false,
+        shapes: List<Shape> = emptyList(),
+        anchors: List<androidx.compose.ui.geometry.Offset> = emptyList(),
+    ) {
         val f = state.value.file ?: return
+        // Freeze the playhead BEFORE the network call so the saved frame never drifts.
+        player.pause()
+        val capturedPosMs = player.currentPositionMs
+        val fallbackBitmap = player.captureFrame()
+        val currentUri = player.loadedUri
+        val par = player.videoPixelAspectRatio
+        val fps = session.fps()
+        val sourceTc = session.sourceTimecode()
         scope.launch {
-            runCatching {
-                requireDownload(f.id)
-                if (state.value.file?.id != f.id) return@launch
-                val bitmap = player.captureFrame() ?: error(session.str(R.string.viewer_msg_no_frame))
-                val tc = Format.timecode(player.currentPositionMs, session.fps()).replace(':', '-')
-                val name = stillFileName(f.name, tc)
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    runCatching { saveImage(bitmap, name) }.getOrElse { error(session.str(R.string.viewer_msg_still_failed)) }
-                }
-            }.onSuccess { messages.emit(session.str(R.string.viewer_msg_still_saved)) }
-                .onFailure { messages.emit(it.message ?: it.userMessage()) }
+            var retrieved: android.graphics.Bitmap? = null
+            var finalBitmap: android.graphics.Bitmap? = null
+            try {
+                runCatching {
+                    val (fresh, _) = requireDownload(f.id)
+                    if (state.value.file?.id != f.id) return@launch
+                    val highResUrl = pickHigherResStillUrl(fresh, currentUri)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                        retrieved = highResUrl?.let { extractFrameAtMs(it, capturedPosMs, par) }
+                        val best = when {
+                            retrieved != null && fallbackBitmap != null ->
+                                if (retrieved!!.width.toLong() * retrieved!!.height >= fallbackBitmap.width.toLong() * fallbackBitmap.height) retrieved!! else fallbackBitmap
+                            retrieved != null -> retrieved!!
+                            else -> fallbackBitmap
+                        } ?: error(session.str(R.string.viewer_msg_no_frame))
+                        finalBitmap = if (includeAnnotations && (shapes.isNotEmpty() || anchors.isNotEmpty())) {
+                            burnAnnotationsOntoBitmap(best, shapes, anchors)
+                        } else best
+                        val tc = Format.timecode(capturedPosMs, fps, sourceTc.startFrame, sourceTc.dropFrame)
+                            .replace(':', '-')
+                            .replace(';', '-')
+                        val name = stillFileName(f.name, tc)
+                        runCatching { saveImage(finalBitmap!!, name) }.getOrElse { error(session.str(R.string.viewer_msg_still_failed)) }
+                        finalBitmap!!.width to finalBitmap!!.height
+                    }
+                }.onSuccess { (w, h) -> messages.emit(session.str(R.string.viewer_msg_still_saved, w, h)) }
+                    .onFailure { messages.emit(it.message ?: it.userMessage()) }
+            } finally {
+                val distinct = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<android.graphics.Bitmap, Boolean>())
+                fallbackBitmap?.let { distinct += it }
+                retrieved?.let { distinct += it }
+                finalBitmap?.let { distinct += it }
+                distinct.forEach { bmp -> if (!bmp.isRecycled) bmp.recycle() }
+            }
+        }
+    }
+
+    private fun extractFrameAtMs(url: String, positionMs: Long, par: Float): android.graphics.Bitmap? {
+        val retriever = android.media.MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(url, emptyMap())
+            val raw = retriever.getFrameAtTime(positionMs * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST) ?: return null
+            val target = displayFrameSize(raw.width, raw.height, par, rotationDegrees = 0)
+            if (target != null && (target.first != raw.width || target.second != raw.height)) {
+                val scaled = raw.scale(target.first, target.second)
+                if (scaled !== raw && !raw.isRecycled) raw.recycle()
+                scaled
+            } else raw
+        } catch (_: Throwable) {
+            null
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 
@@ -266,4 +325,121 @@ internal class ViewerFileActions(private val session: ViewerSession, private val
         transferManager.cancelDownload(f.id)
         state.update { it.copy(offlinePath = null) }
     }
+}
+
+/**
+ * Picks a higher-resolution rendition URL to extract a still frame from when the currently playing
+ * stream is lower than `highQuality` (or a hardware-decodable `original`). Compares by stable
+ * [PlayerController.cacheKey] so rotated Frame.io signatures don't trigger redundant fetches.
+ */
+internal fun pickHigherResStillUrl(
+    file: Asset,
+    currentUri: String?,
+    originalPlayable: Boolean = isOriginalVideoHardwarePlayable(file),
+): String? {
+    val currentKey = currentUri?.takeIf { it.isNotBlank() }?.let { PlayerController.cacheKey(it.toUri()) }
+    fun sameAsCurrent(url: String): Boolean =
+        currentKey != null && PlayerController.cacheKey(url.toUri()) == currentKey
+    val orig = file.urlOf(RenditionSource.Original)?.takeIf { originalPlayable }
+    val hq = file.urlOf(RenditionSource.HighQuality)
+    return when {
+        orig != null && !sameAsCurrent(orig) -> orig
+        hq != null && !sameAsCurrent(hq) && (orig == null || !sameAsCurrent(orig)) -> hq
+        else -> null
+    }
+}
+
+/** Draws normalized frame [shapes] and [anchors] onto a mutable copy of [source] for annotated still export. */
+internal fun burnAnnotationsOntoBitmap(
+    source: android.graphics.Bitmap,
+    shapes: List<Shape>,
+    anchors: List<androidx.compose.ui.geometry.Offset>,
+): android.graphics.Bitmap {
+    val out = source.copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        ?: error("Could not allocate mutable bitmap for annotations")
+    val canvas = android.graphics.Canvas(out)
+    val w = out.width.toFloat()
+    val h = out.height.toFloat()
+    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+        strokeCap = android.graphics.Paint.Cap.ROUND
+        strokeJoin = android.graphics.Paint.Join.ROUND
+    }
+    val path = android.graphics.Path()
+    for (s in shapes) {
+        if (s.points.isEmpty()) continue
+        val sw = (s.size / 1000f * w).coerceIn(2f, (w * 0.025f).coerceAtLeast(18f))
+        paint.color = android.graphics.Color.argb(
+            (s.color.alpha * 255).toInt(),
+            (s.color.red * 255).toInt(),
+            (s.color.green * 255).toInt(),
+            (s.color.blue * 255).toInt(),
+        )
+        paint.strokeWidth = sw
+        when (s.tool) {
+            DrawTool.Pen -> {
+                if (s.points.size == 1) {
+                    paint.style = android.graphics.Paint.Style.FILL
+                    canvas.drawCircle(s.points[0].x * w, s.points[0].y * h, sw / 2f, paint)
+                } else {
+                    paint.style = android.graphics.Paint.Style.STROKE
+                    path.rewind()
+                    var prevX = s.points[0].x * w
+                    var prevY = s.points[0].y * h
+                    path.moveTo(prevX, prevY)
+                    for (i in 1 until s.points.size) {
+                        val curX = s.points[i].x * w
+                        val curY = s.points[i].y * h
+                        path.quadTo(prevX, prevY, (prevX + curX) * 0.5f, (prevY + curY) * 0.5f)
+                        prevX = curX
+                        prevY = curY
+                    }
+                    path.lineTo(prevX, prevY)
+                    canvas.drawPath(path, paint)
+                }
+            }
+            DrawTool.Line -> {
+                paint.style = android.graphics.Paint.Style.STROKE
+                val a = s.points.first()
+                val b = s.points.last()
+                canvas.drawLine(a.x * w, a.y * h, b.x * w, b.y * h, paint)
+            }
+            DrawTool.Arrow -> {
+                paint.style = android.graphics.Paint.Style.STROKE
+                val a = s.points.first()
+                val b = s.points.last()
+                val ax = a.x * w; val ay = a.y * h
+                val bx = b.x * w; val by = b.y * h
+                canvas.drawLine(ax, ay, bx, by, paint)
+                val angle = kotlin.math.atan2(by - ay, bx - ax)
+                val head = sw * 4.2f
+                val spread = 0.5f
+                canvas.drawLine(bx, by, bx - head * kotlin.math.cos(angle - spread), by - head * kotlin.math.sin(angle - spread), paint)
+                canvas.drawLine(bx, by, bx - head * kotlin.math.cos(angle + spread), by - head * kotlin.math.sin(angle + spread), paint)
+            }
+            DrawTool.Rect -> {
+                paint.style = android.graphics.Paint.Style.STROKE
+                val a = s.points.first()
+                val b = s.points.last()
+                val rect = android.graphics.RectF(
+                    minOf(a.x, b.x) * w, minOf(a.y, b.y) * h,
+                    maxOf(a.x, b.x) * w, maxOf(a.y, b.y) * h,
+                )
+                canvas.drawRoundRect(rect, sw * 1.2f, sw * 1.2f, paint)
+            }
+        }
+    }
+    if (anchors.isNotEmpty()) {
+        val rOuter = (w * 0.014f).coerceIn(8f, 28f)
+        val rInner = rOuter * 0.72f
+        paint.style = android.graphics.Paint.Style.FILL
+        for (pin in anchors) {
+            val cx = pin.x * w
+            val cy = pin.y * h
+            paint.color = android.graphics.Color.WHITE
+            canvas.drawCircle(cx, cy, rOuter, paint)
+            paint.color = android.graphics.Color.rgb(0x9B, 0x6B, 0xFF)
+            canvas.drawCircle(cx, cy, rInner, paint)
+        }
+    }
+    return out
 }

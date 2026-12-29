@@ -26,6 +26,7 @@ private val Context.dataStore by preferencesDataStore("settings")
  */
 enum class PlaybackQuality(val label: String, @StringRes val labelRes: Int, val height: Int? = null) {
     Auto("Auto", R.string.core_quality_auto),
+    Original("Original", R.string.core_quality_original),
     P2160("2160p (4K)", R.string.core_quality_2160, 2160),
     P1080("1080p (HD)", R.string.core_quality_1080, 1080),
     P720("720p (HD)", R.string.core_quality_720, 720),
@@ -60,8 +61,14 @@ enum class CardAspect(val label: String, val ratio: Float) {
 }
 enum class TimeFormat(val label: String, @StringRes val labelRes: Int) {
     Timecode("Timecode", R.string.core_time_format_timecode),
+    SourceTimecode("Source TC", R.string.core_time_format_source_tc),
     Standard("Standard", R.string.core_time_format_standard),
     Frames("Frames", R.string.core_time_format_frames),
+}
+/** Quality used when saving files for offline review. */
+enum class OfflineQuality(val label: String, @StringRes val labelRes: Int) {
+    Standard("Standard proxy", R.string.core_offline_quality_standard),
+    Original("Original", R.string.core_offline_quality_original),
 }
 /** [local] orders are applied on the phone to the name-sorted list (the API can't sort by them). */
 enum class SortOrder(val api: String, val label: String, @StringRes val labelRes: Int, val local: Boolean = false) {
@@ -79,6 +86,7 @@ data class AppSettings(
     val layout: BrowseLayout = BrowseLayout.Grid,
     val sort: SortOrder = SortOrder.NameAsc,
     val cellularTransfers: Boolean = true,
+    val offlineQuality: OfflineQuality = OfflineQuality.Standard,
     val loopPlayback: Boolean = false,
     val timeFormat: TimeFormat = TimeFormat.Timecode,
     val autoplay: Boolean = true,
@@ -175,6 +183,7 @@ class SettingsStore(
             prefs[K_LAYOUT] = next.layout.name
             prefs[K_SORT] = next.sort.name
             prefs[K_CELL] = next.cellularTransfers
+            prefs[K_OFFLINE_QUALITY] = next.offlineQuality.name
             prefs[K_LOOP] = next.loopPlayback
             prefs[K_TIME] = next.timeFormat.name
             prefs[K_AUTOPLAY] = next.autoplay
@@ -219,6 +228,7 @@ class SettingsStore(
         layout = enumOr(this[K_LAYOUT], BrowseLayout.Grid),
         sort = enumOr(this[K_SORT], SortOrder.NameAsc),
         cellularTransfers = this[K_CELL] ?: true,
+        offlineQuality = enumOr(this[K_OFFLINE_QUALITY], OfflineQuality.Standard),
         loopPlayback = this[K_LOOP] ?: false,
         timeFormat = enumOr(this[K_TIME], TimeFormat.Timecode),
         autoplay = this[K_AUTOPLAY] ?: true,
@@ -264,6 +274,7 @@ class SettingsStore(
         val K_LAYOUT = stringPreferencesKey("layout")
         val K_SORT = stringPreferencesKey("sort")
         val K_CELL = booleanPreferencesKey("cellular")
+        val K_OFFLINE_QUALITY = stringPreferencesKey("offline_quality")
         val K_LOOP = booleanPreferencesKey("loop")
         val K_TIME = stringPreferencesKey("time_format")
         val K_AUTOPLAY = booleanPreferencesKey("autoplay")

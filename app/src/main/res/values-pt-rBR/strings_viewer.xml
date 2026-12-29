@@ -285,7 +285,16 @@
     <string name="viewer_msg_version_removed_from_stack">Removida da pilha: agora é um arquivo separado na pasta</string>
     <string name="viewer_msg_comment_deleted">Comentário excluído</string>
     <string name="viewer_msg_no_frame">Ainda não há frame para capturar</string>
-    <string name="viewer_msg_still_saved">Still salvo em Pictures/Finalish</string>
+    <string name="viewer_msg_still_saved">Quadro salvo (%1$d×%2$d)</string>
+    <string name="viewer_still_annotations_title">Salvar quadro</string>
+    <string name="viewer_still_annotations_body">Incluir as anotações visíveis neste quadro?</string>
+    <string name="viewer_still_include_annotations">Incluir anotações</string>
+    <string name="viewer_still_clean_frame">Quadro limpo</string>
+    <string name="viewer_compare_offset_minus">Diminuir deslocamento de sincronia</string>
+    <string name="viewer_compare_offset_plus">Aumentar deslocamento de sincronia</string>
+    <string name="viewer_compare_offset_value">Desloc. %1$s</string>
+    <string name="viewer_unplayable_format_title">Formato não reproduzível no dispositivo</string>
+    <string name="viewer_unplayable_format_body">Formato não reproduzível no dispositivo — baixe o original para visualizar.</string>
     <string name="viewer_msg_still_failed">Não foi possível salvar o still</string>
     <string name="viewer_msg_added_to_share">Adicionado a “%1$s”</string>
     <string name="viewer_msg_share_fallback">compartilhamento</string>

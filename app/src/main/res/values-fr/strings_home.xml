@@ -24,6 +24,7 @@
     <string name="settings_notifications_hint">Vérification en arrière-plan environ toutes les 15 minutes, pour les fichiers ouverts ou importés récemment et les liens que vous avez créés.</string>
     <string name="settings_section_transfers">Transferts</string>
     <string name="settings_use_mobile_data">Utiliser les données mobiles</string>
+    <string name="settings_offline_quality">Qualité hors ligne</string>
     <string name="settings_section_account">Compte</string>
     <string name="settings_groups">Groupes</string>
     <string name="settings_metadata_fields">Champs de métadonnées</string>

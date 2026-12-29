@@ -57,15 +57,22 @@ class ViewerViewModel(
     private val http: OkHttpClient,
     newPlayer: () -> PlayerController,
 ) : AndroidViewModel(app) {
+    private val failedStreamUrls = mutableSetOf<String>()
+
     val player: PlayerController = newPlayer().also { p ->
-        // An original that won't decode after all: fall back to the transcode once.
+        // On decode or stream error, step down the fallback chain (Original → HQ → Efficient → 180p).
         p.onError = { failed ->
             val f = session.state.value.file
-            val fallback = f?.takeIf { it.kind == MediaKind.Audio && failed != null && failed == it.urlOf(RenditionSource.Original) }
-                ?.let { it.mediaLinks?.highQuality?.streamUrl ?: it.mediaLinks?.efficient?.streamUrl }
+            if (failed != null) failedStreamUrls += failed
+            val fallback = f?.let {
+                nextFallbackUrl(it, failed, renditionsProbe.isOriginalPlayable(it), failedStreamUrls)
+            }
             if (fallback != null) {
-                dev.finalish.core.util.AppLog.i("Original audio didn't decode; playing the transcode")
-                p.load(fallback, autoplay = true)
+                dev.finalish.core.util.AppLog.i("Playback stream failed; falling back to next rendition")
+                p.reload(fallback, p.currentPositionMs, play = p.player.playWhenReady)
+                true
+            } else if (f != null && isUnplayableProFormatOnly(f)) {
+                _state.update { it.copy(unplayableFormat = true, preparing = false) }
                 true
             } else false
         }
@@ -88,6 +95,24 @@ class ViewerViewModel(
     private val actions = ViewerFileActions(session, transferManager)
     val composer: StateFlow<ComposerState> = comments.composer
     fun updateSettings(block: (AppSettings) -> AppSettings) = settingsStore.update(block)
+
+    private var lastMetered: Boolean? = null
+    private val connectivityManager: ConnectivityManager? =
+        runCatching { app.getSystemService(ConnectivityManager::class.java) }.getOrNull()
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
+            val meteredNow = !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+            val prev = lastMetered
+            lastMetered = meteredNow
+            if (prev != null && prev != meteredNow && settings.value.quality == PlaybackQuality.Auto) {
+                viewModelScope.launch { reevaluateQuality() }
+            }
+        }
+    }
+
+    init {
+        runCatching { connectivityManager?.registerDefaultNetworkCallback(networkCallback) }
+    }
 
     private val _view = MutableStateFlow(ViewOptions())
     val view = _view.asStateFlow()
@@ -178,16 +203,21 @@ class ViewerViewModel(
                 selectedCommentId = null,
                 preparing = false,
                 mediaUnavailable = false,
+                unplayableFormat = false,
             )
         }
         comments.resetComposer()
         // Each version gets its own playback recoveries.
         recoveries = 0
+        failedStreamUrls.clear()
         fileJob?.cancel()
         preparingJob?.cancel()
         scrubJob?.cancel()
         pendingScrub = null
-        metadata.load(fileId)
+        metadata.load(fileId) { updated ->
+            renditionsProbe.refreshOriginal(updated)
+            reevaluateQuality()
+        }
         fileJob = viewModelScope.launch {
             repo.file(account, fileId).collect { r ->
                 r.data?.let { f ->
@@ -222,7 +252,7 @@ class ViewerViewModel(
     }
 
     private fun startPlayback(f: Asset) {
-        renditionsProbe.probe(f)
+        renditionsProbe.probe(f) { viewModelScope.launch { reevaluateQuality() } }
         val local = _state.value.offlinePath
         // Defer scrub-proxy download/decode until the player is ready or the user starts dragging
         // the timeline, and never fall back to downloading a heavy 720p efficient stream over the
@@ -242,12 +272,34 @@ class ViewerViewModel(
         if (f.kind != MediaKind.Video && f.kind != MediaKind.Audio) return
         val url = local?.let { "file://$it" } ?: pickStreamUrl(f) ?: run {
             dev.finalish.core.util.AppLog.i("No playable link (${f.media.mediaType}, status=${f.media.status})")
-            if (mediaState(f, hasLink = false) == MediaState.Unavailable) showUnavailable() else waitForRendition(f.id)
+            when (mediaState(f, hasLink = false)) {
+                MediaState.Preparing -> waitForRendition(f.id)
+                MediaState.Unavailable -> {
+                    if (isUnplayableProFormatOnly(f)) {
+                        preparingJob?.cancel()
+                        _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = true) }
+                    } else {
+                        showUnavailable()
+                    }
+                }
+                MediaState.Ready -> Unit
+            }
             return
         }
         preparingJob?.cancel()
-        _state.update { it.copy(preparing = false, mediaUnavailable = false) }
+        _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = false) }
         player.load(url, autoplay = settings.value.autoplay && f.kind == MediaKind.Video)
+    }
+
+    /** Re-evaluates the chosen rendition after probe() resolves heights or network metered state changes. */
+    private fun reevaluateQuality() {
+        val f = _state.value.file ?: return
+        if (_state.value.offlinePath != null || f.kind != MediaKind.Video) return
+        if (player.loadedUri == null) return
+        val desired = pickStreamUrl(f) ?: return
+        if (desired != player.loadedUri && desired !in failedStreamUrls) {
+            player.load(desired, autoplay = player.isPlaying)
+        }
     }
 
     private var preparingJob: Job? = null
@@ -295,9 +347,17 @@ class ViewerViewModel(
                         startPlayback(f)
                         return@launch
                     }
-                    // Transcoding finished without a link for this user: stop polling.
+                    // Transcoding finished or failed without a playable link: stop polling.
                     MediaState.Unavailable -> {
-                        _state.update { it.copy(file = metadata.withMeta(f), preparing = false, mediaUnavailable = true) }
+                        val unplayable = isUnplayableProFormatOnly(f)
+                        _state.update {
+                            it.copy(
+                                file = metadata.withMeta(f),
+                                preparing = false,
+                                mediaUnavailable = !unplayable,
+                                unplayableFormat = unplayable,
+                            )
+                        }
                         return@launch
                     }
                     MediaState.Preparing -> _state.update { it.copy(file = metadata.withMeta(f), preparing = true) }
@@ -471,7 +531,15 @@ class ViewerViewModel(
     val projectShares: StateFlow<List<Share>?> = actions.projectShares
     /** Fires when the file is gone (deleted here): the viewer closes. */
     val closed: SharedFlow<Unit> = actions.closed
-    fun downloadStill() = actions.downloadStill()
+    fun downloadStill(includeAnnotations: Boolean = false, frameComments: List<Comment> = emptyList()) {
+        val shapes = if (includeAnnotations) {
+            frameComments.flatMap { AnnotationCodec.decode(it.annotation) } + composer.value.shapes
+        } else emptyList()
+        val anchors = if (includeAnnotations) {
+            frameComments.mapNotNull { it.anchor?.let { a -> Offset(a.x, a.y) } } + listOfNotNull(composer.value.anchor)
+        } else emptyList()
+        actions.downloadStill(includeAnnotations = includeAnnotations, shapes = shapes, anchors = anchors)
+    }
     fun loadProjectShares() = actions.loadProjectShares()
     fun addToShare(share: Share) = actions.addToShare(share)
     suspend fun projectLocation(): Triple<String, String, String>? = actions.projectLocation()
@@ -510,14 +578,20 @@ class ViewerViewModel(
                 val l = fresh.mediaLinks
                 val candidates = listOfNotNull(
                     pickStreamUrl(fresh),
-                    // ExoPlayer plays any original audio (mp3/wav/aac…) and mp4/mov video directly.
+                    // Never force original for quicktime/ProRes unless codec-aware hardware check confirms playability.
                     l?.original?.inlineUrl?.takeIf {
-                        fresh.kind == MediaKind.Audio || fresh.mediaType?.contains("mp4") == true || fresh.mediaType?.contains("quicktime") == true
+                        fresh.kind == MediaKind.Audio || renditionsProbe.isOriginalPlayable(fresh)
                     },
+                    l?.highQuality?.streamUrl,
                     l?.efficient?.streamUrl,
                     l?.video180?.streamUrl,
                 ).distinct()
-                val url = candidates.getOrNull(attempt) ?: candidates.lastOrNull() ?: return@onSuccess
+                val url = candidates.getOrNull(attempt) ?: candidates.lastOrNull() ?: run {
+                    if (isUnplayableProFormatOnly(fresh)) {
+                        _state.update { it.copy(unplayableFormat = true, preparing = false) }
+                    }
+                    return@onSuccess
+                }
                 dev.finalish.core.util.AppLog.i("Playback recovery #${attempt + 1} at ${position}ms")
                 player.reload(url, position, play = true)
             }
@@ -535,6 +609,7 @@ class ViewerViewModel(
     }
 
     override fun onCleared() {
+        runCatching { connectivityManager?.unregisterNetworkCallback(networkCallback) }
         scrubJob?.cancel()
         scrub.close()
         player.release()

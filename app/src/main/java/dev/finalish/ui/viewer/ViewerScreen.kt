@@ -98,6 +98,7 @@ fun ViewerScreen(
     LaunchedEffect(Unit) { vm.closed.collect { onBack() } }
     var renaming by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
+    var stillDialog by remember { mutableStateOf(false) }
 
     // Full screen: comments beside the picture (mockup), toggled from the top bar.
     var fsComments by rememberSaveable { mutableStateOf(false) }
@@ -150,7 +151,8 @@ fun ViewerScreen(
     }
 
     val fps = vm.fps()
-    val timeLabel: (Long) -> String = { formatTime(it, fps, settings.timeFormat) }
+    val sourceTc = remember(state.file, fps) { state.file?.sourceTimecode(fps) ?: SourceTimecode() }
+    val timeLabel: (Long) -> String = { formatTime(it, fps, settings.timeFormat, sourceTc.startFrame, sourceTc.dropFrame) }
 
     // Annotations visible on the frame: the selected comment, or any comment at the paused playhead.
     val frameComments by remember(state.comments, state.selectedCommentId, controller.isPlaying, state.kind, view.showAnnotations, fps) {
@@ -167,6 +169,13 @@ fun ViewerScreen(
                 }
             }
         }
+    }
+
+    val requestDownloadStill: () -> Unit = {
+        controller.pause()
+        val hasAnnotations = frameComments.any { it.annotation != null || it.anchor != null } ||
+            composer.shapes.isNotEmpty() || composer.anchor != null
+        if (hasAnnotations) stillDialog = true else vm.downloadStill(includeAnnotations = false)
     }
 
     val file = state.file
@@ -256,6 +265,7 @@ fun ViewerScreen(
                 commentsOpen = fsComments,
                 onToggleComments = { fsComments = !fsComments },
                 onCommentHere = { fsComments = true; vm.requestComposerFocus() },
+                onDownloadStill = requestDownloadStill,
             )
         }
 
@@ -293,7 +303,7 @@ fun ViewerScreen(
                     ViewerTopBar(file, state, onBack, onMore = { actions = true }, onVersions = { vm.setTab(PanelTab.Versions) }, onStatus = { opt -> file.statusField?.let { vm.setSelect(it, opt) } })
                     stage(Modifier.weight(1f).fillMaxWidth())
                     if (file.kind == MediaKind.Video || file.kind == MediaKind.Audio) {
-                        TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen)
+                        TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen, onDownloadStill = requestDownloadStill)
                     }
                 }
                 SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.width(400.dp).fillMaxHeight().statusBarsPadding())
@@ -328,7 +338,7 @@ fun ViewerScreen(
                 )
                 // Short screens: while typing, the transport bar steps aside too, so the composer fits.
                 if ((file.kind == MediaKind.Video || file.kind == MediaKind.Audio) && !(typing && boxH < 760.dp)) {
-                    TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen)
+                    TransportBar(controller, state, vm, timeLabel, fps, onToggleFullscreen = toggleFullscreen, onDownloadStill = requestDownloadStill)
                 }
                 SidePanel(state, composer, vm, fps, timeLabel, onShare = { share = true }, onCompare = onCompare, onNewVersion = pickNewVersion, modifier = Modifier.weight(1f))
             }
@@ -372,7 +382,28 @@ fun ViewerScreen(
             },
             onRename = { renaming = true },
             onDelete = { deleting = true },
+            onDownloadStill = requestDownloadStill,
             onDismiss = { actions = false },
+        )
+    }
+    if (stillDialog) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { stillDialog = false },
+            containerColor = Palette.Surface2,
+            title = { Text(stringResource(R.string.viewer_still_annotations_title)) },
+            text = { Text(stringResource(R.string.viewer_still_annotations_body), color = Palette.TextSecondary) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    stillDialog = false
+                    vm.downloadStill(includeAnnotations = true, frameComments = frameComments)
+                }) { Text(stringResource(R.string.viewer_still_include_annotations)) }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    stillDialog = false
+                    vm.downloadStill(includeAnnotations = false)
+                }) { Text(stringResource(R.string.viewer_still_clean_frame)) }
+            },
         )
     }
     if (renaming && file != null) {

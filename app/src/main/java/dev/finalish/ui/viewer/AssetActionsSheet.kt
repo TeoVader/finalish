@@ -94,6 +94,7 @@ fun AssetActionsSheet(
     onViewInProject: () -> Unit,
     onRename: () -> Unit = {},
     onDelete: () -> Unit = {},
+    onDownloadStill: () -> Unit = vm::downloadStill,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -147,7 +148,7 @@ fun AssetActionsSheet(
                         }
                         Group {
                             if (file.kind == MediaKind.Video && downloadable) {
-                                ActionRow(Icons.Rounded.Image, stringResource(R.string.viewer_action_save_frame)) { vm.downloadStill(); onDismiss() }
+                                ActionRow(Icons.Rounded.Image, stringResource(R.string.viewer_action_save_frame)) { onDownloadStill(); onDismiss() }
                             }
                             if (access.manage) {
                                 ActionRow(Icons.AutoMirrored.Rounded.DriveFileMove, stringResource(R.string.viewer_action_move_to)) { onDismiss(); onMove() }
