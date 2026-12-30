@@ -50,4 +50,45 @@ class AccountPeopleTest : ViewModelTest() {
         val expected = app.getString(R.string.members_is_now_role, "Bo", app.getString(R.string.members_role_account_admin))
         assertEquals(listOf(expected), awaitValue(messages) { it.isNotEmpty() })
     }
+
+    @Test fun `tapping an account member loads and dismisses their memberships`() {
+        val vm = bind("""["owner"]""")
+        frameio.on(
+            "GET accounts/acc/users/u2/memberships",
+            page(
+                """{"type":"group","id":"g1","name":"Editors"}""",
+                """{"type":"workspace","id":"ws1","name":"Commercial","role":"editor"}""",
+                """{"type":"project","id":"p1","name":"Saltmarsh","role":"full_access"}""",
+            ),
+        )
+
+        val member = vm.state.value.members!![1]
+        vm.onEvent(MembersEvent.InspectMemberships(member))
+        val loaded = awaitValue(vm.state) { it.inspectedMemberships != null }
+        assertEquals("u2", loaded.inspectedUser?.user?.id)
+        assertEquals(listOf("group", "workspace", "project"), loaded.inspectedMemberships!!.map { it.type })
+        assertEquals(listOf(null, "editor", "full_access"), loaded.inspectedMemberships.map { it.role })
+
+        vm.onEvent(MembersEvent.DismissMemberships)
+        assertEquals(null, vm.state.value.inspectedUser)
+        assertEquals(null, vm.state.value.inspectedMemberships)
+    }
+
+    @Test fun `memberships error can be retried`() {
+        val vm = bind("""["owner"]""")
+        frameio.on("GET accounts/acc/users/u2/memberships", """{"errors":[{"detail":"Unavailable"}]}""", code = 500)
+
+        vm.onEvent(MembersEvent.InspectMemberships(vm.state.value.members!![1]))
+        val failed = awaitValue(vm.state) { it.inspectedMembershipsError != null }
+        assertEquals(null, failed.inspectedMemberships)
+
+        frameio.on(
+            "GET accounts/acc/users/u2/memberships",
+            page("""{"type":"project","id":"p1","name":"Saltmarsh","role":"viewer"}"""),
+        )
+        vm.onEvent(MembersEvent.RetryMemberships)
+        val recovered = awaitValue(vm.state) { it.inspectedMemberships != null }
+        assertEquals(1, recovered.inspectedMemberships!!.size)
+        assertEquals(null, recovered.inspectedMembershipsError)
+    }
 }

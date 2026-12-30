@@ -42,4 +42,19 @@ class ShareAssetsTest : ViewModelTest() {
         assertTrue(partials.isEmpty())
         assertEquals(listOf(route), frameio.calls)
     }
+
+    @Test fun `multiple missing thumbnails use bulk_get in one call`() = runBlocking {
+        val bare2 = """{"id":"a2","type":"file","name":"cut2.mov"}"""
+        val pictured2 = """{"id":"a2","type":"file","name":"cut2.mov","media_links":{"thumbnail":{"url":"https://x/t2.jpg"}}}"""
+        frameio.on(route, page(bare, bare2))
+        frameio.on(
+            "POST accounts/acc/files/bulk_get",
+            """{"data":[{"id":"a1","status":200,"file":$pictured},{"id":"a2","status":200,"file":$pictured2}]}""",
+        )
+
+        val all = frameio.repository.shareAssets("acc", "s1")
+
+        assertEquals(listOf("https://x/t.jpg", "https://x/t2.jpg"), all.map { it.thumbnailUrl })
+        assertEquals(listOf(route, "POST accounts/acc/files/bulk_get"), frameio.calls)
+    }
 }

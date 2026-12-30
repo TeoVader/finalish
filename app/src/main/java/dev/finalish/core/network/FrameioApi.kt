@@ -118,6 +118,15 @@ interface FrameioApi {
         @Query("include") include: String = INCLUDE_PLAYBACK,
     ): DataEnvelope<Asset>
 
+    /** Fetch 1..50 files from the same project in a single call (experimental API). */
+    @Headers(EXPERIMENTAL)
+    @POST("accounts/{account}/files/bulk_get")
+    suspend fun bulkFiles(
+        @Path("account") account: String,
+        @Body body: JsonObject,
+        @Query("include") include: String = INCLUDE_PLAYBACK,
+    ): DataEnvelope<List<dev.finalish.core.model.BulkFileGetResult>>
+
     @GET("accounts/{account}/version_stacks/{stack}")
     suspend fun versionStack(
         @Path("account") account: String,
@@ -196,7 +205,7 @@ interface FrameioApi {
     // ---- Comments ---------------------------------------------------------
 
     /** Account audit log. Used to name the authors of comments Frame.io returns without an owner. */
-    @retrofit2.http.Headers("api-version: 4.0")
+    @Headers(V4_0)
     @GET("accounts/{account}/audit_logs")
     suspend fun auditLogs(
         @Path("account") account: String,
@@ -306,9 +315,8 @@ interface FrameioApi {
     ): DataEnvelope<Share>
 
     /**
-     * Experimental API: the same share with every setting, documented under "Show share" in V4
-     * Experimental (layout, theme, accent colour, versions, transcripts, captions, watermark and
-     * its template).
+     * Experimental API: the same share plus experimental-only fields such as `watermark_template_id`
+     * (all other share settings are in V4 stable).
      */
     @Headers(EXPERIMENTAL)
     @GET("accounts/{account}/shares/{share}")
@@ -356,8 +364,8 @@ interface FrameioApi {
         @Body body: JsonObject,
     ): DataEnvelope<Share>
 
-    /** Session watermark templates of the account (experimental API). */
-    @Headers(EXPERIMENTAL)
+    /** Session watermark templates of the account (V4 stable, requires `api-version: 4.0`). */
+    @Headers(V4_0)
     @GET("accounts/{account}/session_watermark_templates")
     suspend fun watermarkTemplates(
         @Path("account") account: String,
@@ -365,7 +373,7 @@ interface FrameioApi {
         @Query("sort") sort: String = "name_asc",
     ): PageEnvelope<dev.finalish.core.model.WatermarkTemplate>
 
-    @Headers(EXPERIMENTAL)
+    @Headers(V4_0)
     @POST("accounts/{account}/session_watermark_templates")
     suspend fun createWatermarkTemplate(
         @Path("account") account: String,
@@ -373,7 +381,7 @@ interface FrameioApi {
     ): DataEnvelope<dev.finalish.core.model.WatermarkTemplate>
 
     /** Blocks sent here replace the template's blocks wholesale. */
-    @Headers(EXPERIMENTAL)
+    @Headers(V4_0)
     @PATCH("accounts/{account}/session_watermark_templates/{template}")
     suspend fun updateWatermarkTemplate(
         @Path("account") account: String,
@@ -415,13 +423,23 @@ interface FrameioApi {
     ): Response<Unit>
 
     @GET("accounts/{account}/users")
-    @Headers(EXPERIMENTAL)
     suspend fun accountUsers(
         @Path("account") account: String,
         @Query("sort") sort: String = "name_asc",
         @Query("page_size") pageSize: Int = 100,
         @Query("after") after: String? = null,
     ): PageEnvelope<dev.finalish.core.model.UserRole>
+
+    /** Groups, workspaces, and projects a user belongs to on an account (no `api-version` header required). */
+    @GET("accounts/{account}/users/{user}/memberships")
+    suspend fun userMemberships(
+        @Path("account") account: String,
+        @Path("user") user: String,
+        @Query("type") type: String? = null,
+        @Query("sort") sort: String? = "name_asc",
+        @Query("page_size") pageSize: Int = 100,
+        @Query("after") after: String? = null,
+    ): PageEnvelope<dev.finalish.core.model.AccountUserMembership>
 
     @GET("accounts/{account}/{scope}/{id}/users")
     suspend fun members(
@@ -474,7 +492,6 @@ interface FrameioApi {
         @Body body: JsonObject,
     ): DataEnvelope<dev.finalish.core.model.UserGroup>
 
-    @Headers(EXPERIMENTAL)
     @DELETE("accounts/{account}/groups/{group}")
     suspend fun deleteGroup(
         @Path("account") account: String,
@@ -490,7 +507,6 @@ interface FrameioApi {
         @Query("after") after: String? = null,
     ): PageEnvelope<User>
 
-    @Headers(EXPERIMENTAL)
     @POST("accounts/{account}/groups/{group}/users")
     suspend fun addGroupUsers(
         @Path("account") account: String,
@@ -498,7 +514,6 @@ interface FrameioApi {
         @Body body: JsonObject,
     ): Response<Unit>
 
-    @Headers(EXPERIMENTAL)
     @DELETE("accounts/{account}/groups/{group}/users/{user}")
     suspend fun removeGroupUser(
         @Path("account") account: String,
@@ -506,17 +521,23 @@ interface FrameioApi {
         @Path("user") user: String,
     ): Response<Unit>
 
-    /** Groups with a role on a project or workspace; [scope] is "projects" or "workspaces". */
-    @Headers(EXPERIMENTAL)
-    @GET("accounts/{account}/{scope}/{id}/groups")
-    suspend fun scopeGroups(
+    /** Groups with a role on a project (V4 stable). */
+    @GET("accounts/{account}/projects/{project}/groups")
+    suspend fun projectGroups(
         @Path("account") account: String,
-        @Path("scope") scope: String,
-        @Path("id") id: String,
+        @Path("project") project: String,
         @Query("page_size") pageSize: Int = 100,
     ): PageEnvelope<dev.finalish.core.model.GroupRole>
 
+    /** Groups with a role on a workspace (experimental API). */
     @Headers(EXPERIMENTAL)
+    @GET("accounts/{account}/workspaces/{workspace}/groups")
+    suspend fun workspaceGroups(
+        @Path("account") account: String,
+        @Path("workspace") workspace: String,
+        @Query("page_size") pageSize: Int = 100,
+    ): PageEnvelope<dev.finalish.core.model.GroupRole>
+
     @PATCH("accounts/{account}/{scope}/{id}/groups/{group}")
     suspend fun setGroupRole(
         @Path("account") account: String,
@@ -526,7 +547,6 @@ interface FrameioApi {
         @Body body: JsonObject,
     ): Response<Unit>
 
-    @Headers(EXPERIMENTAL)
     @DELETE("accounts/{account}/{scope}/{id}/groups/{group}")
     suspend fun removeGroupRole(
         @Path("account") account: String,
@@ -644,7 +664,6 @@ interface FrameioApi {
     ): Response<Unit>
 
     @PATCH("accounts/{account}/version_stacks/{stack}/versions")
-    @Headers(EXPERIMENTAL)
     suspend fun reorderVersion(
         @Path("account") account: String,
         @Path("stack") stack: String,
@@ -662,6 +681,9 @@ interface FrameioApi {
     companion object {
         /** Endpoints Frame.io still marks experimental reject requests without this header (404 "no route"). */
         const val EXPERIMENTAL = "api-version: experimental"
+
+        /** V4 stable endpoints that require an explicit `api-version: 4.0` header (audit logs, watermark templates). */
+        const val V4_0 = "api-version: 4.0"
 
         const val BASE_URL = "https://api.frame.io/v4/"
 

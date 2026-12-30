@@ -227,6 +227,8 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         }
         try {
             progress(force = true)
+            val prefetchedUrls = HashMap<String, String?>()
+            var prefetchedAt = 0L
             while (job.next < job.items.size) {
                 if (!current()) {
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
@@ -237,8 +239,15 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                     return Result.failure()
                 }
                 val item = job.items[job.next]
-                val url = runCatchingCancellable { c.repository.fileNow(job.account, item.fileId).mediaLinks?.original?.downloadUrl }
-                    .getOrElse { err ->
+                if (System.currentTimeMillis() - prefetchedAt > URL_PREFETCH_TTL_MS) prefetchedUrls.clear()
+                val url = if (item.fileId in prefetchedUrls) {
+                    prefetchedUrls.remove(item.fileId)
+                } else {
+                    val batchEnd = (job.next + URL_PREFETCH_BATCH).coerceAtMost(job.items.size)
+                    val batchIds = job.items.subList(job.next, batchEnd).map { it.fileId }
+                    val fetched = runCatchingCancellable {
+                        c.repository.filesBulk(job.account, batchIds, include = "media_links.original")
+                    }.getOrElse { err ->
                         if (!current()) {
                             if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                             return Result.failure()
@@ -251,6 +260,14 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                         }
                         null
                     }
+                    if (fetched != null) {
+                        prefetchedAt = System.currentTimeMillis()
+                        batchIds.forEach { fid -> prefetchedUrls[fid] = fetched[fid]?.mediaLinks?.original?.downloadUrl }
+                        prefetchedUrls.remove(item.fileId)
+                    } else {
+                        null
+                    }
+                }
                 if (!current()) {
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                     return Result.failure()
@@ -444,5 +461,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         const val KEY_TITLE = "title"
         private const val MAX_IN_FLIGHT = 3
         private const val NOTIFY_INTERVAL_MS = 700L
+        private const val URL_PREFETCH_BATCH = 20
+        private const val URL_PREFETCH_TTL_MS = 15 * 60_000L
     }
 }

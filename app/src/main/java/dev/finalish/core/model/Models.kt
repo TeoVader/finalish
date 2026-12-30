@@ -42,6 +42,7 @@ data class User(
     val email: String? = null,
     @SerialName("avatar_url") val avatarUrl: String? = null,
     val active: Boolean? = null,
+    @SerialName("adobe_user_id") val adobeUserId: String? = null,
     /** [linkImageKey] of [avatarUrl], left by the disk cache when it drops the signed link. Never sent by the API. */
     @SerialName("avatar_key") val avatarKey: String? = null,
 ) {
@@ -760,6 +761,34 @@ data class UserGroup(
 data class GroupRole(
     val group: UserGroup,
     val role: String? = null,
+)
+
+/** One of an account user's group, workspace, or project memberships (`GET /users/{user}/memberships`). */
+@Immutable
+@Serializable
+data class AccountUserMembership(
+    val id: String,
+    val type: String = "",
+    val name: String = "",
+    val role: String? = null,
+)
+
+/** Per-file error inside a `POST /files/bulk_get` response. */
+@Immutable
+@Serializable
+data class BulkFileGetError(
+    val title: String = "",
+    val detail: String = "",
+)
+
+/** One entry of `POST /files/bulk_get`: [file] is present when [status] is 200, else [error]. */
+@Immutable
+@Serializable
+data class BulkFileGetResult(
+    val id: String,
+    val status: Int = 200,
+    val file: Asset? = null,
+    val error: BulkFileGetError? = null,
 )
 
 /**

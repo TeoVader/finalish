@@ -315,4 +315,21 @@
     <string name="shares_pos_bottom_left">Unten links</string>
     <string name="shares_pos_bottom_center">Unten mittig</string>
     <string name="shares_pos_bottom_right">Unten rechts</string>
+
+    <!-- User memberships sheet -->
+    <string name="members_memberships_empty_title">Noch keine Mitgliedschaften</string>
+    <string name="members_memberships_empty_body">Diese Person gehört in diesem Konto noch keinen Gruppen, Workspaces oder Projekten an.</string>
+    <string name="members_memberships_other">Weitere</string>
+    <plurals name="members_memberships_groups">
+        <item quantity="one">%d Gruppe</item>
+        <item quantity="other">%d Gruppen</item>
+    </plurals>
+    <plurals name="members_memberships_workspaces">
+        <item quantity="one">%d Workspace</item>
+        <item quantity="other">%d Workspaces</item>
+    </plurals>
+    <plurals name="members_memberships_projects">
+        <item quantity="one">%d Projekt</item>
+        <item quantity="other">%d Projekte</item>
+    </plurals>
 </resources>
