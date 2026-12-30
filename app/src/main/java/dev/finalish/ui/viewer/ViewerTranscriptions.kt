@@ -113,7 +113,9 @@ internal class ViewerTranscriptions(
                     locale = locale,
                     versionStamp = track.updatedAt,
                 )
-                TranscriptParser.parseWebVtt(raw)
+                withContext(Dispatchers.Default) {
+                    TranscriptParser.parseWebVtt(raw)
+                }
             }
             if (loadedCuesKey != key) return@launch
             result.onSuccess { cues ->

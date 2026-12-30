@@ -4,13 +4,21 @@ import android.app.Application
 import dev.finalish.core.network.DemoInterceptor
 import dev.finalish.core.network.Network
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
+import okhttp3.ResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.BufferedSource
+import okio.Source
+import okio.Timeout
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -122,5 +130,83 @@ class TranscriptionsRepositoryTest {
         val srt = client.newCall(Request.Builder().url(srtDl.url).get().build()).execute().use { it.body.string() }
         assertTrue(srt.contains("00:00:00,500 --> 00:00:04,200"))
         assertTrue(srt.contains("marea"))
+    }
+
+    @Test fun rejectsTranscriptExceedingTenMiBByContentLengthAndByStreamSize() = runBlocking {
+        val cacheDir = tmp.newFolder("cache-limit")
+        val apiClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val body = """{"data":{"url":"https://script.frame.io/v1/huge","expires_at":"2099-01-01T00:00:00Z"}}"""
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val overLimitBytes = 10L * 1024 * 1024 + 1L
+
+        // Case 1: declared Content-Length > 10 MiB is rejected immediately without reading body.
+        val declaredOversizeClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val oversizeBody = object : ResponseBody() {
+                    override fun contentType(): MediaType = "text/vtt".toMediaType()
+                    override fun contentLength(): Long = overLimitBytes
+                    override fun source(): BufferedSource = throw AssertionError("Should reject before reading body")
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(oversizeBody)
+                    .build()
+            }
+            .build()
+
+        val repo1 = FrameioRepository(Network.api(apiClient), JsonCache(cacheDir), declaredOversizeClient)
+        val err1 = runCatching { repo1.downloadTranscriptionText("a1", "t1", format = "vtt") }.exceptionOrNull()
+        assertTrue("Expected IOException for declared oversize body, got $err1", err1 is IOException)
+
+        // Case 2: unknown Content-Length (-1) streaming > 10 MiB is rejected once cap is exceeded.
+        val streamingOversizeClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val chunk = ByteArray(64 * 1024) { 'a'.code.toByte() }
+                val infiniteSource = object : Source {
+                    var emitted = 0L
+                    override fun read(sink: Buffer, byteCount: Long): Long {
+                        if (emitted >= overLimitBytes + 1024L) return -1L
+                        val toWrite = minOf(byteCount, chunk.size.toLong()).toInt()
+                        sink.write(chunk, 0, toWrite)
+                        emitted += toWrite
+                        return toWrite.toLong()
+                    }
+                    override fun timeout(): Timeout = Timeout.NONE
+                    override fun close() {}
+                }.buffer()
+                val streamingBody = object : ResponseBody() {
+                    override fun contentType(): MediaType = "text/vtt".toMediaType()
+                    override fun contentLength(): Long = -1L
+                    override fun source(): BufferedSource = infiniteSource
+                }
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(streamingBody)
+                    .build()
+            }
+            .build()
+
+        val repo2 = FrameioRepository(Network.api(apiClient), JsonCache(cacheDir), streamingOversizeClient)
+        val err2 = runCatching { repo2.downloadTranscriptionText("a1", "t2", format = "vtt") }.exceptionOrNull()
+        assertTrue("Expected IOException for streaming oversize body, got $err2", err2 is IOException)
     }
 }

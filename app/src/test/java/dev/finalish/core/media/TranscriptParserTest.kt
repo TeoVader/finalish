@@ -112,4 +112,29 @@ class TranscriptParserTest {
         assertEquals("Middle cue", TranscriptParser.activeCueAt(cues, 7000L)?.text)
         assertEquals("Late cue", TranscriptParser.activeCueAt(cues, 11000L)?.text)
     }
+
+    @Test fun craftedVoiceTagWithManyClassesDoesNotBacktrackOrMatchFalsely() {
+        val manyClasses = ".a".repeat(40) // 80 chars of ".a" classes, no speaker
+        val vtt = """
+            WEBVTT
+
+            00:00:01.000 --> 00:00:02.000
+            <v$manyClasses>Plain line after crafted tag</v>
+
+            00:00:03.000 --> 00:00:04.000
+            <v$manyClasses Unclosed or no speaker
+
+            00:00:05.000 --> 00:00:06.000
+            <v.lead.highlight Kai Brennan>Multi-class speaker</v>
+        """.trimIndent()
+
+        val cues = TranscriptParser.parseWebVtt(vtt)
+        assertEquals(3, cues.size)
+        assertNull(cues[0].speaker)
+        assertEquals("Plain line after crafted tag", cues[0].text)
+        assertNull(cues[1].speaker)
+        assertEquals("<v$manyClasses Unclosed or no speaker", cues[1].text)
+        assertEquals("Kai Brennan", cues[2].speaker)
+        assertEquals("Multi-class speaker", cues[2].text)
+    }
 }

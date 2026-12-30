@@ -430,7 +430,8 @@ interface FrameioApi {
         @Query("after") after: String? = null,
     ): PageEnvelope<dev.finalish.core.model.UserRole>
 
-    /** Groups, workspaces, and projects a user belongs to on an account (no `api-version` header required). */
+    /** Groups, workspaces, and projects a user belongs to on an account (experimental API). */
+    @Headers(EXPERIMENTAL)
     @GET("accounts/{account}/users/{user}/memberships")
     suspend fun userMemberships(
         @Path("account") account: String,

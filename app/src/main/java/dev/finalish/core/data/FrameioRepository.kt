@@ -449,8 +449,8 @@ class FrameioRepository(
     /**
      * Fetches a batch of files in chunks of up to 50 unique IDs via `POST /files/bulk_get`,
      * returning `fileId -> Asset` for every item that succeeded (status 200). Falls back to
-     * individual `api.file(...)` calls if `bulk_get` returns 404, 405, 422 (e.g. files across
-     * multiple projects), or 5xx.
+     * individual `api.file(...)` calls if `bulk_get` returns 400, 403, 404, 405, 422 (e.g. files
+     * across multiple projects), 5xx, or an undecodable payload. Propagates 401 and 429.
      */
     suspend fun filesBulk(
         account: String,
@@ -464,6 +464,7 @@ class FrameioRepository(
             return try {
                 mapOf(id to api.file(account, id, include).data)
             } catch (e: retrofit2.HttpException) {
+                if (e.code() == 401 || e.code() == 429) throw e
                 emptyMap()
             }
         }
@@ -477,11 +478,14 @@ class FrameioRepository(
                 ).data
             } catch (e: retrofit2.HttpException) {
                 val code = e.code()
-                if (code == 404 || code == 405 || code == 422 || code in 500..599) {
+                if (code == 400 || code == 403 || code == 404 || code == 405 || code == 422 || code in 500..599) {
                     out.putAll(fetchFilesIndividually(account, chunk, include))
                     continue
                 }
                 throw e
+            } catch (_: kotlinx.serialization.SerializationException) {
+                out.putAll(fetchFilesIndividually(account, chunk, include))
+                continue
             }
             for (item in batch) {
                 val asset = item.file
@@ -500,6 +504,7 @@ class FrameioRepository(
                         try {
                             id to api.file(account, id, include).data
                         } catch (e: retrofit2.HttpException) {
+                            if (e.code() == 401 || e.code() == 429) throw e
                             null
                         }
                     }
@@ -1282,7 +1287,25 @@ class FrameioRepository(
                 val req = Request.Builder().url(link.url).get().build()
                 client.newCall(req).execute().use { resp ->
                     if (!resp.isSuccessful) throw IOException("Transcript download failed (HTTP ${resp.code})")
-                    resp.body.string()
+                    val body = resp.body
+                    val declaredLength = body.contentLength()
+                    if (declaredLength > MAX_TRANSCRIPT_BYTES) {
+                        throw IOException("Transcript exceeds maximum size ($MAX_TRANSCRIPT_BYTES bytes)")
+                    }
+                    val charset = body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8
+                    val source = body.source()
+                    val buffer = okio.Buffer()
+                    val limit = MAX_TRANSCRIPT_BYTES + 1L
+                    var total = 0L
+                    while (total < limit) {
+                        val read = source.read(buffer, limit - total)
+                        if (read == -1L) break
+                        total += read
+                    }
+                    if (total > MAX_TRANSCRIPT_BYTES) {
+                        throw IOException("Transcript exceeds maximum size ($MAX_TRANSCRIPT_BYTES bytes)")
+                    }
+                    buffer.readString(charset)
                 }
             }
             if (transcriptContentCache.size >= 64) transcriptContentCache.clear()
@@ -1373,6 +1396,7 @@ class FrameioRepository(
         const val AUDIT_WINDOW_DAYS = 6L
         const val AUDIT_MAX_PAGES = 30
         const val BULK_FILES_LIMIT = 50
+        const val MAX_TRANSCRIPT_BYTES = 10L * 1024 * 1024
     }
 }
 
