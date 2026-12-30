@@ -659,6 +659,33 @@ interface FrameioApi {
         @Query("page_size") pageSize: Int = 40,
     ): PageEnvelope<SearchHit>
 
+    // ---- Transcriptions (V4 Experimental) ---------------------------------------
+
+    @GET("accounts/{account}/files/{file}/transcriptions")
+    @Headers(EXPERIMENTAL)
+    suspend fun transcriptions(
+        @Path("account") account: String,
+        @Path("file") file: String,
+        @Query("page_size") pageSize: Int = 50,
+        @Query("after") after: String? = null,
+    ): PageEnvelope<dev.finalish.core.model.Transcription>
+
+    @GET("accounts/{account}/transcriptions/{transcription}")
+    @Headers(EXPERIMENTAL)
+    suspend fun transcription(
+        @Path("account") account: String,
+        @Path("transcription") transcription: String,
+    ): DataEnvelope<dev.finalish.core.model.Transcription>
+
+    @GET("accounts/{account}/transcriptions/{transcription}/download")
+    @Headers(EXPERIMENTAL)
+    suspend fun transcriptionDownload(
+        @Path("account") account: String,
+        @Path("transcription") transcription: String,
+        @Query("format") format: String,
+        @Query("locale") locale: String? = null,
+    ): DataEnvelope<dev.finalish.core.model.TranscriptionDownload>
+
     companion object {
         /** Endpoints Frame.io still marks experimental reject requests without this header (404 "no route"). */
         const val EXPERIMENTAL = "api-version: experimental"

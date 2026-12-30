@@ -800,3 +800,48 @@ data class FileAccess(
         }
     }
 }
+
+/**
+ * Metadata for a transcription or caption track on a file (Frame.io V4 Experimental).
+ * Content can be downloaded only when [status] is `"success"`.
+ */
+@Immutable
+@Serializable
+data class Transcription(
+    val id: String,
+    @SerialName("file_id") val fileId: String = "",
+    @SerialName("display_name") val displayName: String = "",
+    val locale: String = "",
+    val source: String = "generated",
+    val status: String = "",
+    @SerialName("created_at") val createdAt: String? = null,
+    @SerialName("updated_at") val updatedAt: String? = null,
+    @SerialName("last_edited_at") val lastEditedAt: String? = null,
+) {
+    val isReady: Boolean get() = status == "success"
+    val isProcessing: Boolean get() = status == "started"
+
+    companion object {
+        /** Translation locales accepted by `GET .../transcriptions/{id}/download?locale=...`. */
+        val SUPPORTED_TRANSLATION_LOCALES = listOf(
+            "en-US",
+            "it-IT",
+            "de-DE",
+            "es-ES",
+            "fr-FR",
+            "pt-BR",
+            "ja-JP",
+            "ko-KR",
+            "ru-RU",
+            "zh-CN",
+        )
+    }
+}
+
+/** Signed, time-limited download link for a transcription. Kept in memory only; never persisted on disk. */
+@Immutable
+@Serializable
+data class TranscriptionDownload(
+    val url: String,
+    @SerialName("expires_at") val expiresAt: String? = null,
+)

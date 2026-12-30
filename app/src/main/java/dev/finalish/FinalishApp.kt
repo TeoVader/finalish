@@ -44,6 +44,10 @@ class AppContainer(val context: Context) {
     val imageHttp: OkHttpClient = Network.imageClient(baseHttp)
     val auth = AuthManager(context, baseHttp, AppJson, appScope)
     private val apiHttp = Network.apiClient(baseHttp, auth)
+    /** Plain HTTP client without auth headers, with demo interception when demo mode is active. */
+    private val plainDownloadHttp: OkHttpClient = baseHttp.newBuilder()
+        .addInterceptor(dev.finalish.core.network.DemoInterceptor { auth.isDemo })
+        .build()
     val api: FrameioApi = Network.api(apiHttp)
     val settings = SettingsStore(context, appScope)
     private val jsonCache = JsonCache(context.cacheDir).also { cache ->
@@ -56,7 +60,7 @@ class AppContainer(val context: Context) {
             }
         }
     }
-    val repository = FrameioRepository(api, jsonCache)
+    val repository = FrameioRepository(api, jsonCache, plainDownloadHttp)
     val transfers = TransferStore(context.filesDir, loadAsync = true)
     val transferManager = TransferManager(context, transfers, settings, appScope)
     val activityWatch = dev.finalish.core.notify.ActivityWatch(context, loadAsync = true)

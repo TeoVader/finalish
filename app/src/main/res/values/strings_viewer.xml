@@ -345,4 +345,27 @@
     <string name="viewer_color_blue">Blue</string>
     <string name="viewer_color_purple">Purple</string>
     <string name="viewer_color_white">White</string>
+
+    <!-- Transcriptions & Closed Captions -->
+    <string name="viewer_tab_transcript">Transcript</string>
+    <string name="viewer_cc_short">CC</string>
+    <string name="viewer_cc_on">Turn captions off</string>
+    <string name="viewer_cc_off">Turn captions on</string>
+    <string name="viewer_cc_off_label">Off</string>
+    <string name="viewer_transcript_search_placeholder">Search transcript…</string>
+    <string name="viewer_transcript_clear_search">Clear search</string>
+    <string name="viewer_transcript_original_locale">Original</string>
+    <string name="viewer_transcript_original_locale_detail">Original (%1$s)</string>
+    <string name="viewer_transcript_translate">Translate transcript</string>
+    <string name="viewer_transcript_export">Export</string>
+    <string name="viewer_transcript_export_srt">SubRip (.srt)</string>
+    <string name="viewer_transcript_export_vtt">WebVTT (.vtt)</string>
+    <string name="viewer_transcript_export_txt">Plain text (.txt)</string>
+    <string name="viewer_transcript_generating_title">Generating transcript…</string>
+    <string name="viewer_transcript_generating_body">Frame.io is still processing this transcript.</string>
+    <string name="viewer_transcript_refresh">Check again</string>
+    <string name="viewer_transcript_unavailable_title">Transcript unavailable</string>
+    <string name="viewer_transcript_unavailable_body">This track isn\'t ready to view yet.</string>
+    <string name="viewer_transcript_no_matches">No matching lines</string>
+    <string name="viewer_transcript_empty">No transcript lines</string>
 </resources>

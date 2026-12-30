@@ -355,4 +355,27 @@
     <string name="viewer_color_blue">Azul</string>
     <string name="viewer_color_purple">Roxo</string>
     <string name="viewer_color_white">Branco</string>
+
+    <!-- Transcrições e legendas -->
+    <string name="viewer_tab_transcript">Transcrição</string>
+    <string name="viewer_cc_short">CC</string>
+    <string name="viewer_cc_on">Desativar legendas</string>
+    <string name="viewer_cc_off">Ativar legendas</string>
+    <string name="viewer_cc_off_label">Desativadas</string>
+    <string name="viewer_transcript_search_placeholder">Buscar na transcrição…</string>
+    <string name="viewer_transcript_clear_search">Limpar busca</string>
+    <string name="viewer_transcript_original_locale">Original</string>
+    <string name="viewer_transcript_original_locale_detail">Original (%1$s)</string>
+    <string name="viewer_transcript_translate">Traduzir transcrição</string>
+    <string name="viewer_transcript_export">Exportar</string>
+    <string name="viewer_transcript_export_srt">SubRip (.srt)</string>
+    <string name="viewer_transcript_export_vtt">WebVTT (.vtt)</string>
+    <string name="viewer_transcript_export_txt">Texto simples (.txt)</string>
+    <string name="viewer_transcript_generating_title">Gerando transcrição…</string>
+    <string name="viewer_transcript_generating_body">O Frame.io ainda está processando esta transcrição.</string>
+    <string name="viewer_transcript_refresh">Verificar novamente</string>
+    <string name="viewer_transcript_unavailable_title">Transcrição indisponível</string>
+    <string name="viewer_transcript_unavailable_body">Esta faixa ainda não está pronta para exibição.</string>
+    <string name="viewer_transcript_no_matches">Nenhuma linha correspondente</string>
+    <string name="viewer_transcript_empty">Nenhuma linha na transcrição</string>
 </resources>

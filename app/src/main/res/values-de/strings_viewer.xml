@@ -343,4 +343,27 @@
     <string name="viewer_color_blue">Blau</string>
     <string name="viewer_color_purple">Violett</string>
     <string name="viewer_color_white">Weiß</string>
+
+    <!-- Transkriptionen & Untertitel -->
+    <string name="viewer_tab_transcript">Transkript</string>
+    <string name="viewer_cc_short">CC</string>
+    <string name="viewer_cc_on">Untertitel ausblenden</string>
+    <string name="viewer_cc_off">Untertitel einblenden</string>
+    <string name="viewer_cc_off_label">Aus</string>
+    <string name="viewer_transcript_search_placeholder">Transkript durchsuchen…</string>
+    <string name="viewer_transcript_clear_search">Suche löschen</string>
+    <string name="viewer_transcript_original_locale">Original</string>
+    <string name="viewer_transcript_original_locale_detail">Original (%1$s)</string>
+    <string name="viewer_transcript_translate">Transkript übersetzen</string>
+    <string name="viewer_transcript_export">Exportieren</string>
+    <string name="viewer_transcript_export_srt">SubRip (.srt)</string>
+    <string name="viewer_transcript_export_vtt">WebVTT (.vtt)</string>
+    <string name="viewer_transcript_export_txt">Klartext (.txt)</string>
+    <string name="viewer_transcript_generating_title">Transkript wird erstellt…</string>
+    <string name="viewer_transcript_generating_body">Frame.io verarbeitet dieses Transkript noch.</string>
+    <string name="viewer_transcript_refresh">Erneut prüfen</string>
+    <string name="viewer_transcript_unavailable_title">Transkript nicht verfügbar</string>
+    <string name="viewer_transcript_unavailable_body">Diese Spur ist noch nicht bereit zur Anzeige.</string>
+    <string name="viewer_transcript_no_matches">Keine passenden Zeilen</string>
+    <string name="viewer_transcript_empty">Keine Transkriptzeilen</string>
 </resources>

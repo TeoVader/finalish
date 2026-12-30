@@ -3,9 +3,12 @@ package dev.finalish.ui.viewer
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import dev.finalish.core.media.TranscriptCue
+import dev.finalish.core.media.TranscriptParser
 import dev.finalish.core.model.Asset
 import dev.finalish.core.model.Comment
 import dev.finalish.core.model.MediaKind
+import dev.finalish.core.model.Transcription
 import dev.finalish.core.model.User
 import dev.finalish.ui.theme.Palette
 
@@ -16,8 +19,37 @@ enum class CommentFilter(@androidx.annotation.StringRes val labelRes: Int) {
 }
 enum class PanelTab(@androidx.annotation.StringRes val labelRes: Int) {
     Comments(dev.finalish.R.string.viewer_tab_comments),
+    Transcript(dev.finalish.R.string.viewer_tab_transcript),
     Info(dev.finalish.R.string.viewer_tab_info),
     Versions(dev.finalish.R.string.viewer_tab_versions),
+}
+
+enum class TranscriptExportFormat(val apiFormat: String, val extension: String, val mimeType: String) {
+    Srt("srt", "srt", "application/x-subrip"),
+    Vtt("vtt", "vtt", "text/vtt"),
+    Txt("txt", "txt", "text/plain"),
+}
+
+@Immutable
+data class TranscriptState(
+    val tracks: List<Transcription> = emptyList(),
+    val loading: Boolean = false,
+    val selectedTrackId: String? = null,
+    /** Optional translation locale override (null = track's original locale). */
+    val selectedLocale: String? = null,
+    val cues: List<TranscriptCue> = emptyList(),
+    val cuesLoading: Boolean = false,
+    val cuesError: String? = null,
+    val captionsEnabled: Boolean = false,
+    val query: String = "",
+    val exporting: Boolean = false,
+) {
+    val readyTracks: List<Transcription> get() = tracks.filter { it.isReady }
+    val selectedTrack: Transcription? get() = tracks.firstOrNull { it.id == selectedTrackId } ?: readyTracks.firstOrNull()
+    val hasAnyTracks: Boolean get() = tracks.isNotEmpty()
+    val hasReadyTracks: Boolean get() = readyTracks.isNotEmpty()
+    val isGenerating: Boolean get() = tracks.any { it.isProcessing } && !hasReadyTracks
+    val filteredCues: List<TranscriptCue> get() = TranscriptParser.search(cues, query)
 }
 
 @Immutable
@@ -76,6 +108,7 @@ data class ViewerState(
     val unplayableFormat: Boolean = false,
     /** What the user's role on the project allows (menus hide the rest). */
     val access: dev.finalish.core.model.FileAccess = dev.finalish.core.model.FileAccess.Full,
+    val transcript: TranscriptState = TranscriptState(),
 ) {
     val kind: MediaKind get() = file?.kind ?: MediaKind.Other
     val displayName: String get() = stackName ?: file?.name.orEmpty()
