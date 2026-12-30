@@ -61,6 +61,27 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
                 put("data", folderJson(UUID.randomUUID().toString(), "New folder", s[3]))
             }
             s.size == 4 && s[2] == "files" && method == "GET" -> data(FILES.first { it.jsonObject["id"].str() == s[3] })
+            s.size == 4 && s[2] == "files" && s[3] == "bulk_get" && method == "POST" -> {
+                val ids = (dataOf(body)["file_ids"] as? JsonArray).orEmpty().mapNotNull { it.str() }
+                val byId = FILES.associateBy { it.jsonObject["id"].str() }
+                val results = ids.map { id ->
+                    val found = byId[id]
+                    buildJsonObject {
+                        put("id", id)
+                        if (found != null) {
+                            put("status", 200)
+                            put("file", found)
+                        } else {
+                            put("status", 404)
+                            putJsonObject("error") {
+                                put("title", "Not found")
+                                put("detail", "File not found")
+                            }
+                        }
+                    }
+                }
+                200 to buildJsonObject { put("data", JsonArray(results)) }
+            }
             // Like Frame.io: the head (newest) version first.
             s.size == 5 && s[2] == "version_stacks" && s[4] == "children" -> page(FILES.filter { it.jsonObject["parent_id"].str() == s[3] }.reversed())
             s.size == 5 && s[2] == "files" && s[4] == "comments" && method == "GET" -> page(COMMENTS[s[3]].orEmpty() + posted[s[3]].orEmpty())
@@ -97,6 +118,7 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
             s.size == 3 && s[2] == "search" -> page(FILES.take(4).map { f -> buildJsonObject { put("type", "file_result"); put("result", f) } })
             // People, groups, metadata fields, watermark templates, imports.
             s.size == 3 && s[2] == "users" -> page(PEOPLE.map { (u, role) -> buildJsonObject { put("role", role); put("user", u) } })
+            s.size == 5 && s[2] == "users" && s[4] == "memberships" && method == "GET" -> page(membershipsFor(s[3]))
             s.size == 5 && s[4] == "users" && s[2] in setOf("workspaces", "projects", "folders") && method == "GET" ->
                 page(PEOPLE.take(if (s[2] == "folders") 2 else 4).map { (u, role) -> buildJsonObject { put("role", role); put("user", u) } })
             s.size == 3 && s[2] == "groups" && method == "GET" -> page(groups.sortedBy { it.jsonObject["name"].str().orEmpty().lowercase() })
@@ -153,6 +175,38 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
             // What each demo link shares: a few files, so the editor and cards show their previews.
             s.size == 5 && s[2] == "shares" && s[4] == "assets" && method == "GET" ->
                 page(FILES.filter { it.jsonObject["type"].str() == "file" && it.jsonObject["media_type"].str() == "video/mp4" }.let { if (s[3] == "sh1") it.take(1) else it.take(4) })
+            s.size == 5 && s[2] == "shares" && s[4] == "reviewers" && method == "GET" ->
+                page(shareReviewers.getOrPut(s[3]) { defaultShareReviewers(s[3]) })
+            s.size == 5 && s[2] == "shares" && s[4] == "reviewers" && method == "POST" -> {
+                val emails = (dataOf(body)["reviewers"]?.jsonObject?.get("emails") as? JsonArray).orEmpty().mapNotNull { it.str() }
+                val list = shareReviewers.getOrPut(s[3]) { defaultShareReviewers(s[3]) }
+                emails.forEach { email ->
+                    if (list.none { it.jsonObject["email"].str().equals(email, ignoreCase = true) }) {
+                        val existing = PEOPLE.firstOrNull { it.first["email"].str().equals(email, ignoreCase = true) }?.first
+                        list += existing ?: buildJsonObject {
+                            put("id", JsonPrimitive(null as String?))
+                            put("name", JsonPrimitive(null as String?))
+                            put("email", email)
+                            put("active", true)
+                        }
+                    }
+                }
+                204 to null
+            }
+            s.size == 5 && s[2] == "shares" && s[4] == "reviewers" && method == "DELETE" -> {
+                val rev = dataOf(body)["reviewers"]?.jsonObject
+                val ids = (rev?.get("user_ids") as? JsonArray).orEmpty().mapNotNull { it.str() }.toSet()
+                val adobeIds = (rev?.get("adobe_user_ids") as? JsonArray).orEmpty().mapNotNull { it.str() }.toSet()
+                val emails = (rev?.get("emails") as? JsonArray).orEmpty().mapNotNull { it.str()?.lowercase() }.toSet()
+                val list = shareReviewers.getOrPut(s[3]) { defaultShareReviewers(s[3]) }
+                list.removeAll { u ->
+                    val o = u.jsonObject
+                    o["id"].str() in ids ||
+                        o["adobe_user_id"].str() in adobeIds ||
+                        o["email"].str()?.lowercase() in emails
+                }
+                204 to null
+            }
             s.size == 4 && s[2] == "shares" && method == "PATCH" -> {
                 val base = SHARES.firstOrNull { it.jsonObject["id"].str() == s[3] }?.jsonObject ?: buildJsonObject { put("id", s[3]) }
                 data(JsonObject(base + dataOf(body)))
@@ -177,6 +231,43 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
     private val fields = FIELDS.toMutableList()
     private val watermarks = WATERMARKS.toMutableList()
     private val posted = mutableMapOf<String, MutableList<JsonElement>>()
+    private val shareReviewers = mutableMapOf<String, MutableList<JsonElement>>()
+
+    private fun defaultShareReviewers(shareId: String): MutableList<JsonElement> =
+        if (shareId == "sh2") mutableListOf(PEOPLE[2].first, PEOPLE[3].first) else mutableListOf()
+
+    private fun membershipsFor(userId: String): List<JsonElement> {
+        val personIndex = PEOPLE.indexOfFirst { it.first["id"].str() == userId }
+        val role = PEOPLE.getOrNull(personIndex)?.second ?: "viewer"
+        val out = mutableListOf<JsonElement>()
+        groups.forEach { g ->
+            val gid = g.jsonObject["id"].str() ?: return@forEach
+            if (personIndex in groupPeople[gid].orEmpty()) {
+                out += buildJsonObject {
+                    put("type", "group")
+                    put("id", gid)
+                    put("name", g.jsonObject["name"].str().orEmpty())
+                }
+            }
+        }
+        WORKSPACES.forEach { ws ->
+            out += buildJsonObject {
+                put("type", "workspace")
+                put("id", ws["id"].str().orEmpty())
+                put("name", ws["name"].str().orEmpty())
+                put("role", role)
+            }
+        }
+        PROJECTS.take(3).forEach { p ->
+            out += buildJsonObject {
+                put("type", "project")
+                put("id", p["id"].str().orEmpty())
+                put("name", p["name"].str().orEmpty())
+                put("role", if (role == "owner") "full_access" else role)
+            }
+        }
+        return out
+    }
 
     private fun recount(id: String) {
         val i = groups.indexOfFirst { it.jsonObject["id"].str() == id }

@@ -36,10 +36,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.PersonAdd
 import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Workspaces
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +74,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.finalish.R
+import dev.finalish.core.model.AccountUserMembership
 import dev.finalish.core.model.GroupRole
 import dev.finalish.core.model.UserGroup
 import dev.finalish.core.model.UserRole
@@ -142,6 +146,11 @@ data class MembersUiState(
     /** Groups with a role here (projects and workspaces only). */
     val groups: List<GroupRole> = emptyList(),
     val groupCandidates: List<UserGroup> = emptyList(),
+    /** Account user currently open in the memberships sheet (Settings › Account People). */
+    val inspectedUser: UserRole? = null,
+    /** Null while loading memberships for [inspectedUser]. */
+    val inspectedMemberships: List<AccountUserMembership>? = null,
+    val inspectedMembershipsError: String? = null,
 )
 
 sealed interface MembersEvent {
@@ -154,6 +163,9 @@ sealed interface MembersEvent {
     data class SetGroupRole(val group: GroupRole, val role: String) : MembersEvent
     data class AddGroup(val group: UserGroup, val role: String) : MembersEvent
     data class RemoveGroup(val group: GroupRole) : MembersEvent
+    data class InspectMemberships(val member: UserRole) : MembersEvent
+    data object DismissMemberships : MembersEvent
+    data object RetryMemberships : MembersEvent
 }
 
 class MembersViewModel(app: Application, private val repo: FrameioRepository) : AndroidViewModel(app) {
@@ -165,6 +177,7 @@ class MembersViewModel(app: Application, private val repo: FrameioRepository) : 
     private var account = ""
     private var scope = ""
     private var id = ""
+    private var membershipsJob: kotlinx.coroutines.Job? = null
 
     fun onEvent(e: MembersEvent) {
         when (e) {
@@ -177,7 +190,27 @@ class MembersViewModel(app: Application, private val repo: FrameioRepository) : 
             is MembersEvent.SetGroupRole -> setGroupRole(e.group, e.role)
             is MembersEvent.AddGroup -> addGroup(e.group, e.role)
             is MembersEvent.RemoveGroup -> removeGroup(e.group)
+            is MembersEvent.InspectMemberships -> inspectMemberships(e.member)
+            MembersEvent.DismissMemberships -> dismissMemberships()
+            MembersEvent.RetryMemberships -> _state.value.inspectedUser?.let(::inspectMemberships)
         }
+    }
+
+    private fun inspectMemberships(m: UserRole) {
+        val uid = m.user.id ?: return
+        membershipsJob?.cancel()
+        _state.update { it.copy(inspectedUser = m, inspectedMemberships = null, inspectedMembershipsError = null) }
+        membershipsJob = viewModelScope.launch {
+            dev.finalish.core.util.runCatchingCancellable { repo.userMemberships(account, uid) }
+                .onSuccess { list -> _state.update { it.copy(inspectedMemberships = list, inspectedMembershipsError = null) } }
+                .onFailure { e -> _state.update { it.copy(inspectedMembershipsError = e.userMessage()) } }
+        }
+    }
+
+    private fun dismissMemberships() {
+        membershipsJob?.cancel()
+        membershipsJob = null
+        _state.update { it.copy(inspectedUser = null, inspectedMemberships = null, inspectedMembershipsError = null) }
     }
 
     private fun bind(a: String, s: String, i: String, projectId: String) {
@@ -379,7 +412,16 @@ fun MembersScreen(
                             )
                         }
                         items(list, key = { it.user.id ?: it.user.email.orEmpty() }) { m ->
-                            MemberRow(m, scope, onRole = { if (it == "admin") promoting = m else vm.onEvent(MembersEvent.SetRole(m, it)) }, onRemove = { removing = m }, modifier = Modifier.animateItem(), canManage = canManage)
+                            MemberRow(
+                                m, scope,
+                                onRole = { if (it == "admin") promoting = m else vm.onEvent(MembersEvent.SetRole(m, it)) },
+                                onRemove = { removing = m },
+                                modifier = Modifier.animateItem(),
+                                canManage = canManage,
+                                onClick = if (scope == ACCOUNT_SCOPE && m.user.id != null) {
+                                    { vm.onEvent(MembersEvent.InspectMemberships(m)) }
+                                } else null,
+                            )
                         }
                         // The project roles' ladder; account roles are just admin or member, each described in its menu.
                         if (canManage && scope != ACCOUNT_SCOPE) item(key = "roles-hint") {
@@ -399,6 +441,15 @@ fun MembersScreen(
     }
 
     if (adding) AddMemberSheet(scope, state, vm::onEvent, onDismiss = { adding = false })
+    state.inspectedUser?.let { inspected ->
+        UserMembershipsSheet(
+            member = inspected,
+            memberships = state.inspectedMemberships,
+            error = state.inspectedMembershipsError,
+            onRetry = { vm.onEvent(MembersEvent.RetryMemberships) },
+            onDismiss = { vm.onEvent(MembersEvent.DismissMemberships) },
+        )
+    }
     promoting?.let { m ->
         AlertDialog(
             onDismissRequest = { promoting = null },
@@ -444,14 +495,22 @@ fun MembersScreen(
 }
 
 @Composable
-internal fun MemberRow(m: UserRole, scope: String, onRole: (String) -> Unit, onRemove: () -> Unit, modifier: Modifier = Modifier, canManage: Boolean = true) = RoleRow(
+internal fun MemberRow(
+    m: UserRole,
+    scope: String,
+    onRole: (String) -> Unit,
+    onRemove: () -> Unit,
+    modifier: Modifier = Modifier,
+    canManage: Boolean = true,
+    onClick: (() -> Unit)? = null,
+) = RoleRow(
     leading = { Avatar(m.user, 38.dp) },
     title = m.user.displayName,
     subtitle = listOfNotNull(m.user.email.takeIf { it != m.user.displayName }, if (m.user.active == false) stringResource(R.string.members_inactive) else null).joinToString(" · "),
     role = m.role,
     // Account admins can be made members again; elsewhere owners and admins already have everything.
     editable = canManage && m.user.id != null && m.role != "owner" && (scope == ACCOUNT_SCOPE || m.role != "admin"),
-    scope = scope, onRole = onRole, onRemove = onRemove.takeIf { scope != ACCOUNT_SCOPE }, modifier = modifier,
+    scope = scope, onRole = onRole, onRemove = onRemove.takeIf { scope != ACCOUNT_SCOPE }, modifier = modifier, onClick = onClick,
 )
 
 @Composable
@@ -461,7 +520,7 @@ internal fun GroupRoleRow(g: GroupRole, scope: String, onRole: (String) -> Unit,
     subtitle = stringResource(R.string.members_group_subtitle, g.group.membersLabel),
     role = g.role,
     editable = canManage && g.role !in setOf("owner", "admin"),
-    scope = scope, onRole = onRole, onRemove = onRemove, modifier = modifier,
+    scope = scope, onRole = onRole, onRemove = onRemove, modifier = modifier, onClick = null,
 )
 
 @Composable
@@ -475,12 +534,14 @@ private fun RoleRow(
     onRole: (String) -> Unit,
     onRemove: (() -> Unit)?,
     modifier: Modifier,
+    onClick: (() -> Unit)?,
 ) {
     var menu by remember { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
+            .then(if (onClick != null) Modifier.pressable(onClick, scaleTo = 0.98f) else Modifier)
             .padding(horizontal = 8.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -637,3 +698,199 @@ private fun SheetLabel(text: String) = Text(
     text, style = MaterialTheme.typography.labelLarge, color = Palette.TextSecondary,
     modifier = Modifier.padding(start = 8.dp, top = 8.dp, bottom = 4.dp),
 )
+
+@Composable
+private fun UserMembershipsSheet(
+    member: UserRole,
+    memberships: List<AccountUserMembership>?,
+    error: String?,
+    onRetry: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = Palette.Surface1,
+    ) {
+        UserMembershipsContent(
+            member = member,
+            memberships = memberships,
+            error = error,
+            onRetry = onRetry,
+            modifier = Modifier.navigationBarsPadding(),
+        )
+    }
+}
+
+@Composable
+internal fun UserMembershipsContent(
+    member: UserRole,
+    memberships: List<AccountUserMembership>?,
+    error: String?,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.padding(horizontal = 16.dp).padding(bottom = 20.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Avatar(member.user, 42.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(member.user.displayName, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val email = member.user.email?.takeIf { it != member.user.displayName }
+                if (email != null) {
+                    Text(email, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            if (member.role != null) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Palette.Surface2)
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    Text(roleLabel(member.role), style = MaterialTheme.typography.labelLarge, color = Palette.TextSecondary)
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        HorizontalDivider(color = Palette.Hairline)
+        Spacer(Modifier.height(12.dp))
+
+        when {
+            memberships == null && error != null -> {
+                ErrorState(error, onRetry = onRetry)
+            }
+            memberships == null -> {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    repeat(4) {
+                        Box(Modifier.fillMaxWidth().height(48.dp).shimmer(RoundedCornerShape(14.dp)))
+                    }
+                }
+            }
+            memberships.isEmpty() -> {
+                EmptyState(
+                    Icons.Rounded.Groups,
+                    stringResource(R.string.members_memberships_empty_title),
+                    stringResource(R.string.members_memberships_empty_body),
+                )
+            }
+            else -> {
+                val groups = memberships.filter { it.type == "group" }
+                val workspaces = memberships.filter { it.type == "workspace" }
+                val projects = memberships.filter { it.type == "project" }
+                val other = memberships.filter { it.type !in setOf("group", "workspace", "project") }
+                LazyColumn(
+                    Modifier.fillMaxWidth().heightIn(max = 460.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    if (groups.isNotEmpty()) {
+                        item(key = "m-groups") {
+                            MembershipSection(
+                                label = pluralStringResource(R.plurals.members_memberships_groups, groups.size, groups.size),
+                                items = groups,
+                                icon = Icons.Rounded.Groups,
+                            )
+                        }
+                    }
+                    if (workspaces.isNotEmpty()) {
+                        item(key = "m-workspaces") {
+                            MembershipSection(
+                                label = pluralStringResource(R.plurals.members_memberships_workspaces, workspaces.size, workspaces.size),
+                                items = workspaces,
+                                icon = Icons.Rounded.Workspaces,
+                            )
+                        }
+                    }
+                    if (projects.isNotEmpty()) {
+                        item(key = "m-projects") {
+                            MembershipSection(
+                                label = pluralStringResource(R.plurals.members_memberships_projects, projects.size, projects.size),
+                                items = projects,
+                                icon = Icons.Rounded.Folder,
+                            )
+                        }
+                    }
+                    if (other.isNotEmpty()) {
+                        item(key = "m-other") {
+                            MembershipSection(
+                                label = stringResource(R.string.members_memberships_other),
+                                items = other,
+                                icon = Icons.Rounded.Folder,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MembershipSection(
+    label: String,
+    items: List<AccountUserMembership>,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+) {
+    Column {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelLarge,
+            color = Palette.TextSecondary,
+            modifier = Modifier.padding(start = 6.dp, bottom = 6.dp),
+        )
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(Palette.Surface2),
+        ) {
+            items.forEachIndexed { index, item ->
+                if (index > 0) HorizontalDivider(color = Palette.Hairline)
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(Palette.Surface3),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(icon, null, tint = Palette.AccentBright, modifier = Modifier.size(18.dp))
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        item.name,
+                        style = MaterialTheme.typography.bodyLarge,
+                        color = Palette.Text,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!item.role.isNullOrBlank()) {
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Palette.Surface3)
+                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Text(
+                                roleLabel(item.role),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Palette.TextSecondary,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
