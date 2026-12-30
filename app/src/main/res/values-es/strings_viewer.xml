@@ -353,4 +353,27 @@
     <string name="viewer_color_blue">Azul</string>
     <string name="viewer_color_purple">Morado</string>
     <string name="viewer_color_white">Blanco</string>
+
+    <!-- Transcripciones y subtítulos -->
+    <string name="viewer_tab_transcript">Transcripción</string>
+    <string name="viewer_cc_short">CC</string>
+    <string name="viewer_cc_on">Desactivar subtítulos</string>
+    <string name="viewer_cc_off">Activar subtítulos</string>
+    <string name="viewer_cc_off_label">Desactivados</string>
+    <string name="viewer_transcript_search_placeholder">Buscar en la transcripción…</string>
+    <string name="viewer_transcript_clear_search">Borrar búsqueda</string>
+    <string name="viewer_transcript_original_locale">Original</string>
+    <string name="viewer_transcript_original_locale_detail">Original (%1$s)</string>
+    <string name="viewer_transcript_translate">Traducir transcripción</string>
+    <string name="viewer_transcript_export">Exportar</string>
+    <string name="viewer_transcript_export_srt">SubRip (.srt)</string>
+    <string name="viewer_transcript_export_vtt">WebVTT (.vtt)</string>
+    <string name="viewer_transcript_export_txt">Texto plano (.txt)</string>
+    <string name="viewer_transcript_generating_title">Generando transcripción…</string>
+    <string name="viewer_transcript_generating_body">Frame.io todavía está procesando esta transcripción.</string>
+    <string name="viewer_transcript_refresh">Comprobar de nuevo</string>
+    <string name="viewer_transcript_unavailable_title">Transcripción no disponible</string>
+    <string name="viewer_transcript_unavailable_body">Esta pista aún no está lista para mostrarse.</string>
+    <string name="viewer_transcript_no_matches">No hay líneas coincidentes</string>
+    <string name="viewer_transcript_empty">Sin líneas de transcripción</string>
 </resources>

@@ -249,6 +249,17 @@ internal fun MediaArea(
             GlassIconButton(Icons.Rounded.Fullscreen, stringResource(R.string.viewer_fullscreen), onToggleFullscreen, Modifier.align(Alignment.BottomEnd).padding(12.dp))
         }
 
+        if (state.kind == MediaKind.Video && state.transcript.captionsEnabled && state.transcript.cues.isNotEmpty()) {
+            CaptionOverlay(
+                cues = state.transcript.cues,
+                positionMs = { controller.positionMs },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = if (immersive && chromeVisible) 112.dp else 14.dp),
+            )
+        }
+
         if (composer.placingAnchor) {
             Text(
                 stringResource(R.string.viewer_tap_to_place_pin),
@@ -581,4 +592,34 @@ internal fun UnplayableFormatCard(
 private fun ZoomChip(zoom: () -> Float, onReset: () -> Unit) {
     val percent by remember { derivedStateOf { (zoom() * 100).roundToInt() } }
     StageChip(stringResource(R.string.viewer_zoom_chip, percent), false, onReset)
+}
+
+/**
+ * Closed-caption pill synced to playback position via [derivedStateOf] so toggling CC or switching
+ * tracks never interrupts or rebuffers the ExoPlayer stream.
+ */
+@Composable
+internal fun CaptionOverlay(
+    cues: List<dev.finalish.core.media.TranscriptCue>,
+    positionMs: () -> Long,
+    modifier: Modifier = Modifier,
+) {
+    val active by remember(cues) {
+        derivedStateOf { dev.finalish.core.media.TranscriptParser.activeCueAt(cues, positionMs()) }
+    }
+    val cue = active ?: return
+    val display = if (!cue.speaker.isNullOrBlank()) "${cue.speaker}: ${cue.text}" else cue.text
+    Text(
+        text = display,
+        style = MaterialTheme.typography.bodyMedium,
+        color = Color.White,
+        textAlign = TextAlign.Center,
+        maxLines = 3,
+        overflow = TextOverflow.Ellipsis,
+        modifier = modifier
+            .widthIn(max = 520.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(Color(0xCC000000))
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+    )
 }

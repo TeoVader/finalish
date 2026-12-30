@@ -9,8 +9,14 @@ import dev.finalish.core.model.MediaKind
 import dev.finalish.core.model.Project
 import dev.finalish.core.model.SearchHit
 import dev.finalish.core.model.Share
+import dev.finalish.core.model.Transcription
+import dev.finalish.core.model.TranscriptionDownload
 import dev.finalish.core.model.User
 import dev.finalish.core.model.Workspace
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import dev.finalish.core.network.AppJson
 import dev.finalish.core.network.FrameioApi
 import dev.finalish.core.network.afterCursor
@@ -60,6 +66,7 @@ fun Workspace.displayName(context: android.content.Context): String =
 class FrameioRepository(
     private val api: FrameioApi,
     private val cache: JsonCache,
+    private val plainHttp: OkHttpClient? = null,
 ) {
     private val inFlight = ConcurrentHashMap<String, Deferred<Any?>>()
     private val flightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -1230,11 +1237,66 @@ class FrameioRepository(
         return page.data.mapNotNull { it.toResult() } to page.links?.next?.let(::afterCursor)
     }
 
+    /** In-memory cache of downloaded transcript content (never written to disk; signed URLs are never persisted). */
+    private val transcriptContentCache = ConcurrentHashMap<String, String>()
+
+    /** Lists transcription and caption tracks for a file (newest first). */
+    suspend fun transcriptions(account: String, fileId: String): List<Transcription> =
+        allPages(
+            first = { api.transcriptions(account, fileId) },
+            next = { api.transcriptions(account, fileId, after = it) },
+        )
+
+    /** Fetches metadata for a single transcription track (e.g. to check status). */
+    suspend fun transcription(account: String, transcriptionId: String): Transcription =
+        api.transcription(account, transcriptionId).data
+
+    /** Requests a time-limited signed download URL for a transcription track. */
+    suspend fun transcriptionDownload(
+        account: String,
+        transcriptionId: String,
+        format: String,
+        locale: String? = null,
+    ): TranscriptionDownload =
+        api.transcriptionDownload(account, transcriptionId, format, locale).data
+
+    /**
+     * Downloads transcript text (`vtt`, `srt`, `txt`, or `json`) via a plain `GET` without the
+     * Frame.io Bearer token, and caches the downloaded text in memory for this session.
+     * Signed URLs are never persisted to disk.
+     */
+    suspend fun downloadTranscriptionText(
+        account: String,
+        transcriptionId: String,
+        format: String = "vtt",
+        locale: String? = null,
+        versionStamp: String? = null,
+    ): String {
+        val cacheKey = "$account:$transcriptionId:$format:${locale.orEmpty()}:${versionStamp.orEmpty()}"
+        transcriptContentCache[cacheKey]?.let { return it }
+        return singleFlight("transcript:$cacheKey") {
+            transcriptContentCache[cacheKey]?.let { return@singleFlight it }
+            val link = api.transcriptionDownload(account, transcriptionId, format, locale).data
+            val client = plainHttp ?: dev.finalish.core.network.Network.baseClient()
+            val text = withContext(Dispatchers.IO) {
+                val req = Request.Builder().url(link.url).get().build()
+                client.newCall(req).execute().use { resp ->
+                    if (!resp.isSuccessful) throw IOException("Transcript download failed (HTTP ${resp.code})")
+                    resp.body.string()
+                }
+            }
+            if (transcriptContentCache.size >= 64) transcriptContentCache.clear()
+            transcriptContentCache[cacheKey] = text
+            text
+        }
+    }
+
     fun clearCache() {
         inFlight.values.forEach { it.cancel() }
         inFlight.clear()
         cache.clear()
         accessByProject.clear()
+        transcriptContentCache.clear()
         stashed.evictAll()
         thumbed.evictAll()
         shareCovers.evictAll()

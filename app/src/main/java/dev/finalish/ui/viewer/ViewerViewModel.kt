@@ -93,6 +93,7 @@ class ViewerViewModel(
     private val comments = ViewerComments(session, saved, settings, transfers, transferManager, activityWatch, http)
     private val metadata = ViewerMetadata(session)
     private val actions = ViewerFileActions(session, transferManager)
+    private val transcriptions = ViewerTranscriptions(session)
     val composer: StateFlow<ComposerState> = comments.composer
     fun updateSettings(block: (AppSettings) -> AppSettings) = settingsStore.update(block)
 
@@ -273,6 +274,7 @@ class ViewerViewModel(
             )
         }
         comments.resetComposer()
+        transcriptions.reset()
         // Each version gets its own playback recoveries.
         recoveries = 0
         failedStreamUrls.clear()
@@ -294,6 +296,9 @@ class ViewerViewModel(
                     }
                     _state.update { it.copy(file = metadata.withMeta(f)) }
                     loadAccess(f.projectId)
+                    if (f.kind == MediaKind.Video || f.kind == MediaKind.Audio) {
+                        transcriptions.load(f.id)
+                    }
                     // The cached copy's signed links may have expired: play from the fresh one (or
                     // from the cache once the refresh failed). An offline copy plays at once.
                     if (_state.value.offlinePath != null) startPlayback(f)
@@ -479,7 +484,10 @@ class ViewerViewModel(
 
     // ---- UI state -----------------------------------------------------------
 
-    fun setTab(t: PanelTab) = _state.update { it.copy(tab = t) }
+    fun setTab(t: PanelTab) {
+        _state.update { it.copy(tab = t) }
+        if (t == PanelTab.Transcript) transcriptions.ensureCuesLoaded()
+    }
     fun setFilter(f: CommentFilter) = _state.update { it.copy(filter = f) }
     fun setPdfPage(p: Int) = _state.update { it.copy(pdfPage = p) }
 
@@ -605,6 +613,19 @@ class ViewerViewModel(
     fun deleteAttachment(c: Comment, attachmentId: String) = comments.deleteAttachment(c, attachmentId)
     fun toggleComplete(c: Comment) = comments.toggleComplete(c)
     fun deleteComment(c: Comment) = comments.deleteComment(c)
+
+    // ---- Transcriptions & Captions (ViewerTranscriptions) -------------------
+
+    fun toggleCaptions() = transcriptions.toggleCaptions()
+    fun setCaptionsEnabled(enabled: Boolean) = transcriptions.setCaptionsEnabled(enabled)
+    fun selectTranscriptTrack(trackId: String, enableCaptions: Boolean? = null) =
+        transcriptions.selectTrack(trackId, enableCaptions)
+    fun selectTranscriptLocale(locale: String?) = transcriptions.selectLocale(locale)
+    fun setTranscriptQuery(query: String) = transcriptions.setQuery(query)
+    fun seekToTranscriptCue(cue: dev.finalish.core.media.TranscriptCue) = transcriptions.seekToCue(cue)
+    fun refreshTranscriptions() = transcriptions.refresh()
+    fun retryTranscriptCues() = transcriptions.ensureCuesLoaded(force = true)
+    fun exportTranscript(format: TranscriptExportFormat) = transcriptions.export(format)
 
     // ---- Metadata (ViewerMetadata) ------------------------------------------
 

@@ -28,12 +28,26 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val req = chain.request()
-        if (!enabled() || req.url.host != "api.frame.io") return chain.proceed(req)
+        if (!enabled()) return chain.proceed(req)
+        if (req.url.host == "script.frame.io" && req.url.encodedPath.startsWith("/demo/transcriptions/")) {
+            val id = req.url.pathSegments.lastOrNull().orEmpty()
+            val format = req.url.queryParameter("format") ?: "vtt"
+            val locale = req.url.queryParameter("locale")
+            val (contentType, payload) = demoTranscriptContent(id, format, locale)
+            return Response.Builder()
+                .request(req)
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(payload.toResponseBody(contentType.toMediaType()))
+                .build()
+        }
+        if (req.url.host != "api.frame.io") return chain.proceed(req)
         val path = req.url.encodedPath.removePrefix("/v4/")
         val seg = path.split('/')
         val body = req.body?.let { b -> Buffer().also { b.writeTo(it) }.readUtf8() }
         // One request at a time: the demo edits below live in plain mutable collections.
-        val (code, json) = synchronized(this) { route(req.method, seg, body) }
+        val (code, json) = synchronized(this) { route(req.method, seg, body, req.url) }
         Thread.sleep(180) // feel like a network
         return Response.Builder()
             .request(req)
@@ -44,7 +58,7 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
             .build()
     }
 
-    private fun route(method: String, s: List<String>, body: String?): Pair<Int, JsonElement?> {
+    private fun route(method: String, s: List<String>, body: String?, url: okhttp3.HttpUrl): Pair<Int, JsonElement?> {
         fun page(items: List<JsonElement>) = 200 to buildJsonObject {
             put("data", JsonArray(items)); putJsonObject("links") { put("next", JsonPrimitive(null as String?)) }
         }
@@ -170,6 +184,24 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
             s.size == 5 && s[2] == "files" && s[4] == "status" -> data(buildJsonObject {
                 put("id", s[3]); put("upload_complete", true); put("upload_failed", false)
             })
+            s.size == 5 && s[2] == "files" && s[4] == "transcriptions" && method == "GET" ->
+                page(TRANSCRIPTIONS[s[3]].orEmpty())
+            s.size == 4 && s[2] == "transcriptions" && method == "GET" ->
+                TRANSCRIPTIONS.values.flatten().firstOrNull { it.jsonObject["id"].str() == s[3] }
+                    ?.let { data(it) } ?: (404 to null)
+            s.size == 5 && s[2] == "transcriptions" && s[4] == "download" && method == "GET" -> {
+                val format = url.queryParameter("format") ?: "vtt"
+                val locale = url.queryParameter("locale")
+                val downloadUrl = buildString {
+                    append("https://script.frame.io/demo/transcriptions/").append(s[3])
+                    append("?format=").append(format)
+                    if (!locale.isNullOrBlank()) append("&locale=").append(locale)
+                }
+                data(buildJsonObject {
+                    put("url", downloadUrl)
+                    put("expires_at", Instant.now().plus(12, ChronoUnit.HOURS).toString())
+                })
+            }
             s.size == 4 && s[2] == "shares" && method == "GET" ->
                 SHARES.firstOrNull { it.jsonObject["id"].str() == s[3] }?.let { data(it) } ?: (404 to null)
             // What each demo link shares: a few files, so the editor and cards show their previews.
@@ -496,5 +528,103 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
                 put("short_url", "https://f.io/xYz789"); put("downloading_enabled", true); put("commenting_enabled", true)
             },
         )
+
+        fun transcriptionJson(
+            id: String,
+            fileId: String,
+            displayName: String,
+            locale: String,
+            source: String = "generated",
+            status: String = "success",
+            h: Long = 2,
+        ) = buildJsonObject {
+            put("id", id)
+            put("file_id", fileId)
+            put("display_name", displayName)
+            put("locale", locale)
+            put("source", source)
+            put("status", status)
+            put("created_at", hours(h + 1))
+            put("updated_at", hours(h))
+            put("last_edited_at", JsonPrimitive(null as String?))
+        }
+
+        val TRANSCRIPTIONS: Map<String, List<JsonElement>> = mapOf(
+            "v1" to listOf(
+                transcriptionJson("tr-v1-en", "v1", "English (US)", "en-US", source = "generated", h = 2),
+                transcriptionJson("tr-v1-it", "v1", "Italiano (IT)", "it-IT", source = "upload", h = 1),
+            ),
+            "v2" to listOf(
+                transcriptionJson("tr-v2-en", "v2", "English (US)", "en-US", source = "generated", h = 5),
+            ),
+            "vs2" to listOf(
+                transcriptionJson("tr-vs2-en", "vs2", "English (US)", "en-US", source = "generated", h = 80),
+            ),
+            "vs3" to listOf(
+                transcriptionJson("tr-vs3-en", "vs3", "English (US)", "en-US", source = "generated", h = 3),
+            ),
+            "c1" to listOf(
+                transcriptionJson("tr-c1-en", "c1", "English (US)", "en-US", source = "generated", h = 20),
+            ),
+            "n1" to listOf(
+                transcriptionJson("tr-n1-en", "n1", "English (US)", "en-US", source = "generated", h = 100),
+            ),
+        )
+
+        private data class DemoCue(val start: String, val end: String, val speaker: String, val text: String)
+
+        private val DEMO_CUES_EN = listOf(
+            DemoCue("00:00:00.500", "00:00:04.200", "Narrator", "At first light, the tide pulls back across the saltmarsh."),
+            DemoCue("00:00:04.400", "00:00:09.100", "Narrator", "Every colour in the spring collection starts right here on the coast."),
+            DemoCue("00:00:09.500", "00:00:14.800", "Kai", "Hold the wide frame six more frames before cutting to the detail shot."),
+            DemoCue("00:00:15.200", "00:00:21.000", "Ines", "Lift the shadows slightly in the foreground and keep the natural grain."),
+            DemoCue("00:00:21.500", "00:00:28.400", "Narrator", "Saltmarsh — built for weather that refuses to sit still."),
+        )
+
+        private val DEMO_CUES_IT = listOf(
+            DemoCue("00:00:00.500", "00:00:04.200", "Voce narrante", "Alle prime luci dell'alba la marea si ritira lungo la laguna."),
+            DemoCue("00:00:04.400", "00:00:09.100", "Voce narrante", "Ogni colore della collezione primavera nasce qui, sulla costa."),
+            DemoCue("00:00:09.500", "00:00:14.800", "Kai", "Tieni il campo lungo altri sei fotogrammi prima di staccare sul dettaglio."),
+            DemoCue("00:00:15.200", "00:00:21.000", "Ines", "Apri leggermente le ombre in primo piano e mantieni la grana naturale."),
+            DemoCue("00:00:21.500", "00:00:28.400", "Voce narrante", "Saltmarsh — pensato per un clima che non sta mai fermo."),
+        )
+
+        private fun demoTranscriptContent(id: String, format: String, locale: String?): Pair<String, String> {
+            val useItalian = if (!locale.isNullOrBlank()) {
+                locale.startsWith("it", ignoreCase = true)
+            } else {
+                id.endsWith("-it")
+            }
+            val cues = if (useItalian) DEMO_CUES_IT else DEMO_CUES_EN
+            return when (format.lowercase()) {
+                "srt" -> "application/x-subrip" to buildString {
+                    cues.forEachIndexed { idx, c ->
+                        append(idx + 1).append('\n')
+                        append(c.start.replace('.', ',')).append(" --> ").append(c.end.replace('.', ',')).append('\n')
+                        append(c.speaker).append(": ").append(c.text).append("\n\n")
+                    }
+                }
+                "txt" -> "text/plain" to cues.joinToString("\n") { "${it.speaker}: ${it.text}" } + "\n"
+                "json" -> "application/json" to buildJsonObject {
+                    putJsonArray("cues") {
+                        cues.forEach { c ->
+                            add(buildJsonObject {
+                                put("start", c.start)
+                                put("end", c.end)
+                                put("speaker", c.speaker)
+                                put("text", c.text)
+                            })
+                        }
+                    }
+                }.toString()
+                else -> "text/vtt" to buildString {
+                    append("WEBVTT\n\n")
+                    cues.forEach { c ->
+                        append(c.start).append(" --> ").append(c.end).append('\n')
+                        append("<v ").append(c.speaker).append('>').append(c.text).append("</v>\n\n")
+                    }
+                }
+            }
+        }
     }
 }

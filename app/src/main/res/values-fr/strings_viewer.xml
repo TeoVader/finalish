@@ -354,4 +354,27 @@
     <string name="viewer_color_blue">Bleu</string>
     <string name="viewer_color_purple">Violet</string>
     <string name="viewer_color_white">Blanc</string>
+
+    <!-- Transcriptions et sous-titres -->
+    <string name="viewer_tab_transcript">Transcription</string>
+    <string name="viewer_cc_short">CC</string>
+    <string name="viewer_cc_on">Désactiver les sous-titres</string>
+    <string name="viewer_cc_off">Activer les sous-titres</string>
+    <string name="viewer_cc_off_label">Désactivés</string>
+    <string name="viewer_transcript_search_placeholder">Rechercher dans la transcription…</string>
+    <string name="viewer_transcript_clear_search">Effacer la recherche</string>
+    <string name="viewer_transcript_original_locale">Original</string>
+    <string name="viewer_transcript_original_locale_detail">Original (%1$s)</string>
+    <string name="viewer_transcript_translate">Traduire la transcription</string>
+    <string name="viewer_transcript_export">Exporter</string>
+    <string name="viewer_transcript_export_srt">SubRip (.srt)</string>
+    <string name="viewer_transcript_export_vtt">WebVTT (.vtt)</string>
+    <string name="viewer_transcript_export_txt">Texte brut (.txt)</string>
+    <string name="viewer_transcript_generating_title">Génération de la transcription…</string>
+    <string name="viewer_transcript_generating_body">Frame.io est encore en train de traiter cette transcription.</string>
+    <string name="viewer_transcript_refresh">Vérifier à nouveau</string>
+    <string name="viewer_transcript_unavailable_title">Transcription indisponible</string>
+    <string name="viewer_transcript_unavailable_body">Cette piste n\'est pas encore prête à être affichée.</string>
+    <string name="viewer_transcript_no_matches">Aucune ligne correspondante</string>
+    <string name="viewer_transcript_empty">Aucune ligne de transcription</string>
 </resources>

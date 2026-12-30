@@ -25,6 +25,8 @@ import androidx.compose.material.icons.rounded.ChatBubbleOutline
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronLeft
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.ClosedCaption
+import androidx.compose.material.icons.rounded.ClosedCaptionOff
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.Pause
@@ -216,6 +218,7 @@ fun TransportBar(
     var speedMenu by remember { mutableStateOf(false) }
     var timeMenu by remember { mutableStateOf(false) }
     var qualityMenu by remember { mutableStateOf(false) }
+    var ccMenu by remember { mutableStateOf(false) }
     var optionsSheet by remember { mutableStateOf(false) }
     val pipActivity = androidx.activity.compose.LocalActivity.current
     val renditions by vm.renditions.collectAsStateWithLifecycle()
@@ -410,6 +413,47 @@ fun TransportBar(
                                             onClick = { qualityMenu = false; vm.setQuality(r.quality) },
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                    if (state.kind == MediaKind.Video && state.transcript.hasReadyTracks) {
+                        val t = state.transcript
+                        val ccActive = t.captionsEnabled
+                        val ccDesc = stringResource(if (ccActive) R.string.viewer_cc_on else R.string.viewer_cc_off)
+                        Box {
+                            SmallIcon(
+                                icon = if (ccActive) Icons.Rounded.ClosedCaption else Icons.Rounded.ClosedCaptionOff,
+                                label = ccDesc,
+                                active = ccActive,
+                            ) {
+                                if (t.readyTracks.size > 1) ccMenu = true else vm.toggleCaptions()
+                            }
+                            DropdownMenu(
+                                ccMenu,
+                                onDismissRequest = { ccMenu = false },
+                                shape = dev.finalish.ui.theme.MenuShape,
+                                containerColor = Palette.Surface3,
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.viewer_cc_off_label), color = Palette.TextSecondary) },
+                                    trailingIcon = { if (!ccActive) Icon(Icons.Rounded.Check, null, tint = Palette.Accent) },
+                                    onClick = { ccMenu = false; vm.setCaptionsEnabled(false) },
+                                )
+                                t.readyTracks.forEach { track ->
+                                    val selected = ccActive && t.selectedTrack?.id == track.id
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(track.displayName.ifBlank { localeDisplayName(track.locale) })
+                                                if (track.locale.isNotBlank() && track.displayName != track.locale) {
+                                                    Text(track.locale, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
+                                                }
+                                            }
+                                        },
+                                        trailingIcon = { if (selected) Icon(Icons.Rounded.Check, null, tint = Palette.Accent) },
+                                        onClick = { ccMenu = false; vm.selectTranscriptTrack(track.id, enableCaptions = true) },
+                                    )
                                 }
                             }
                         }

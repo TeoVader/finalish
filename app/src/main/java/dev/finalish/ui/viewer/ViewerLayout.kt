@@ -80,6 +80,7 @@ internal fun SidePanel(
     ) { uris -> if (uris.isNotEmpty()) vm.addAttachments(uris) }
     val tabs = buildList {
         add(PanelTab.Comments)
+        if (state.transcript.hasAnyTracks) add(PanelTab.Transcript)
         add(PanelTab.Info)
         // A stack shows it even with one version left, where it can still be unstacked.
         if (state.versions.size > 1 || (vm.onStack && state.versions.isNotEmpty())) add(PanelTab.Versions)
@@ -164,6 +165,23 @@ internal fun SidePanel(
                                 }
                                 shareCommentExport(exportContext, state.displayName, format, content)
                             },
+                        )
+                    }
+                    PanelTab.Transcript -> {
+                        TranscriptPanel(
+                            state = state.transcript,
+                            positionMs = { vm.player.positionMs },
+                            timeLabel = timeLabel,
+                            showCaptionsToggle = file.kind == MediaKind.Video,
+                            canExport = state.access.download && file.mediaLinks?.original?.hasDownload == true,
+                            onQuery = vm::setTranscriptQuery,
+                            onSeek = vm::seekToTranscriptCue,
+                            onSelectTrack = { vm.selectTranscriptTrack(it) },
+                            onSelectLocale = vm::selectTranscriptLocale,
+                            onToggleCaptions = vm::toggleCaptions,
+                            onExport = vm::exportTranscript,
+                            onRefresh = vm::refreshTranscriptions,
+                            onRetry = vm::retryTranscriptCues,
                         )
                     }
                     // Status, rating and fields stay visible but read-only for roles that can't edit them.

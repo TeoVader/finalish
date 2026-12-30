@@ -74,7 +74,7 @@ class FakeFrameio(cacheDir: File, async: Boolean = false) {
         .build()
 
     val api = Network.api(client)
-    val repository = FrameioRepository(api, JsonCache(cacheDir))
+    val repository = FrameioRepository(api, JsonCache(cacheDir), client)
 
     fun shutdown() {
         client.dispatcher.executorService.shutdownNow()

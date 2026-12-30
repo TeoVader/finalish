@@ -829,4 +829,76 @@ class ComponentsScreenshotTest {
             )
         }
     }
+
+    @Test fun transcriptPanelAndCaptionOverlay() {
+        compose.mainClock.autoAdvance = false
+        val tracks = listOf(
+            dev.finalish.core.model.Transcription(
+                id = "tr-1",
+                fileId = "v1",
+                displayName = "English (US)",
+                locale = "en-US",
+                source = "generated",
+                status = "success",
+            ),
+            dev.finalish.core.model.Transcription(
+                id = "tr-2",
+                fileId = "v1",
+                displayName = "Italiano (IT)",
+                locale = "it-IT",
+                source = "upload",
+                status = "success",
+            ),
+        )
+        val cues = listOf(
+            dev.finalish.core.media.TranscriptCue(0, 500L, 4200L, "At first light, the tide pulls back across the saltmarsh.", "Narrator"),
+            dev.finalish.core.media.TranscriptCue(1, 4400L, 9100L, "Every colour in the spring collection starts right here on the coast.", "Narrator"),
+            dev.finalish.core.media.TranscriptCue(2, 9500L, 14800L, "Hold the wide frame six more frames before cutting to the detail shot.", "Kai"),
+            dev.finalish.core.media.TranscriptCue(3, 15200L, 21000L, "Lift the shadows slightly in the foreground and keep the natural grain.", "Ines"),
+        )
+        val state = dev.finalish.ui.viewer.TranscriptState(
+            tracks = tracks,
+            selectedTrackId = "tr-1",
+            cues = cues,
+            captionsEnabled = true,
+        )
+        compose.setContent {
+            FinalishTheme {
+                Column(Modifier.fillMaxSize().background(Palette.Ink).statusBarsPadding()) {
+                    androidx.compose.foundation.layout.Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .background(androidx.compose.ui.graphics.Color(0xFF161920)),
+                    ) {
+                        dev.finalish.ui.viewer.CaptionOverlay(
+                            cues = cues,
+                            positionMs = { 6000L },
+                            modifier = Modifier
+                                .align(androidx.compose.ui.Alignment.BottomCenter)
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                        )
+                    }
+                    dev.finalish.ui.viewer.TranscriptPanel(
+                        state = state,
+                        positionMs = { 6000L },
+                        timeLabel = { ms -> dev.finalish.core.util.Format.clock(ms) },
+                        showCaptionsToggle = true,
+                        canExport = true,
+                        onQuery = {},
+                        onSeek = {},
+                        onSelectTrack = {},
+                        onSelectLocale = {},
+                        onToggleCaptions = {},
+                        onExport = {},
+                        onRefresh = {},
+                        onRetry = {},
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+        }
+        compose.mainClock.advanceTimeBy(500)
+        compose.onRoot().captureRoboImage("src/test/screenshots/transcript_panel.png")
+    }
 }
