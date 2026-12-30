@@ -32,6 +32,8 @@ class FakeFrameio(cacheDir: File, async: Boolean = false) {
     val calls = mutableListOf<String>()
     /** The body of every request that had one, as "METHOD path" to the JSON sent. */
     val bodies = mutableListOf<Pair<String, String>>()
+    /** Every request's headers, as "METHOD path" to its OkHttp headers. */
+    val headers = mutableListOf<Pair<String, okhttp3.Headers>>()
 
     fun on(route: String, json: String, code: Int = 200) {
         routes[route] = code to json
@@ -59,6 +61,7 @@ class FakeFrameio(cacheDir: File, async: Boolean = false) {
             val req = chain.request()
             val key = "${req.method} ${req.url.encodedPath.removePrefix("/v4/")}"
             synchronized(calls) { calls += key }
+            synchronized(headers) { headers += key to req.headers }
             req.body?.let { b -> val buf = okio.Buffer(); b.writeTo(buf); synchronized(bodies) { bodies += key to buf.readUtf8() } }
             duringCall?.invoke(key)
             if (key in unreachable) throw java.io.IOException("offline")

@@ -23,7 +23,7 @@ object TranscriptParser {
         """^\s*(\d+:)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d+:)?(\d{2}):(\d{2})[.,](\d{1,3})(?:\s.*)?$""",
     )
     private val BLOCK_SEPARATOR = Regex("""\n[ \t]*\n+""")
-    private val VOICE_TAG = Regex("""^<v(?:\.[^>\s]+)*\s+([^>]+)>""")
+    private val VOICE_TAG = Regex("""^<v(?:\.[^>\s.]+)*\s+([^>]+)>""")
     private val ANY_TAG = Regex("""<[^>]+>""")
 
     fun parseWebVtt(raw: String): List<TranscriptCue> {
