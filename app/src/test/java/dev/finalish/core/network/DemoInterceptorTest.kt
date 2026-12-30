@@ -21,7 +21,8 @@ class DemoInterceptorTest {
         val groups = api.groups("acc-demo").data
         assertEquals(listOf("Client", "Editors", "Sound team"), groups.map { it.name })
         assertEquals(3, api.groupUsers("acc-demo", "g1").data.size)
-        assertEquals("editor", api.scopeGroups("acc-demo", "projects", "p1").data.first().role)
+        assertEquals("editor", api.projectGroups("acc-demo", "p1").data.first().role)
+        assertEquals("editor", api.workspaceGroups("acc-demo", "ws1").data.first().role)
 
         val g = api.createGroup("acc-demo", buildJsonObject { putJsonObject("data") { put("name", "Color"); put("emoji", "🎨") } }).data
         api.addGroupUsers("acc-demo", g.id, buildJsonObject { putJsonObject("data") { putJsonArray("user_ids") { add(JsonPrimitive("u2")) } } })
@@ -68,5 +69,73 @@ class DemoInterceptorTest {
         assertEquals("Agency Final", updated.name)
         assertEquals("Agency Final", api.watermarkTemplates("acc-demo").data.first { it.id == created.id }.name)
         assertTrue(api.fileStatus("acc-demo", "x").data.uploadComplete == true)
+    }
+
+    @Test fun shareReviewersMembershipsAndBulkFiles() = runBlocking {
+        // Secure share reviewers: initial list, invite, remove by user_id and by email.
+        val initial = api.shareReviewers("acc-demo", "sh2").data
+        assertEquals(2, initial.size)
+        api.addShareReviewers(
+            "acc-demo",
+            "sh2",
+            buildJsonObject {
+                putJsonObject("data") {
+                    put("message", "Please review")
+                    put("notify_by_email", true)
+                    putJsonObject("reviewers") {
+                        putJsonArray("emails") { add(JsonPrimitive("guest@example.com")) }
+                    }
+                }
+            },
+        )
+        assertEquals(3, api.shareReviewers("acc-demo", "sh2").data.size)
+        api.removeShareReviewers(
+            "acc-demo",
+            "sh2",
+            buildJsonObject {
+                putJsonObject("data") {
+                    putJsonObject("reviewers") {
+                        putJsonArray("user_ids") { add(JsonPrimitive(initial.first().id!!)) }
+                    }
+                }
+            },
+        )
+        assertEquals(2, api.shareReviewers("acc-demo", "sh2").data.size)
+        api.removeShareReviewers(
+            "acc-demo",
+            "sh2",
+            buildJsonObject {
+                putJsonObject("data") {
+                    putJsonObject("reviewers") {
+                        putJsonArray("emails") { add(JsonPrimitive("guest@example.com")) }
+                    }
+                }
+            },
+        )
+        assertEquals(1, api.shareReviewers("acc-demo", "sh2").data.size)
+
+        // User memberships: groups, workspaces, and projects.
+        val memberships = api.userMemberships("acc-demo", "u2").data
+        assertTrue(memberships.any { it.type == "group" && it.name == "Editors" })
+        assertTrue(memberships.any { it.type == "workspace" && it.role == "full_access" })
+        assertTrue(memberships.any { it.type == "project" && it.role == "full_access" })
+
+        // Bulk file get: returns 200 with file for known IDs and 404 entry for missing IDs.
+        val bulk = api.bulkFiles(
+            "acc-demo",
+            buildJsonObject {
+                putJsonObject("data") {
+                    putJsonArray("file_ids") {
+                        add(JsonPrimitive("v1"))
+                        add(JsonPrimitive("missing-id"))
+                    }
+                }
+            },
+        ).data
+        assertEquals(2, bulk.size)
+        assertEquals(200, bulk[0].status)
+        assertEquals("v1", bulk[0].file?.id)
+        assertEquals(404, bulk[1].status)
+        assertEquals(null, bulk[1].file)
     }
 }

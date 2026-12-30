@@ -804,6 +804,32 @@ class ComponentsScreenshotTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/floating_nav_large_font.png")
     }
 
+    /** Settings › Account People › tap a user: groups, workspaces, and projects with roles. */
+    @Test fun userMemberships() = snap("user_memberships") {
+        val member = dev.finalish.core.model.UserRole(
+            role = "member",
+            user = User(id = "u2", name = "Kai Brennan", email = "kai@example.com"),
+        )
+        val memberships = listOf(
+            dev.finalish.core.model.AccountUserMembership("g1", type = "group", name = "Editors"),
+            dev.finalish.core.model.AccountUserMembership("g2", type = "group", name = "Sound team"),
+            dev.finalish.core.model.AccountUserMembership("ws1", type = "workspace", name = "Commercial", role = "editor"),
+            dev.finalish.core.model.AccountUserMembership("ws2", type = "workspace", name = "Documentary", role = "commenter"),
+            dev.finalish.core.model.AccountUserMembership("p1", type = "project", name = "Saltmarsh — Spring Campaign", role = "full_access"),
+            dev.finalish.core.model.AccountUserMembership("p2", type = "project", name = "Velo Bikes Launch", role = "editor"),
+        )
+        androidx.compose.foundation.layout.Box(
+            Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(24.dp)).background(Palette.Surface1).padding(top = 20.dp),
+        ) {
+            dev.finalish.ui.members.UserMembershipsContent(
+                member = member,
+                memberships = memberships,
+                error = null,
+                onRetry = {},
+            )
+        }
+    }
+
     @Test fun transcriptPanelAndCaptionOverlay() {
         compose.mainClock.autoAdvance = false
         val tracks = listOf(

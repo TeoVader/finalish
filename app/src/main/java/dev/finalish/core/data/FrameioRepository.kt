@@ -446,6 +446,67 @@ class FrameioRepository(
         }
     }
 
+    /**
+     * Fetches a batch of files in chunks of up to 50 unique IDs via `POST /files/bulk_get`,
+     * returning `fileId -> Asset` for every item that succeeded (status 200). Falls back to
+     * individual `api.file(...)` calls if `bulk_get` returns 404, 405, 422 (e.g. files across
+     * multiple projects), or 5xx.
+     */
+    suspend fun filesBulk(
+        account: String,
+        fileIds: Iterable<String>,
+        include: String = FrameioApi.INCLUDE_PLAYBACK,
+    ): Map<String, Asset> {
+        val unique = fileIds.distinct().filter { it.isNotBlank() }
+        if (unique.isEmpty()) return emptyMap()
+        if (unique.size == 1) {
+            val id = unique.single()
+            return try {
+                mapOf(id to api.file(account, id, include).data)
+            } catch (e: retrofit2.HttpException) {
+                emptyMap()
+            }
+        }
+        val out = LinkedHashMap<String, Asset>(unique.size)
+        for (chunk in unique.chunked(BULK_FILES_LIMIT)) {
+            val batch = try {
+                api.bulkFiles(
+                    account = account,
+                    body = body { putJsonObject("data") { putJsonArray("file_ids") { chunk.forEach { add(JsonPrimitive(it)) } } } },
+                    include = include,
+                ).data
+            } catch (e: retrofit2.HttpException) {
+                val code = e.code()
+                if (code == 404 || code == 405 || code == 422 || code in 500..599) {
+                    out.putAll(fetchFilesIndividually(account, chunk, include))
+                    continue
+                }
+                throw e
+            }
+            for (item in batch) {
+                val asset = item.file
+                if (item.status == 200 && asset != null) out[item.id] = asset
+            }
+        }
+        return out
+    }
+
+    private suspend fun fetchFilesIndividually(account: String, fileIds: List<String>, include: String): Map<String, Asset> =
+        kotlinx.coroutines.coroutineScope {
+            val gate = kotlinx.coroutines.sync.Semaphore(6)
+            fileIds.map { id ->
+                async {
+                    gate.withPermit {
+                        try {
+                            id to api.file(account, id, include).data
+                        } catch (e: retrofit2.HttpException) {
+                            null
+                        }
+                    }
+                }
+            }.mapNotNull { it.await() }.toMap()
+        }
+
     fun versions(account: String, stackId: String): Flow<Remote<List<Asset>>> =
         swr("versions:$account:$stackId", ListSerializer(Asset.serializer())) { _ ->
             allPages(first = { api.versions(account, stackId) }, next = { api.versions(account, stackId, after = it) })
@@ -815,13 +876,10 @@ class FrameioRepository(
             next = { api.shareAssets(account, shareId, include = FrameioApi.INCLUDE_BROWSE, after = it) },
             partial = partial,
         )
-        val missing = items.filter { !it.isFolder && it.thumbnailUrl == null }.take(24).map { it.id }.toSet()
+        val missing = items.filter { !it.isFolder && it.thumbnailUrl == null }.take(24).map { it.id }
         if (missing.isEmpty()) return items
         partial(items)
-        val fresh = kotlinx.coroutines.coroutineScope {
-            missing.map { id -> async { runCatchingCancellable { api.file(account, id, include = FrameioApi.INCLUDE_BROWSE).data }.getOrNull() } }
-                .mapNotNull { it.await() }.associateBy { it.id }
-        }
+        val fresh = runCatchingCancellable { filesBulk(account, missing, include = FrameioApi.INCLUDE_BROWSE) }.getOrDefault(emptyMap())
         return items.map { fresh[it.id] ?: it }
     }
 
@@ -913,6 +971,15 @@ class FrameioRepository(
     suspend fun accountUsers(account: String): List<dev.finalish.core.model.UserRole> =
         allPages(first = { api.accountUsers(account) }, next = { api.accountUsers(account, after = it) })
 
+    /** Groups, workspaces, and projects that [userId] belongs to on [account]. */
+    suspend fun userMemberships(account: String, userId: String): List<dev.finalish.core.model.AccountUserMembership> =
+        allPages(
+            first = { api.userMemberships(account, userId) },
+            next = { api.userMemberships(account, userId, after = it) },
+            partial = {},
+            limit = 500,
+        )
+
     /** [scope] is "projects" or "workspaces". */
     suspend fun members(account: String, scope: String, id: String): List<dev.finalish.core.model.UserRole> {
         val sort = if (scope == "folders") null else "name_asc"
@@ -975,8 +1042,11 @@ class FrameioRepository(
     }
 
     /** Groups with a role on a project or workspace ([scope] "projects" / "workspaces"); folders have none. */
-    suspend fun scopeGroups(account: String, scope: String, id: String): List<dev.finalish.core.model.GroupRole> =
-        if (scope == "folders") emptyList() else api.scopeGroups(account, scope, id).data
+    suspend fun scopeGroups(account: String, scope: String, id: String): List<dev.finalish.core.model.GroupRole> = when (scope) {
+        "projects" -> api.projectGroups(account, id).data
+        "workspaces" -> api.workspaceGroups(account, id).data
+        else -> emptyList()
+    }
 
     suspend fun setGroupRole(account: String, scope: String, id: String, groupId: String, role: String) {
         val r = api.setGroupRole(account, scope, id, groupId, body { putJsonObject("data") { put("role", role) } })
@@ -1031,11 +1101,16 @@ class FrameioRepository(
     }
 
     suspend fun removeShareReviewer(account: String, shareId: String, user: User) {
+        val (key, value) = when {
+            !user.id.isNullOrBlank() -> "user_ids" to user.id
+            !user.adobeUserId.isNullOrBlank() -> "adobe_user_ids" to user.adobeUserId
+            !user.email.isNullOrBlank() -> "emails" to user.email
+            else -> throw IllegalArgumentException("Reviewer has no removable identifier")
+        }
         val r = api.removeShareReviewers(account, shareId, body {
             putJsonObject("data") {
                 putJsonObject("reviewers") {
-                    if (user.id != null) putJsonArray("user_ids") { add(JsonPrimitive(user.id)) }
-                    else putJsonArray("emails") { add(JsonPrimitive(user.email.orEmpty())) }
+                    putJsonArray(key) { add(JsonPrimitive(value)) }
                 }
             }
         })
@@ -1297,6 +1372,7 @@ class FrameioRepository(
         val SORT_API_KEYS = SortOrder.entries.map { it.api }.distinct()
         const val AUDIT_WINDOW_DAYS = 6L
         const val AUDIT_MAX_PAGES = 30
+        const val BULK_FILES_LIMIT = 50
     }
 }
 

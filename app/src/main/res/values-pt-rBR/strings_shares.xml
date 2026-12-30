@@ -325,4 +325,24 @@
     <string name="shares_pos_bottom_left">Inferior esquerdo</string>
     <string name="shares_pos_bottom_center">Inferior central</string>
     <string name="shares_pos_bottom_right">Inferior direito</string>
+
+    <!-- User memberships sheet -->
+    <string name="members_memberships_empty_title">Nenhuma associação ainda</string>
+    <string name="members_memberships_empty_body">Esta pessoa ainda não pertence a nenhum grupo, espaço de trabalho ou projeto nesta conta.</string>
+    <string name="members_memberships_other">Outros</string>
+    <plurals name="members_memberships_groups">
+        <item quantity="one">%d grupo</item>
+        <item quantity="many">%d grupos</item>
+        <item quantity="other">%d grupos</item>
+    </plurals>
+    <plurals name="members_memberships_workspaces">
+        <item quantity="one">%d espaço de trabalho</item>
+        <item quantity="many">%d espaços de trabalho</item>
+        <item quantity="other">%d espaços de trabalho</item>
+    </plurals>
+    <plurals name="members_memberships_projects">
+        <item quantity="one">%d projeto</item>
+        <item quantity="many">%d projetos</item>
+        <item quantity="other">%d projetos</item>
+    </plurals>
 </resources>
