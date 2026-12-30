@@ -20,8 +20,9 @@ data class TranscriptCue(
  */
 object TranscriptParser {
     private val TIMING_LINE = Regex(
-        """^\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{1,3})(?:\s.*)?$""",
+        """^\s*(\d+:)?(\d{2}):(\d{2})[.,](\d{1,3})\s*-->\s*(\d+:)?(\d{2}):(\d{2})[.,](\d{1,3})(?:\s.*)?$""",
     )
+    private val BLOCK_SEPARATOR = Regex("""\n[ \t]*\n+""")
     private val VOICE_TAG = Regex("""^<v(?:\.[^>\s]+)*\s+([^>]+)>""")
     private val ANY_TAG = Regex("""<[^>]+>""")
 
@@ -31,13 +32,14 @@ object TranscriptParser {
             .removePrefix("\uFEFF")
             .replace("\r\n", "\n")
             .replace('\r', '\n')
-        val blocks = normalized.split(Regex("\n{2,}"))
-        val cues = ArrayList<TranscriptCue>()
+        val blocks = normalized.split(BLOCK_SEPARATOR)
+        val parsed = ArrayList<TranscriptCue>()
         for (block in blocks) {
             val lines = block.split('\n').map { it.trimEnd() }.filter { it.isNotEmpty() }
             if (lines.isEmpty()) continue
             val first = lines.first().trim()
-            if (first.startsWith("WEBVTT") || first.startsWith("NOTE") ||
+            if (first.startsWith("WEBVTT") ||
+                first == "NOTE" || first.startsWith("NOTE ") || first.startsWith("NOTE\t") ||
                 first == "STYLE" || first == "REGION" ||
                 first.startsWith("STYLE ") || first.startsWith("REGION ")
             ) {
@@ -65,15 +67,20 @@ object TranscriptParser {
             }
             val text = cleanedLines.joinToString("\n").trim()
             if (text.isEmpty()) continue
-            cues += TranscriptCue(
-                index = cues.size,
+            parsed += TranscriptCue(
+                index = parsed.size,
                 startMs = timing.first,
                 endMs = timing.second,
                 text = text,
                 speaker = speaker,
             )
         }
-        return cues
+        val alreadySorted = parsed.zipWithNext().all { (a, b) -> a.startMs <= b.startMs }
+        return if (alreadySorted) {
+            parsed
+        } else {
+            parsed.sortedBy { it.startMs }.mapIndexed { idx, cue -> cue.copy(index = idx) }
+        }
     }
 
     /** Returns the cue active at [positionMs], or `null` when between cues. */

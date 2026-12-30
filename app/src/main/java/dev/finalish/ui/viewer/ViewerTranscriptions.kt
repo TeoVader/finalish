@@ -11,9 +11,11 @@ import dev.finalish.core.network.userMessage
 import dev.finalish.core.util.Format
 import dev.finalish.core.util.runCatchingCancellable
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Loads and manages transcription tracks, closed captions, search, seek, and export for the
@@ -56,11 +58,14 @@ internal class ViewerTranscriptions(
             result.onSuccess { tracks ->
                 val prev = session.state.value.transcript
                 val ready = tracks.filter { it.isReady }
-                val selectedId = prev.selectedTrackId?.takeIf { id -> tracks.any { it.id == id } }
-                    ?: ready.firstOrNull()?.id
-                    ?: tracks.firstOrNull()?.id
+                val selectedId = if (ready.isNotEmpty()) {
+                    prev.selectedTrackId?.takeIf { id -> ready.any { it.id == id } } ?: ready.first().id
+                } else {
+                    prev.selectedTrackId?.takeIf { id -> tracks.any { it.id == id } } ?: tracks.firstOrNull()?.id
+                }
                 session.state.update {
                     it.copy(
+                        tab = if (tracks.isEmpty() && it.tab == PanelTab.Transcript) PanelTab.Comments else it.tab,
                         transcript = it.transcript.copy(
                             tracks = tracks,
                             loading = false,
@@ -187,26 +192,28 @@ internal class ViewerTranscriptions(
         session.player.seekTo(cue.startMs)
     }
 
-    fun export(context: Context, format: TranscriptExportFormat) {
+    fun export(format: TranscriptExportFormat) {
         val s = session.state.value
+        if (!s.access.download || s.file?.mediaLinks?.original?.hasDownload != true) return
         val track = s.transcript.selectedTrack?.takeIf { it.isReady } ?: return
         val locale = s.transcript.selectedLocale?.takeIf { !it.equals(track.locale, ignoreCase = true) }
         exportJob?.cancel()
         session.state.update { it.copy(transcript = it.transcript.copy(exporting = true)) }
         exportJob = session.scope.launch {
             val result = runCatchingCancellable {
-                session.repo.downloadTranscriptionText(
+                val content = session.repo.downloadTranscriptionText(
                     account = session.account,
                     transcriptionId = track.id,
                     format = format.apiFormat,
                     locale = locale,
                     versionStamp = track.updatedAt,
                 )
+                val langSuffix = (locale ?: track.locale).takeIf { it.isNotBlank() }?.let { "_$it" }.orEmpty()
+                prepareTranscriptExportIntent(session.app, s.displayName, langSuffix, format, content)
             }
             session.state.update { it.copy(transcript = it.transcript.copy(exporting = false)) }
-            result.onSuccess { content ->
-                val langSuffix = (locale ?: track.locale).takeIf { it.isNotBlank() }?.let { "_$it" }.orEmpty()
-                shareTranscriptExport(context, s.displayName, langSuffix, format, content)
+            result.onSuccess { chooser ->
+                session.app.startActivity(chooser)
             }.onFailure { err ->
                 session.messages.tryEmit(err.userMessage(session.app))
             }
@@ -214,21 +221,23 @@ internal class ViewerTranscriptions(
     }
 }
 
-internal fun shareTranscriptExport(
+internal suspend fun prepareTranscriptExportIntent(
     context: Context,
     fileName: String,
     langSuffix: String,
     format: TranscriptExportFormat,
     content: String,
-) {
+): Intent {
     val base = Format.safeFileName(fileName.substringBeforeLast('.'), "transcript")
     val outName = "${base}${langSuffix}.${format.extension}"
-    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-    val out = File(dir, outName)
-    out.writeText(content)
-    val uri = runCatching {
-        FileProvider.getUriForFile(context, context.packageName + ".files", out)
-    }.getOrNull()
+    val uri = withContext(Dispatchers.IO) {
+        val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+        val out = File(dir, outName)
+        out.writeText(content)
+        runCatching {
+            FileProvider.getUriForFile(context, context.packageName + ".files", out)
+        }.getOrNull()
+    }
     val intent = if (uri != null) {
         Intent(Intent.ACTION_SEND).apply {
             type = format.mimeType
@@ -244,5 +253,5 @@ internal fun shareTranscriptExport(
         }
     }
     val title = context.getString(R.string.viewer_transcript_export)
-    context.startActivity(Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    return Intent.createChooser(intent, title).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 }

@@ -168,19 +168,18 @@ internal fun SidePanel(
                         )
                     }
                     PanelTab.Transcript -> {
-                        val exportContext = LocalContext.current
                         TranscriptPanel(
                             state = state.transcript,
                             positionMs = { vm.player.positionMs },
                             timeLabel = timeLabel,
                             showCaptionsToggle = file.kind == MediaKind.Video,
-                            canExport = state.access.download,
+                            canExport = state.access.download && file.mediaLinks?.original?.hasDownload == true,
                             onQuery = vm::setTranscriptQuery,
                             onSeek = vm::seekToTranscriptCue,
                             onSelectTrack = { vm.selectTranscriptTrack(it) },
                             onSelectLocale = vm::selectTranscriptLocale,
                             onToggleCaptions = vm::toggleCaptions,
-                            onExport = { fmt -> vm.exportTranscript(exportContext, fmt) },
+                            onExport = vm::exportTranscript,
                             onRefresh = vm::refreshTranscriptions,
                             onRetry = vm::retryTranscriptCues,
                         )

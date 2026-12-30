@@ -76,4 +76,40 @@ class TranscriptParserTest {
         assertEquals(listOf(1), TranscriptParser.search(cues, "kai wide").map { it.index })
         assertEquals(emptyList<Int>(), TranscriptParser.search(cues, "kai costa").map { it.index })
     }
+
+    @Test fun separatesCuesAcrossWhitespaceOnlyBlankLinesAndPreservesNoteNamedIdentifiers() {
+        val vtt = "WEBVTT\n\n" +
+            "NOTEBOOK-1\n" +
+            "00:00:01.000 --> 00:00:02.000\n" +
+            "First cue\n" +
+            "   \t  \n" +
+            "100:00:03.000 --> 100:00:05.000\n" +
+            "Second cue\n"
+        val cues = TranscriptParser.parseWebVtt(vtt)
+        assertEquals(2, cues.size)
+        assertEquals("First cue", cues[0].text)
+        assertEquals("Second cue", cues[1].text)
+        assertEquals((100L * 3600L + 3L) * 1000L, cues[1].startMs)
+    }
+
+    @Test fun sortsOutOfOrderCuesByStartMsSoActiveCueBinarySearchWorks() {
+        val vtt = """
+            WEBVTT
+
+            00:00:10.000 --> 00:00:12.000
+            Late cue
+
+            00:00:02.000 --> 00:00:05.000
+            Early cue
+
+            00:00:06.000 --> 00:00:08.000
+            Middle cue
+        """.trimIndent()
+        val cues = TranscriptParser.parseWebVtt(vtt)
+        assertEquals(listOf("Early cue", "Middle cue", "Late cue"), cues.map { it.text })
+        assertEquals(listOf(0, 1, 2), cues.map { it.index })
+        assertEquals("Early cue", TranscriptParser.activeCueAt(cues, 3000L)?.text)
+        assertEquals("Middle cue", TranscriptParser.activeCueAt(cues, 7000L)?.text)
+        assertEquals("Late cue", TranscriptParser.activeCueAt(cues, 11000L)?.text)
+    }
 }

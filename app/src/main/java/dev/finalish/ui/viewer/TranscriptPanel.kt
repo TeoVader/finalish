@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -332,11 +334,16 @@ private fun TranscriptToolbar(
 
         if (showCaptionsToggle) {
             val ccOn = state.captionsEnabled
+            val ccDesc = stringResource(if (ccOn) R.string.viewer_cc_on else R.string.viewer_cc_off)
             Row(
                 Modifier
                     .clip(RoundedCornerShape(10.dp))
                     .background(if (ccOn) Palette.AccentContainer else Palette.Surface2)
                     .pressable(onToggleCaptions, scaleTo = 0.95f)
+                    .semantics(mergeDescendants = true) {
+                        contentDescription = ccDesc
+                        toggleableState = ToggleableState(ccOn)
+                    }
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -357,13 +364,11 @@ private fun TranscriptToolbar(
 
         if (canExport && selected != null) {
             Box {
-                val exportDesc = stringResource(R.string.viewer_transcript_export)
                 Row(
                     Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(Palette.Surface2)
                         .pressable({ if (!state.exporting) exportMenu = true }, enabled = !state.exporting, scaleTo = 0.95f)
-                        .semantics { contentDescription = exportDesc }
                         .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

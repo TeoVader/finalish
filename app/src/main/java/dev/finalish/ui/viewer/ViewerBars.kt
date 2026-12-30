@@ -445,7 +445,7 @@ fun TransportBar(
                                     DropdownMenuItem(
                                         text = {
                                             Column {
-                                                Text(track.displayName.ifBlank { track.locale })
+                                                Text(track.displayName.ifBlank { localeDisplayName(track.locale) })
                                                 if (track.locale.isNotBlank() && track.displayName != track.locale) {
                                                     Text(track.locale, style = MaterialTheme.typography.bodySmall, color = Palette.TextTertiary)
                                                 }

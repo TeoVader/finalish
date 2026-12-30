@@ -499,7 +499,11 @@ class DemoInterceptor(private val enabled: () -> Boolean) : Interceptor {
         )
 
         private fun demoTranscriptContent(id: String, format: String, locale: String?): Pair<String, String> {
-            val useItalian = locale?.startsWith("it", ignoreCase = true) == true || id.endsWith("-it")
+            val useItalian = if (!locale.isNullOrBlank()) {
+                locale.startsWith("it", ignoreCase = true)
+            } else {
+                id.endsWith("-it")
+            }
             val cues = if (useItalian) DEMO_CUES_IT else DEMO_CUES_EN
             return when (format.lowercase()) {
                 "srt" -> "application/x-subrip" to buildString {

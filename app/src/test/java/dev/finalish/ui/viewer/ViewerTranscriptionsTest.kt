@@ -89,4 +89,58 @@ class ViewerTranscriptionsTest : ViewModelTest() {
         assertFalse(settled.transcript.hasReadyTracks)
         assertTrue(settled.transcript.isGenerating)
     }
+
+    @Test fun staleNonReadySelectionFallsBackToReadyTrackAndEmptyRefreshResetsTab() {
+        frameio.on(
+            "GET accounts/acc/files/v1/transcriptions",
+            FakeFrameio.page(
+                """{"id":"t-gen","file_id":"v1","display_name":"English (US)","locale":"en-US","source":"generated","status":"started","updated_at":"2026-10-28T10:00:00Z"}""",
+            ),
+        )
+        transcriptions.load("v1")
+        val generating = awaitValue(session.state) { !it.transcript.loading && it.transcript.tracks.size == 1 }
+        assertEquals("t-gen", generating.transcript.selectedTrackId)
+
+        // Refresh now returns the old generating track alongside a ready track: must pick the ready one.
+        frameio.on(
+            "GET accounts/acc/files/v1/transcriptions",
+            FakeFrameio.page(
+                """{"id":"t-gen","file_id":"v1","display_name":"English (US)","locale":"en-US","source":"generated","status":"started","updated_at":"2026-10-28T10:00:00Z"}""",
+                """{"id":"t-ready","file_id":"v1","display_name":"Italiano (IT)","locale":"it-IT","source":"upload","status":"success","updated_at":"2026-10-28T10:05:00Z"}""",
+            ),
+        )
+        transcriptions.refresh()
+        val withReady = awaitValue(session.state) { !it.transcript.loading && it.transcript.tracks.size == 2 }
+        assertEquals("t-ready", withReady.transcript.selectedTrackId)
+        assertEquals("t-ready", withReady.transcript.selectedTrack?.id)
+
+        // Switch to Transcript tab, then refresh with empty tracks: must reset back to Comments.
+        session.state.value = session.state.value.copy(tab = PanelTab.Transcript)
+        frameio.on("GET accounts/acc/files/v1/transcriptions", FakeFrameio.page())
+        transcriptions.refresh()
+        val empty = awaitValue(session.state) { !it.transcript.loading && it.transcript.tracks.isEmpty() }
+        assertEquals(PanelTab.Comments, empty.tab)
+    }
+
+    @Test fun exportIsBlockedWhenFileDownloadsAreDisabled() {
+        frameio.on(
+            "GET accounts/acc/files/v1/transcriptions",
+            FakeFrameio.page(
+                """{"id":"t-en","file_id":"v1","display_name":"English (US)","locale":"en-US","source":"generated","status":"success","updated_at":"2026-10-28T10:00:00Z"}""",
+            ),
+        )
+        // Asset has no original download link (downloads disabled on file).
+        session.state.value = ViewerState(
+            file = Asset(id = "v1", name = "clip.mp4", mediaType = "video/mp4", mediaLinks = null),
+            loading = false,
+            access = dev.finalish.core.model.FileAccess.Full,
+        )
+        transcriptions.load("v1")
+        awaitValue(session.state) { !it.transcript.loading && it.transcript.hasReadyTracks }
+
+        val callsBefore = frameio.calls.size
+        transcriptions.export(TranscriptExportFormat.Srt)
+        assertEquals(callsBefore, frameio.calls.size)
+        assertFalse(session.state.value.transcript.exporting)
+    }
 }

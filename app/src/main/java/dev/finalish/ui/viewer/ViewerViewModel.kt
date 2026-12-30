@@ -625,8 +625,7 @@ class ViewerViewModel(
     fun seekToTranscriptCue(cue: dev.finalish.core.media.TranscriptCue) = transcriptions.seekToCue(cue)
     fun refreshTranscriptions() = transcriptions.refresh()
     fun retryTranscriptCues() = transcriptions.ensureCuesLoaded(force = true)
-    fun exportTranscript(context: android.content.Context, format: TranscriptExportFormat) =
-        transcriptions.export(context, format)
+    fun exportTranscript(format: TranscriptExportFormat) = transcriptions.export(format)
 
     // ---- Metadata (ViewerMetadata) ------------------------------------------
 

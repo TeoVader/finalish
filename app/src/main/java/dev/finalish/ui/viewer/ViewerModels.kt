@@ -45,7 +45,11 @@ data class TranscriptState(
     val exporting: Boolean = false,
 ) {
     val readyTracks: List<Transcription> get() = tracks.filter { it.isReady }
-    val selectedTrack: Transcription? get() = tracks.firstOrNull { it.id == selectedTrackId } ?: readyTracks.firstOrNull()
+    val selectedTrack: Transcription?
+        get() = readyTracks.firstOrNull { it.id == selectedTrackId }
+            ?: readyTracks.firstOrNull()
+            ?: tracks.firstOrNull { it.id == selectedTrackId }
+            ?: tracks.firstOrNull()
     val hasAnyTracks: Boolean get() = tracks.isNotEmpty()
     val hasReadyTracks: Boolean get() = readyTracks.isNotEmpty()
     val isGenerating: Boolean get() = tracks.any { it.isProcessing } && !hasReadyTracks
