@@ -109,8 +109,8 @@ jobs:
             -Pfinalish.testForks=4 \
             -Pkotlin.incremental=false \
             --no-configuration-cache \
-            "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
-            "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+            "-Dkotlin.daemon.jvm.options=-Xmx2g,-XX:+UseParallelGC"
 
       - name: Test report
         if: failure()
@@ -164,12 +164,11 @@ jobs:
       - name: Lint
         run: |
           ./gradlew :app:lintDebug \
-            -Pandroid.experimental.lint.heapSize=6g \
-            -Pandroid.experimental.lint.analysisPerComponent=false \
+            -Pandroid.experimental.lint.heapSize=4g \
             -Pkotlin.incremental=false \
             --no-configuration-cache \
-            "-Dorg.gradle.jvmargs=-Xmx8g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
-            "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
+            "-Dorg.gradle.jvmargs=-Xmx3g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+            "-Dkotlin.daemon.jvm.options=-Xmx2g,-XX:+UseParallelGC"
 
       - name: Lint report
         if: failure()
@@ -283,8 +282,8 @@ jobs:
           ./gradlew :app:assembleRelease :app:bundleRelease \
             -Pkotlin.incremental=false \
             --no-configuration-cache \
-            "-Dorg.gradle.jvmargs=-Xmx8g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
-            "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
+            "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" \
+            "-Dkotlin.daemon.jvm.options=-Xmx2g,-XX:+UseParallelGC"
 
       - name: Remove signing key
         if: always() && env.HAS_KEY == 'true'
