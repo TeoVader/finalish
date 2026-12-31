@@ -153,8 +153,6 @@ android {
         ignoreTestSources = true
         checkReleaseBuilds = false
         checkDependencies = false
-        xmlReport = false
-        sarifReport = false
     }
 }
 
