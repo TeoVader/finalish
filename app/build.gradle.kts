@@ -152,6 +152,9 @@ android {
         // Skip parsing unit test sources during lint (checkTestSources is already false by default).
         ignoreTestSources = true
         checkReleaseBuilds = false
+        checkDependencies = false
+        xmlReport = false
+        sarifReport = false
     }
 }
 
