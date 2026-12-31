@@ -19,7 +19,8 @@ on:
       - ".github/pull_request_template.md"
       - ".github/workflows/report-relay.yml"
       - ".github/workflows/label-reports.yml"
-  # Every pull request builds, so the required "build" check always reports.
+  # Every pull request runs the lightweight "changes" check so the required "build" check always reports,
+  # while docs/relay-only PRs skip Android builds in seconds.
   pull_request:
   workflow_dispatch:
 
@@ -33,8 +34,40 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # On pull requests, skip Android jobs when only docs/relay/non-app files changed.
+  changes:
+    name: Detect app changes
+    runs-on: ubuntu-latest
+    outputs:
+      android: ${{ steps.filter.outputs.android }}
+    steps:
+      - name: Check changed paths
+        id: filter
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          if [ "$EVENT_NAME" != "pull_request" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          files=$(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}/files" --paginate --jq '.[].filename') || {
+            echo "android=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          changed=$(printf '%s\n' "$files" \
+            | grep -Ev '(\.md$|^docs/|^relay/|^LICENSE$|^\.github/ISSUE_TEMPLATE/|^\.github/dependabot\.yml$|^\.github/FUNDING\.yml$|^\.github/pull_request_template\.md$|^\.github/workflows/(report-relay|label-reports)\.yml$)' || true)
+          if [ -n "$changed" ]; then
+            echo "android=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "android=false" >> "$GITHUB_OUTPUT"
+          fi
+
   verify:
     name: Unit & screenshot tests
+    needs: changes
+    if: needs.changes.outputs.android != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -64,7 +97,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Unit and screenshot tests
-        run: ./gradlew :app:verifyRoborazziDebug
+        run: ./gradlew :app:verifyRoborazziDebug -Pfinalish.testForks=4 --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
 
       - name: Test report
         if: failure()
@@ -78,6 +111,8 @@ jobs:
 
   lint:
     name: Android lint
+    needs: changes
+    if: needs.changes.outputs.android != 'false'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,7 +141,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
       - name: Lint
-        run: ./gradlew :app:lintDebug
+        run: ./gradlew :app:lintDebug -Pandroid.experimental.lint.heapSize=4g --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
 
       - name: Lint report
         if: failure()
@@ -118,8 +153,9 @@ jobs:
 
   assemble:
     name: Debug APK
-    # Tags build and publish the signed release APK; skip the debug APK on v* tags.
-    if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+    needs: changes
+    # Tags build and publish the signed release APK; skip the debug APK on v* tags and non-app PRs.
+    if: ${{ !startsWith(github.ref, 'refs/tags/v') && needs.changes.outputs.android != 'false' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -152,7 +188,7 @@ jobs:
         env:
           # Report relay URL (repository variable); unset, the app shares reports instead.
           FINALISH_REPORTRELAY: ${{ vars.FINALISH_REPORTRELAY }}
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleDebug --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -164,12 +200,20 @@ jobs:
   # Required status check ("build") for branch protection: gates merge on all parallel checks.
   build:
     name: build
-    needs: [verify, lint, assemble]
+    needs: [changes, verify, lint, assemble]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check required jobs
         run: |
+          if [ "${{ needs.changes.result }}" != "success" ]; then
+            echo "::error::changes detection failed (${{ needs.changes.result }})."
+            exit 1
+          fi
+          if [ "${{ needs.changes.outputs.android }}" = "false" ]; then
+            echo "No Android/build files changed; skipped Android jobs."
+            exit 0
+          fi
           if [ "${{ needs.verify.result }}" != "success" ] || [ "${{ needs.lint.result }}" != "success" ]; then
             echo "::error::verify (${{ needs.verify.result }}) or lint (${{ needs.lint.result }}) failed."
             exit 1
@@ -255,7 +299,7 @@ jobs:
           FINALISH_KEYALIAS: ${{ secrets.KEY_ALIAS }}
           FINALISH_KEYPASSWORD: ${{ secrets.KEY_PASSWORD }}
         # The release key is the Play upload key: Google re-signs the bundle with the app signing key.
-        run: ./gradlew :app:assembleRelease :app:bundleRelease
+        run: ./gradlew :app:assembleRelease :app:bundleRelease --no-configuration-cache "-Dorg.gradle.jvmargs=-Xmx6g -XX:+UseParallelGC -Dfile.encoding=UTF-8" "-Dkotlin.daemon.jvm.options=-Xmx3g,-XX:+UseParallelGC"
 
       - name: Remove signing key
         if: always() && env.HAS_KEY == 'true'

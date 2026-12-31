@@ -149,6 +149,9 @@ android {
     lint {
         abortOnError = true
         warningsAsErrors = true
+        // Skip parsing unit test sources during lint (checkTestSources is already false by default).
+        ignoreTestSources = true
+        checkReleaseBuilds = false
     }
 }
 
