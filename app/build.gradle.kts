@@ -1,4 +1,5 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.io.StringReader
 import java.util.Properties
 
 plugins {
@@ -10,21 +11,29 @@ plugins {
     alias(libs.plugins.aboutlibraries)
 }
 
+val localPropsText = providers.fileContents(rootProject.layout.projectDirectory.file("local.properties")).asText.orNull
 val localProps = Properties().apply {
-    val f = rootProject.file("local.properties")
-    if (f.exists()) f.inputStream().use { load(it) }
+    if (!localPropsText.isNullOrEmpty()) load(StringReader(localPropsText))
 }
 
 // Environment variables (FINALISH_*, e.g. CI secrets) win over Gradle properties and
 // local.properties, so a value on a developer machine never ends up in a CI build. An empty
 // variable counts as unset.
 fun config(name: String): String =
-    System.getenv(name.uppercase().replace('.', '_'))?.takeIf { it.isNotEmpty() }
-        ?: (project.findProperty(name) as String?)
+    providers.environmentVariable(name.uppercase().replace('.', '_')).orNull?.takeIf { it.isNotEmpty() }
+        ?: providers.gradleProperty(name).orNull
         ?: localProps.getProperty(name)
         ?: ""
 
 val allowDebugSignedRelease = config("finalish.allowDebugSignedRelease") == "true"
+val hasReleaseKeystore = config("finalish.keystore").isNotBlank()
+val explicitVersionCode = config("finalish.versionCode").toIntOrNull()
+val ciRunNumber = providers.environmentVariable("GITHUB_RUN_NUMBER").orNull?.toIntOrNull()
+val ciReleaseVersionName = providers.environmentVariable("GITHUB_REF_NAME").orNull
+    ?.takeIf { providers.environmentVariable("GITHUB_REF_TYPE").orNull == "tag" && it.startsWith("v") }
+    ?.removePrefix("v")
+val testForks = config("finalish.testForks").toIntOrNull()
+    ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 3)
 val imsClientId = config("finalish.imsClientId")
 // Where in-app reports go (relay/, a Cloudflare Worker that opens the GitHub issues). Not a secret,
 // but set per build (CI variable, cloud environment or local.properties): empty, reports go out
@@ -50,10 +59,11 @@ android {
         applicationId = "dev.finalish"
         minSdk = 26
         targetSdk = 37
-        // Each CI run gets a higher code (Play refuses a repeated one); local builds stay at 1.
-        // finalish.versionCode overrides both. On a v* tag the name comes from the tag.
-        versionCode = config("finalish.versionCode").ifBlank { System.getenv("GITHUB_RUN_NUMBER").orEmpty() }.toIntOrNull() ?: 1
-        versionName = System.getenv("GITHUB_REF_NAME")?.takeIf { System.getenv("GITHUB_REF_TYPE") == "tag" && it.startsWith("v") }?.removePrefix("v") ?: "0.1.0"
+        // Debug builds keep a stable versionCode (1) so Gradle's build cache hits across CI runs;
+        // release builds use GITHUB_RUN_NUMBER (Play refuses a repeated one), overridden by
+        // finalish.versionCode. On a v* tag, release versionName comes from the tag.
+        versionCode = explicitVersionCode ?: 1
+        versionName = "0.1.0"
 
         buildConfigField("String", "IMS_CLIENT_ID", "\"$imsClientId\"")
         buildConfigField("String", "IMS_REDIRECT_URI", "\"$redirectUri\"")
@@ -124,7 +134,13 @@ android {
     }
     testOptions {
         // Screenshot tests (Roborazzi on Robolectric) render Compose on the JVM, no device needed.
-        unitTests.isIncludeAndroidResources = true
+        unitTests {
+            isIncludeAndroidResources = true
+            all {
+                it.maxParallelForks = testForks
+                it.jvmArgs("-Xmx1536m", "-XX:+UseParallelGC")
+            }
+        }
     }
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
@@ -213,10 +229,28 @@ roborazzi {
     outputDir.set(file("src/test/screenshots"))
 }
 
+androidComponents {
+    // app/ has no androidTest sources (baselineprofile is a separate module); disabling the empty
+    // androidTest component avoids unused compilation and lint analysis tasks.
+    beforeVariants { variantBuilder ->
+        variantBuilder.androidTest.enable = false
+    }
+    onVariants(selector().withBuildType("release")) { variant ->
+        val releaseCode = explicitVersionCode ?: ciRunNumber ?: 1
+        val releaseName = ciReleaseVersionName ?: "0.1.0"
+        variant.outputs.forEach { output ->
+            output.versionCode.set(releaseCode)
+            output.versionName.set(releaseName)
+        }
+    }
+}
+
 // A release without the release key fails instead of quietly coming out unsigned or debug-signed.
 tasks.matching { it.name == "packageRelease" || it.name == "signReleaseBundle" }.configureEach {
+    val keystoreConfigured = hasReleaseKeystore
+    val allowDebug = allowDebugSignedRelease
     doFirst {
-        if (config("finalish.keystore").isBlank() && !allowDebugSignedRelease) {
+        if (!keystoreConfigured && !allowDebug) {
             throw GradleException(
                 "No release signing key: set finalish.keystore (and its passwords), or pass " +
                     "-Pfinalish.allowDebugSignedRelease=true for a local test build.",
