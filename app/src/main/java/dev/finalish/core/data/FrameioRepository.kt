@@ -446,30 +446,38 @@ class FrameioRepository(
         }
     }
 
-    /**
-     * Fetches a batch of files in chunks of up to 50 unique IDs via `POST /files/bulk_get`,
-     * returning `fileId -> Asset` for every item that succeeded (status 200). Falls back to
-     * individual `api.file(...)` calls if `bulk_get` returns 400, 403, 404, 405, 422 (e.g. files
-     * across multiple projects), 5xx, or an undecodable payload. Propagates 401 and 429.
-     */
+    /** What [filesBulkResult] read; [failed] are the files whose answer was a server error, worth asking for again. */
+    data class BulkFiles(val files: Map<String, Asset>, val failed: Set<String>)
+
+    /** The files of [filesBulkResult] that could be read, by id. */
     suspend fun filesBulk(
         account: String,
         fileIds: Iterable<String>,
         include: String = FrameioApi.INCLUDE_PLAYBACK,
-    ): Map<String, Asset> {
+    ): Map<String, Asset> = filesBulkResult(account, fileIds, include).files
+
+    /**
+     * Fetches a batch of files in chunks of up to 50 unique IDs via `POST /files/bulk_get`. Falls
+     * back to individual `api.file(...)` calls if `bulk_get` returns 400, 403, 404, 405, 422 (e.g.
+     * files across multiple projects), 5xx, or an undecodable payload. A file Frame.io refuses or no
+     * longer has is in neither part of the result; one it failed to answer for (429, 5xx or
+     * undecodable) is in [BulkFiles.failed]. Propagates 401 and 429 of a whole request.
+     */
+    suspend fun filesBulkResult(
+        account: String,
+        fileIds: Iterable<String>,
+        include: String = FrameioApi.INCLUDE_PLAYBACK,
+    ): BulkFiles {
         val unique = fileIds.distinct().filter { it.isNotBlank() }
-        if (unique.isEmpty()) return emptyMap()
-        if (unique.size == 1) {
-            val id = unique.single()
-            return try {
-                mapOf(id to api.file(account, id, include).data)
-            } catch (e: retrofit2.HttpException) {
-                if (e.code() == 401 || e.code() == 429) throw e
-                emptyMap()
-            }
+        val files = LinkedHashMap<String, Asset>(unique.size)
+        val failed = LinkedHashSet<String>()
+        suspend fun individually(ids: List<String>) {
+            val read = fetchFilesIndividually(account, ids, include)
+            files.putAll(read.files)
+            failed.addAll(read.failed)
         }
-        val out = LinkedHashMap<String, Asset>(unique.size)
-        for (chunk in unique.chunked(BULK_FILES_LIMIT)) {
+        if (unique.size == 1) individually(unique)
+        else for (chunk in unique.chunked(BULK_FILES_LIMIT)) {
             val batch = try {
                 api.bulkFiles(
                     account = account,
@@ -479,37 +487,46 @@ class FrameioRepository(
             } catch (e: retrofit2.HttpException) {
                 val code = e.code()
                 if (code == 400 || code == 403 || code == 404 || code == 405 || code == 422 || code in 500..599) {
-                    out.putAll(fetchFilesIndividually(account, chunk, include))
+                    individually(chunk)
                     continue
                 }
                 throw e
             } catch (_: kotlinx.serialization.SerializationException) {
-                out.putAll(fetchFilesIndividually(account, chunk, include))
+                individually(chunk)
                 continue
             }
             for (item in batch) {
                 val asset = item.file
-                if (item.status == 200 && asset != null) out[item.id] = asset
+                when {
+                    item.status == 200 && asset != null -> files[item.id] = asset
+                    item.status == 429 || item.status in 500..599 -> failed += item.id
+                }
             }
         }
-        return out
+        return BulkFiles(files, failed)
     }
 
-    private suspend fun fetchFilesIndividually(account: String, fileIds: List<String>, include: String): Map<String, Asset> =
+    private suspend fun fetchFilesIndividually(account: String, fileIds: List<String>, include: String): BulkFiles =
         kotlinx.coroutines.coroutineScope {
             val gate = kotlinx.coroutines.sync.Semaphore(6)
-            fileIds.map { id ->
+            val failed = ConcurrentHashMap.newKeySet<String>()
+            val files = fileIds.map { id ->
                 async {
                     gate.withPermit {
                         try {
                             id to api.file(account, id, include).data
                         } catch (e: retrofit2.HttpException) {
                             if (e.code() == 401 || e.code() == 429) throw e
+                            if (e.code() >= 500) failed += id
+                            null
+                        } catch (_: kotlinx.serialization.SerializationException) {
+                            failed += id
                             null
                         }
                     }
                 }
             }.mapNotNull { it.await() }.toMap()
+            BulkFiles(files, failed)
         }
 
     fun versions(account: String, stackId: String): Flow<Remote<List<Asset>>> =
