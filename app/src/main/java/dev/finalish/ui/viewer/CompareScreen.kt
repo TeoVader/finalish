@@ -189,6 +189,10 @@ internal data class CompareSyncDecision(
     val seekTargetMs: Long? = null,
 )
 
+/** Finished, or sought to its last frame while paused: the player isn't ENDED then until it plays. */
+private fun isAtEnd(posMs: Long, durationMs: Long, state: Int): Boolean =
+    state == Player.STATE_ENDED || (durationMs > 0L && posMs >= durationMs)
+
 /**
  * Pure sync-loop decision for studio A/B playback:
  * - Audible [leaderPosMs] is NEVER speed-adjusted (zero pitch-glitch).
@@ -204,8 +208,8 @@ internal fun computeCompareSync(
     followerState: Int,
     signedFollowerOffsetMs: Long,
 ): CompareSyncDecision {
-    val leaderInactive = leaderState == Player.STATE_ENDED || leaderState == Player.STATE_IDLE
-    val followerInactive = followerState == Player.STATE_ENDED || followerState == Player.STATE_IDLE
+    val leaderInactive = leaderState == Player.STATE_IDLE || isAtEnd(leaderPosMs, leaderDurationMs, leaderState)
+    val followerInactive = followerState == Player.STATE_IDLE || isAtEnd(followerPosMs, followerDurationMs, followerState)
     if (leaderInactive && followerInactive) {
         return CompareSyncDecision(CompareSyncAction.AllEnded)
     }
@@ -273,7 +277,7 @@ internal fun resolveCompareTimelinePositionMs(
     rightDurationMs: Long,
     offsetMs: Long,
 ): Long {
-    val leftEnded = leftDurationMs > 0L && leftState == Player.STATE_ENDED
+    val leftEnded = leftDurationMs > 0L && isAtEnd(leftPosMs, leftDurationMs, leftState)
     val maxDur = compareMaxDurationMs(leftDurationMs, rightDurationMs, offsetMs).coerceAtLeast(1L)
     val rightOnA = (rightPosMs - offsetMs).coerceIn(0L, maxDur)
     return if (leftEnded && rightDurationMs > 0L && rightOnA > leftPosMs) rightOnA else leftPosMs
