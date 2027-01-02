@@ -459,6 +459,8 @@ class ViewerViewModel(
                 awaitForeground()
                 val f = metadata.withMeta(runCatching { repo.fileNow(account, fileId) }.getOrNull() ?: continue)
                 if (_state.value.file?.id != fileId) return@launch
+                // Back online after opening the file without a connection: nothing if already loaded.
+                if (f.kind == MediaKind.Video || f.kind == MediaKind.Audio) transcriptions.load(f.id)
                 val hasLink = if (f.kind == MediaKind.Image) imageStreamUrl(f) != null else pickStreamUrl(f) != null
                 when (mediaState(f, hasLink = hasLink)) {
                     MediaState.Ready -> {

@@ -8,11 +8,13 @@ import dev.finalish.core.media.TranscriptCue
 import dev.finalish.core.media.TranscriptParser
 import dev.finalish.core.model.Transcription
 import dev.finalish.core.network.userMessage
+import dev.finalish.core.transfer.isTransient
 import dev.finalish.core.util.Format
 import dev.finalish.core.util.runCatchingCancellable
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -23,6 +25,8 @@ import kotlinx.coroutines.withContext
  */
 internal class ViewerTranscriptions(
     private val session: ViewerSession,
+    /** Waits before asking again for the tracks, after a failure that may pass. */
+    private val retryDelaysMs: List<Long> = listOf(5_000, 20_000, 60_000, 180_000),
 ) {
     private var tracksJob: Job? = null
     private var cuesJob: Job? = null
@@ -53,7 +57,18 @@ internal class ViewerTranscriptions(
         loadedCuesKey = null
         session.state.update { it.copy(transcript = it.transcript.copy(loading = true)) }
         tracksJob = session.scope.launch {
-            val result = runCatchingCancellable { session.repo.transcriptions(session.account, fileId) }
+            suspend fun read() = runCatchingCancellable { session.repo.transcriptions(session.account, fileId) }
+            var result = read()
+            // Without tracks there is no button to retry from, and the file is read only once or twice.
+            for (wait in retryDelaysMs) {
+                if (result.exceptionOrNull()?.isTransient() != true || loadedFileId != fileId) break
+                session.state.update { it.copy(transcript = it.transcript.copy(loading = false)) }
+                // Another load() in the meantime (the fresh copy of the file) replaces this one.
+                loadedFileId = null
+                delay(wait)
+                loadedFileId = fileId
+                result = read()
+            }
             if (loadedFileId != fileId) return@launch
             result.onSuccess { tracks ->
                 val prev = session.state.value.transcript
@@ -70,6 +85,9 @@ internal class ViewerTranscriptions(
                             tracks = tracks,
                             loading = false,
                             selectedTrackId = selectedId,
+                            // A translation and its text belong to the track they were picked on.
+                            cues = if (selectedId == prev.selectedTrackId) it.transcript.cues else emptyList(),
+                            selectedLocale = it.transcript.selectedLocale.takeIf { selectedId == prev.selectedTrackId },
                             captionsEnabled = it.transcript.captionsEnabled && ready.isNotEmpty(),
                         ),
                     )
@@ -80,6 +98,8 @@ internal class ViewerTranscriptions(
                 }
             }.onFailure { err ->
                 // Experimental endpoint may be unavailable on some accounts/plans: degrade quietly.
+                // Not marked as loaded: the next read of the file tries again.
+                loadedFileId = null
                 dev.finalish.core.util.AppLog.i("Transcriptions unavailable for $fileId: ${err.javaClass.simpleName}")
                 session.state.update {
                     it.copy(transcript = it.transcript.copy(loading = false))
@@ -124,14 +144,19 @@ internal class ViewerTranscriptions(
                 }
             }.onFailure { err ->
                 loadedCuesKey = null
+                val message = err.userMessage(session.app)
+                // The CC button would stay on with nothing on screen: say why and turn it off.
+                val captionsWereOn = session.state.value.transcript.captionsEnabled
                 session.state.update {
                     it.copy(
                         transcript = it.transcript.copy(
+                            captionsEnabled = false,
                             cuesLoading = false,
-                            cuesError = err.userMessage(session.app),
+                            cuesError = message,
                         ),
                     )
                 }
+                if (captionsWereOn) session.messages.tryEmit(message)
             }
         }
     }
@@ -230,8 +255,10 @@ internal suspend fun prepareTranscriptExportIntent(
     format: TranscriptExportFormat,
     content: String,
 ): Intent {
-    val base = Format.safeFileName(fileName.substringBeforeLast('.'), "transcript")
-    val outName = "${base}${langSuffix}.${format.extension}"
+    // Cleaned on its own and kept whole: a long file name must not push the language out.
+    val suffix = Format.safeFileName("t$langSuffix").drop(1).take(40)
+    val base = Format.safeFileName(fileName.substringBeforeLast('.'), "transcript").take(120 - suffix.length).trimEnd('.', ' ')
+    val outName = "$base$suffix.${format.extension}"
     val uri = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val out = File(dir, outName)

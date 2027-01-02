@@ -86,8 +86,7 @@ object TranscriptParser {
     /** Returns the cue active at [positionMs], or `null` when between cues. */
     fun activeCueAt(cues: List<TranscriptCue>, positionMs: Long): TranscriptCue? {
         if (cues.isEmpty() || positionMs < 0L) return null
-        // Binary search by startMs to find the last cue starting at or before positionMs,
-        // then check nearby cues in case of slight overlap.
+        // Binary search by startMs to find the last cue starting at or before positionMs.
         var lo = 0
         var hi = cues.lastIndex
         var candidate = -1
@@ -101,8 +100,8 @@ object TranscriptParser {
             }
         }
         if (candidate < 0) return null
-        // Walk backwards across overlapping cues if needed (at most a handful).
-        for (i in candidate downTo (candidate - 4).coerceAtLeast(0)) {
+        // Then walk backwards: a long cue (a title) can have any number of short ones inside it.
+        for (i in candidate downTo 0) {
             val c = cues[i]
             if (positionMs >= c.startMs && (positionMs < c.endMs || (c.startMs == c.endMs && positionMs == c.startMs))) {
                 return c
@@ -110,6 +109,13 @@ object TranscriptParser {
         }
         return null
     }
+
+    /**
+     * True when playback going forward came back to a cue it had already passed: a long one (a title)
+     * is active again in every pause between the short ones inside it. The list stays where it is.
+     */
+    fun returnsToEarlierCue(fromIndex: Int, fromMs: Long, toIndex: Int, toMs: Long): Boolean =
+        toIndex < fromIndex && toMs >= fromMs
 
     /** Accent-insensitive, multi-token AND search across cue text and speaker name. */
     fun search(cues: List<TranscriptCue>, query: String): List<TranscriptCue> {
