@@ -227,17 +227,18 @@ class CompareViewModelTest : ViewModelTest() {
 
     @Test fun `playing from past the shorter clip's end goes on from there`() {
         // Paused at 15 s with A 10 s long: seeking left A on its last frame, READY and not ENDED.
-        for (state in listOf(Player.STATE_READY, Player.STATE_BUFFERING)) {
+        // Redrawn on a new surface (Wipe/Side by side, rotation), it is 50 ms before.
+        for ((state, shortEnd) in listOf(Player.STATE_READY to 10_000L, Player.STATE_BUFFERING to 10_000L, Player.STATE_READY to 9_950L)) {
             assertEquals(
                 15_000L,
                 resolveCompareTimelinePositionMs(
-                    leftPosMs = 10_000, leftDurationMs = 10_000, leftState = state,
+                    leftPosMs = shortEnd, leftDurationMs = 10_000, leftState = state,
                     rightPosMs = 15_000, rightDurationMs = 20_000, offsetMs = 0L,
                 ),
             )
             // The shorter side leads (audible): the longer one is not pulled back to its end.
             val d = computeCompareSync(
-                leaderPosMs = 10_000, leaderDurationMs = 10_000, leaderState = state,
+                leaderPosMs = shortEnd, leaderDurationMs = 10_000, leaderState = state,
                 followerPosMs = 15_000, followerDurationMs = 20_000, followerState = Player.STATE_READY,
                 signedFollowerOffsetMs = 0L,
             )
@@ -250,5 +251,12 @@ class CompareViewModelTest : ViewModelTest() {
             signedFollowerOffsetMs = 0L,
         )
         assertEquals(CompareSyncAction.AllEnded, end.action)
+        // Same length, a moment before the end: both play their last frames.
+        val almost = computeCompareSync(
+            leaderPosMs = 9_960, leaderDurationMs = 10_000, leaderState = Player.STATE_READY,
+            followerPosMs = 9_950, followerDurationMs = 10_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.InSync, almost.action)
     }
 }
