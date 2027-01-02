@@ -205,18 +205,27 @@ class TransferManager(
 
     /** Stops a download to the Download folder: a folder's worker, or the system's download of one file. */
     fun cancelDeviceDownload(id: String) {
-        val d = store.deviceDownload(id) ?: return
-        // A tap on a notification the shade hasn't removed yet must not undo a finished one.
-        if (d.state != TransferState.Queued && d.state != TransferState.Running) return
+        // Said before the run is stopped: that's how it knows it wasn't the system (see FolderDownloadWorker).
+        // Checked in the same step: a late tap on the notification must not undo a finished one.
+        var found: DeviceDownload? = null
+        store.updateDeviceDownload(id) {
+            found = it.takeIf { it.state == TransferState.Queued || it.state == TransferState.Running }
+            if (found == null) it
+            else it.copy(state = TransferState.Cancelled, doneBytes = if (it.folder) it.savedBytes else it.doneBytes, systemIds = emptyList())
+        }
+        val d = found ?: return
         if (d.folder) {
-            // Said before the run is stopped: that's how it knows it wasn't the system (see FolderDownloadWorker).
-            store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled, doneBytes = it.savedBytes, systemIds = emptyList()) }
-            File(folderJobDir(context), d.jobFile ?: id).delete()
-            wm.cancelUniqueWork("fdl:$id")
+            val job = File(folderJobDir(context), d.jobFile ?: id)
+            job.delete()
+            val cancel = wm.cancelUniqueWork("fdl:$id")
             cancelSystemDownloads(context, d.systemIds)
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { cancel.result.get() }
+                // Again, if the run was saving it at that moment (a "Retry" since has its own).
+                job.delete()
+            }
         } else {
             runCatching { context.getSystemService(android.app.DownloadManager::class.java).remove(*d.systemIds.toLongArray()) }
-            store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled, systemIds = emptyList()) }
         }
     }
 
