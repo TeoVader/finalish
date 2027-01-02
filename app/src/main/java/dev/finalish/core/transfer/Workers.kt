@@ -33,6 +33,7 @@ internal object TransferNotifications {
     const val CHANNEL = "transfers"
     private const val CANCEL_ALL_REQUEST = 0x0F1B
     private const val CANCEL_UPLOAD_REQUEST = 0x0F1C
+    private const val CANCEL_TRANSFER_REQUEST = 0x0F1D
 
     fun ensureChannel(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -48,7 +49,9 @@ internal object TransferNotifications {
      * Ongoing transfer notification: name, destination, percentage, bytes, speed and
      * time left, with a Cancel action; tapping it opens the app. Cancel stops the run [workId]
      * (downloads), or cancels upload [uploadId] the way Transfers does
-     * (TransferManager.cancelUpload), or every upload with [cancelAll].
+     * (TransferManager.cancelUpload), or every upload with [cancelAll]. A folder's download
+     * [downloadId] or upload [folderUploadJob] is cancelled by name too, so its run can tell the
+     * user's Cancel from a stop by the system.
      */
     fun foreground(
         context: Context,
@@ -61,6 +64,8 @@ internal object TransferNotifications {
         workId: java.util.UUID? = null,
         uploadId: String? = null,
         cancelAll: Boolean = false,
+        downloadId: String? = null,
+        folderUploadJob: String? = null,
     ): ForegroundInfo {
         ensureChannel(context)
         val percent = progress?.let { (it * 100).toInt().coerceIn(0, 100) }
@@ -100,6 +105,21 @@ internal object TransferNotifications {
                 android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.core_transfer_cancel),
                 android.app.PendingIntent.getBroadcast(
                     context, CANCEL_UPLOAD_REQUEST, i,
+                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+        } else if (downloadId != null || folderUploadJob != null) {
+            val receiver = dev.finalish.core.notify.NotificationActionReceiver
+            val (action, target) = if (downloadId != null) receiver.CANCEL_DOWNLOAD to downloadId else receiver.CANCEL_FOLDER_UPLOAD to folderUploadJob!!
+            val i = android.content.Intent(context, dev.finalish.core.notify.NotificationActionReceiver::class.java)
+                .setAction(action)
+                .putExtra(receiver.EXTRA_TRANSFER, target)
+                // One PendingIntent per transfer, as above.
+                .setData(("finalish-internal://cancel-transfer/" + android.net.Uri.encode(target)).toUri())
+            b.addAction(
+                android.R.drawable.ic_menu_close_clear_cancel, context.getString(R.string.core_transfer_cancel),
+                android.app.PendingIntent.getBroadcast(
+                    context, CANCEL_TRANSFER_REQUEST, i,
                     android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
                 ),
             )

@@ -110,6 +110,8 @@ data class DeviceDownload(
     val state: TransferState = TransferState.Queued,
     val error: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
+    /** A folder's saved job (its file name), which changes with every "Retry": only that run may write here. */
+    val jobFile: String? = null,
 ) {
     val progress: Float get() = if (totalBytes > 0) (doneBytes.toFloat() / totalBytes).coerceIn(0f, 1f) else 0f
     /** Files finished one way or another, for "12 of 40 files". */

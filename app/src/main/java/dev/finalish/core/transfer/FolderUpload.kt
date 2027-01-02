@@ -152,6 +152,8 @@ internal data class FolderUploadJob(
     val created: List<String?> = folders.map { null },
     /** How many folders already have their files queued in Transfers. */
     val queued: Int = 0,
+    /** How many files of the next folder are queued too, so an interrupted run doesn't send them twice. */
+    val queuedFiles: Int = 0,
 )
 
 internal fun folderUploadJobDir(context: Context) = File(context.noBackupFilesDir, "folder-uploads")
@@ -188,7 +190,7 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
             ?: return Result.failure()
         fun current() = c.transferManager.isSession(session) && file.exists()
         fun save() {
-            if (current()) runCatching { file.writeText(folderJobJson.encodeToString(FolderUploadJob.serializer(), job)) }
+            if (current()) runCatching { writeTextAtomically(file, folderJobJson.encodeToString(FolderUploadJob.serializer(), job)) }
         }
         val title = job.folders.first().name
         try {
@@ -204,7 +206,7 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
                     setForeground(
                         TransferNotifications.foreground(
                             applicationContext, id.hashCode(), title, i.toFloat() / job.folders.size, upload = true,
-                            detail = applicationContext.getString(R.string.core_folder_upload_creating), workId = id,
+                            detail = applicationContext.getString(R.string.core_folder_upload_creating), folderUploadJob = file.name,
                         ),
                     )
                 }
@@ -228,27 +230,30 @@ class FolderUploadWorker(context: Context, params: WorkerParameters) : Coroutine
                 val folder = job.folders[i]
                 val (versions, plain) = folder.files.partition { it.stackOntoId != null }
                 // Batch plain files in chunks to reduce store emissions and disk writes while still
-                // checking the session frequently so a sign-out stops queuing promptly.
-                for (chunk in plain.chunked(UPLOAD_BATCH_SIZE)) {
-                    coroutineContext.ensureActive()
-                    if (!current()) return Result.failure()
-                    c.transferManager.upload(job.account, job.created[i]!!, folder.name, chunk.map { Uri.parse(it.uri) }, grantUri = treeUri)
-                }
-                // A new version goes on its own: stacking applies to single-file uploads.
-                for (f in versions) {
+                // checking the session frequently so a sign-out stops queuing promptly. A new version
+                // goes on its own: stacking applies to single-file uploads.
+                var seen = 0
+                for (batch in plain.chunked(UPLOAD_BATCH_SIZE) + versions.map { listOf(it) }) {
+                    seen += batch.size
+                    if (seen <= job.queuedFiles) continue
                     coroutineContext.ensureActive()
                     if (!current()) return Result.failure()
                     c.transferManager.upload(
-                        job.account, job.created[i]!!, folder.name, listOf(Uri.parse(f.uri)),
-                        stackOnto = Asset(id = f.stackOntoId!!, name = f.name, type = f.stackOntoType ?: "file"), grantUri = treeUri,
+                        job.account, job.created[i]!!, folder.name, batch.map { Uri.parse(it.uri) },
+                        stackOnto = batch.singleOrNull()?.takeIf { it.stackOntoId != null }
+                            ?.let { Asset(id = it.stackOntoId!!, name = it.name, type = it.stackOntoType ?: "file") },
+                        grantUri = treeUri,
                     )
+                    job = job.copy(queuedFiles = seen)
+                    save()
                 }
-                job = job.copy(queued = i + 1)
+                job = job.copy(queued = i + 1, queuedFiles = 0)
                 save()
             }
         } catch (e: CancellationException) {
-            // Cancelled from the notification: folders already made stay, nothing more is queued.
-            file.delete()
+            // Cancelled from the notification (the saved job is gone, see cancelFolderUpload): folders
+            // already made stay, nothing more is queued. Stopped by the system (connection lost, time
+            // limit): the job stays, and WorkManager runs it again from there.
             throw e
         }
         file.delete()
