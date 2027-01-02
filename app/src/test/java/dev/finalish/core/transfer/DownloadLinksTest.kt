@@ -72,13 +72,24 @@ class DownloadLinksTest : ViewModelTest() {
         assertEquals(listOf(DownloadLink.Ready("https://s3/f1"), DownloadLink.Unavailable, DownloadLink.Unavailable), all())
     }
 
-    @Test fun `offline always waits, server errors a few times, an ended session never`() {
+    @Test fun `offline always waits, server errors and a token not renewed a few times`() {
         val outage = LinksUnavailableException("503")
-        assertTrue(DownloadLinks.retryLater(IOException("offline"), runAttemptCount = 50))
-        assertTrue(DownloadLinks.retryLater(outage, runAttemptCount = 0))
-        assertFalse(DownloadLinks.retryLater(outage, runAttemptCount = 5))
+        assertTrue(DownloadLinks.retryLater(IOException("offline"), serverErrors = 50))
+        assertTrue(DownloadLinks.retryLater(outage, serverErrors = 4))
+        assertFalse(DownloadLinks.retryLater(outage, serverErrors = 5))
         frameio.on(bulk, error, code = 401)
         val unauthorized = runCatching { runBlocking { links().linkFor(items, 0) } }.exceptionOrNull()!!
-        assertFalse(DownloadLinks.retryLater(unauthorized, runAttemptCount = 0))
+        assertTrue(DownloadLinks.retryLater(unauthorized, serverErrors = 4))
+        assertFalse(DownloadLinks.retryLater(unauthorized, serverErrors = 5))
+        assertFalse(DownloadLinks.retryLater(IllegalStateException(), serverErrors = 0))
+    }
+
+    @Test fun `a postponed file goes after the others, and progress starts the count of errors again`() {
+        val job = FolderDownloadJob("acc", "Shoot", items, allowMetered = true, next = 1, serverErrors = 3)
+        val postponed = job.postponeNext()
+        assertEquals(listOf("f1", "f3", "f2"), postponed.items.map { it.fileId })
+        assertEquals(1, postponed.next)
+        assertEquals(3, postponed.serverErrors)
+        assertEquals(2 to 0, postponed.settleNext().let { it.next to it.serverErrors })
     }
 }
