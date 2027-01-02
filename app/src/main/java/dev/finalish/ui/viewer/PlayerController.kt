@@ -95,8 +95,6 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
     var muted by mutableStateOf(false); private set
     var error by mutableStateOf<String?>(null); private set
 
-    /** Bumped on every playback failure so the ViewModel can try to recover. */
-    var failureCount by mutableIntStateOf(0); private set
     var hasVideo by mutableStateOf(false); private set
 
     /** Where the video surface sits in the window: the picture-in-picture animation starts from it. */
@@ -165,10 +163,9 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
                     "path=${http?.dataSpec?.uri?.path?.takeLast(40)} pos=${http?.dataSpec?.position}",
                 e,
             )
-            // The owner may switch to another rendition (e.g. a WMA original → Frame.io's AAC).
-            if (onError?.invoke(currentUri) == true) return
-            // Only failures the owner didn't handle go to the generic recovery, which would undo its fallback.
-            failureCount++
+            // The owner may switch to another rendition (e.g. a WMA original → Frame.io's AAC), or show
+            // the error while it asks for a fresh link.
+            if (onError?.invoke(currentUri, e) == true) return
             error = e.errorCodeName.removePrefix("ERROR_CODE_").replace('_', ' ').lowercase()
                 .replaceFirstChar { it.uppercase() }
         }
@@ -181,11 +178,17 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
     /** The playhead, without building a player for media that has none (images, PDFs). */
     val currentPositionMs: Long get() = if (exo.isInitialized()) player.currentPosition else 0L
 
+    /** Whether the user wants it playing, also while it buffers or after an error. */
+    open val playWhenReady: Boolean get() = exo.isInitialized() && player.playWhenReady
+
     /** The loaded media's length, or 0 (also when no player was needed). */
     val currentDurationMs: Long get() = if (exo.isInitialized()) player.duration.coerceAtLeast(0L) else 0L
 
-    /** Called with the failing URL; return true when another rendition was loaded instead. */
-    var onError: ((String?) -> Boolean)? = null
+    /** Called with the failing URL; return true when there is no error to show (another rendition was loaded instead). */
+    var onError: ((String?, PlaybackException) -> Boolean)? = null
+
+    /** Called when Play is pressed while [error] shows. */
+    var onRetry: (() -> Unit)? = null
 
     /** Called when what was loaded has no video track this device can play. */
     var onNoPicture: (() -> Unit)? = null
@@ -194,7 +197,7 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
     var onReady: (() -> Unit)? = null
 
     /** Reloads a (refreshed) URL at the given position, even if it was loaded before. */
-    fun reload(uri: String, positionMs: Long, play: Boolean) {
+    open fun reload(uri: String, positionMs: Long, play: Boolean) {
         currentUri = uri
         error = null
         frameRate = 0f
@@ -279,6 +282,12 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
     val videoPixelAspectRatio: Float get() = pixelWidthHeightRatio
 
     fun toggle() {
+        // After an error the player has nothing prepared: play() alone would do nothing.
+        if (error != null) onRetry?.let {
+            player.play()
+            it()
+            return
+        }
         if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
         if (player.isPlaying) player.pause() else player.play()
     }

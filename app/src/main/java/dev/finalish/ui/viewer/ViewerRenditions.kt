@@ -58,6 +58,10 @@ internal fun Asset.urlOf(source: RenditionSource): String? = mediaLinks?.let { l
     }
 }
 
+/** Which of the file's renditions [url] is, or null for an offline copy or a link of an earlier read. */
+internal fun Asset.sourceOf(url: String?): RenditionSource? =
+    url?.let { RenditionSource.entries.firstOrNull { source -> urlOf(source) == it } }
+
 private val EXCLUDED_PRO_EXTENSIONS = setOf("braw", "r3d", "ari", "arx", "exr", "dpx", "cin", "mxf")
 private val PLAYABLE_VIDEO_CONTAINERS = setOf("mp4", "m4v", "mov", "webm", "mkv")
 private val EXCLUDED_PRO_CODEC_TOKENS = listOf(
