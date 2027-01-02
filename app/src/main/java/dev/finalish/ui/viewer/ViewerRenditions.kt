@@ -130,10 +130,25 @@ internal fun isUnplayableProFormatOnly(
     val hasProxy = l.highQuality?.streamUrl != null || l.efficient?.streamUrl != null || l.video180?.streamUrl != null
     if (hasProxy) return false
     val hasOriginal = l.original?.hasStream == true || l.original?.hasDownload == true
+    return (hasOriginal || isKnownProFormat(file)) && !isOriginalVideoHardwarePlayable(file, canHardwareDecode)
+}
+
+/**
+ * True when the original is the only thing there is to play and nothing says it can't be: Frame.io has
+ * finished with the file, made no proxies, and the codec isn't a known cinema format (it is often just
+ * missing from the metadata). Worth a try: if the device can't decode it, the error says so.
+ */
+internal fun isOriginalLastResort(file: Asset): Boolean {
+    if (file.kind != MediaKind.Video || file.media.awaitsTranscode || isKnownProFormat(file)) return false
+    return file.urlOf(RenditionSource.Original) != null &&
+        listOf(RenditionSource.HighQuality, RenditionSource.Efficient, RenditionSource.H264180).none { file.urlOf(it) != null }
+}
+
+/** A cinema/mezzanine format by its extension or codec name. */
+private fun isKnownProFormat(file: Asset): Boolean {
     val ext = file.media.name.substringAfterLast('.', "").lowercase()
     val rawCodec = file.meta("Video Codec")?.textValue?.trim()?.lowercase().orEmpty()
-    val isProFormat = ext in EXCLUDED_PRO_EXTENSIONS || EXCLUDED_PRO_CODEC_TOKENS.any { rawCodec.contains(it) }
-    return (hasOriginal || isProFormat) && !isOriginalVideoHardwarePlayable(file, canHardwareDecode)
+    return ext in EXCLUDED_PRO_EXTENSIONS || EXCLUDED_PRO_CODEC_TOKENS.any { rawCodec.contains(it) }
 }
 
 /**
@@ -175,6 +190,9 @@ internal class Renditions(
 
     fun isOriginalPlayable(f: Asset): Boolean = isOriginalVideoHardwarePlayable(f, canHardwareDecode)
 
+    /** Whether the original may be streamed: surely playable here, or the only thing left to try. */
+    private fun canTryOriginal(f: Asset): Boolean = isOriginalPlayable(f) || isOriginalLastResort(f)
+
     /** Labels a rendition the URL didn't name, once the decoder reports its size. */
     fun setHeight(source: RenditionSource, nominal: Int) =
         _list.update { list -> list.map { if (it.source == source) it.copy(height = nominal) else it } }
@@ -182,7 +200,7 @@ internal class Renditions(
     /** Re-evaluates whether Original should be listed once full metadata (Video Codec / Resolution) arrives. */
     fun refreshOriginal(f: Asset) {
         if (probedFor != f.id || f.kind != MediaKind.Video) return
-        val eligible = f.urlOf(RenditionSource.Original) != null && isOriginalPlayable(f)
+        val eligible = f.urlOf(RenditionSource.Original) != null && canTryOriginal(f)
         _list.update { current ->
             val hasOrig = current.any { it.source == RenditionSource.Original }
             when {
@@ -200,7 +218,7 @@ internal class Renditions(
             return
         }
         probedFor = f.id
-        val origPlayable = isOriginalPlayable(f)
+        val origPlayable = canTryOriginal(f)
         val proxySources = RenditionSource.entries
             .filter { it != RenditionSource.Original }
             .mapNotNull { src -> f.urlOf(src)?.let { src to it } }
@@ -244,7 +262,7 @@ internal class Renditions(
         val hq = l.highQuality?.streamUrl
         val eff = l.efficient?.streamUrl
         val v180 = l.video180?.streamUrl
-        val orig = f.urlOf(RenditionSource.Original).takeIf { isOriginalPlayable(f) }
+        val orig = f.urlOf(RenditionSource.Original).takeIf { canTryOriginal(f) }
         return when (quality) {
             PlaybackQuality.Original -> orig ?: hq ?: eff ?: v180
             PlaybackQuality.Auto -> {

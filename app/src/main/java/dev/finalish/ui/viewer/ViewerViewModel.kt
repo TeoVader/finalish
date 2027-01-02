@@ -288,13 +288,15 @@ class ViewerViewModel(
         }
         fileJob = viewModelScope.launch {
             repo.file(account, fileId).collect { r ->
-                r.data?.let { f ->
+                r.data?.let { data ->
+                    // With the codec and size metadata already loaded: they decide what can play.
+                    val f = metadata.withMeta(data)
                     if (_state.value.file?.id != f.id) {
                         dev.finalish.core.util.AppLog.i(
                             "Viewer: ${f.kind} .${f.name.substringAfterLast('.', "")} id=${f.id} project=${f.projectId} type=${f.mediaType} size=${f.fileSize} status=${f.media.status}",
                         )
                     }
-                    _state.update { it.copy(file = metadata.withMeta(f)) }
+                    _state.update { it.copy(file = f) }
                     loadAccess(f.projectId)
                     if (f.kind == MediaKind.Video || f.kind == MediaKind.Audio) {
                         transcriptions.load(f.id)
@@ -371,7 +373,11 @@ class ViewerViewModel(
     private fun reevaluateQuality() {
         val f = _state.value.file ?: return
         if (_state.value.offlinePath != null || f.kind != MediaKind.Video) return
-        if (player.loadedUri == null) return
+        if (player.loadedUri == null) {
+            // Nothing could play on mobile data (Auto doesn't stream originals there): on Wi-Fi it can.
+            if ((_state.value.unplayableFormat || _state.value.mediaUnavailable) && pickStreamUrl(f) != null) startPlayback(f)
+            return
+        }
         val desired = pickStreamUrl(f) ?: return
         if (desired != player.loadedUri && desired !in failedStreamUrls) {
             player.load(desired, autoplay = player.isPlaying)
@@ -414,12 +420,12 @@ class ViewerViewModel(
                 // Nobody is looking (app in the background): wait to be back before asking again.
                 androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentStateFlow
                     .first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
-                val f = runCatching { repo.fileNow(account, fileId) }.getOrNull() ?: continue
+                val f = metadata.withMeta(runCatching { repo.fileNow(account, fileId) }.getOrNull() ?: continue)
                 if (_state.value.file?.id != fileId) return@launch
                 val hasLink = if (f.kind == MediaKind.Image) imageStreamUrl(f) != null else pickStreamUrl(f) != null
                 when (mediaState(f, hasLink = hasLink)) {
                     MediaState.Ready -> {
-                        _state.update { it.copy(file = metadata.withMeta(f), preparing = false) }
+                        _state.update { it.copy(file = f, preparing = false) }
                         startPlayback(f)
                         return@launch
                     }
@@ -428,7 +434,7 @@ class ViewerViewModel(
                         val unplayable = isUnplayableProFormatOnly(f)
                         _state.update {
                             it.copy(
-                                file = metadata.withMeta(f),
+                                file = f,
                                 preparing = false,
                                 mediaUnavailable = !unplayable,
                                 unplayableFormat = unplayable,
@@ -436,7 +442,7 @@ class ViewerViewModel(
                         }
                         return@launch
                     }
-                    MediaState.Preparing -> _state.update { it.copy(file = metadata.withMeta(f), preparing = true) }
+                    MediaState.Preparing -> _state.update { it.copy(file = f, preparing = true) }
                 }
             }
         }

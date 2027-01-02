@@ -42,13 +42,14 @@ class ViewerFileActionsTest : ViewModelTest() {
 
     private fun newViewModel(
         repo: FrameioRepository = frameio.repository,
+        settings: dev.finalish.core.data.SettingsStore = FinalishApp.container(app).settings,
         player: () -> PlayerController = { PlayerController(app) },
     ): ViewerViewModel {
         val container = FinalishApp.container(app)
         val factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T = ViewerViewModel(
-                app, SavedStateHandle(), repo, container.settings,
+                app, SavedStateHandle(), repo, settings,
                 container.transfers, container.transferManager, container.activityWatch, OkHttpClient(),
                 player,
             ) as T
@@ -380,13 +381,48 @@ class ViewerFileActionsTest : ViewModelTest() {
             ),
         )
         frameio.on("GET accounts/acc/files/prores-done/comments", FakeFrameio.page())
-        frameio.on("GET accounts/acc/files/prores-done/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+        frameio.on(
+            "GET accounts/acc/files/prores-done/metadata",
+            FakeFrameio.data("""{"metadata":[{"field_definition_id":"vc","field_definition_name":"Video Codec","value":"Apple ProRes 422 HQ"}]}"""),
+        )
         val doneVm = newViewModel()
 
         doneVm.bind("acc", "prores-done", "file")
         val unplayableState = awaitValue(doneVm.state) { it.unplayableFormat }
         assertTrue(unplayableState.unplayableFormat)
         assertFalse(unplayableState.preparing)
+    }
+
+    @Test fun `a video with only its original and no codec metadata is played, a known cinema codec is not`() {
+        // Not Auto, which never streams originals on mobile data (the test's network).
+        val settings = dev.finalish.core.data.SettingsStore(
+            app, testScope,
+            androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = testScope) {
+                app.filesDir.resolve("viewer-settings-${java.util.UUID.randomUUID()}.preferences_pb")
+            },
+        )
+        runBlocking { settings.updateNow { it.copy(quality = dev.finalish.core.data.PlaybackQuality.P1080) } }
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        fun open(id: String, metadata: String): ViewerViewModel {
+            frameio.on(
+                "GET accounts/acc/files/$id",
+                FakeFrameio.data(
+                    """{"id":"$id","type":"file","name":"Clip.mov","media_type":"video/quicktime","status":"transcoded","media_links":{"original":{"inline_url":"https://assets.frame.io/orig/$id.mov"}},"metadata":[$metadata]}""",
+                ),
+            )
+            frameio.on("GET accounts/acc/files/$id/comments", FakeFrameio.page())
+            frameio.on("GET accounts/acc/files/$id/metadata", FakeFrameio.data("""{"metadata":[$metadata]}"""))
+            return newViewModel(settings = settings).also { it.bind("acc", id, "file") }
+        }
+
+        val unknown = open("no-codec", "")
+        awaitValue(unknown.state) { it.fileLoaded }
+        assertEquals("https://assets.frame.io/orig/no-codec.mov", unknown.player.loadedUri)
+        assertFalse(unknown.state.value.unplayableFormat)
+
+        val proRes = open("prores", """{"field_definition_id":"vc","field_definition_name":"Video Codec","value":"Apple ProRes 422 HQ"}""")
+        awaitValue(proRes.state) { it.unplayableFormat }
+        assertNull(proRes.player.loadedUri)
     }
 
     @Test fun `pickHigherResStillUrl compares by cacheKey across rotated signatures`() {
