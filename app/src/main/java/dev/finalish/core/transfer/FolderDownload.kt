@@ -14,6 +14,7 @@ import dev.finalish.FinalishApp
 import dev.finalish.R
 import dev.finalish.core.data.FrameioRepository
 import dev.finalish.core.model.Asset
+import dev.finalish.core.util.AppLog
 import dev.finalish.core.util.Format
 import dev.finalish.core.util.runCatchingCancellable
 import java.io.File
@@ -28,6 +29,7 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import retrofit2.HttpException
 
 /** A folder as found on Frame.io, for "Download" on a folder. */
 @Serializable
@@ -146,7 +148,15 @@ internal data class FolderDownloadJob(
     val systemIds: List<Long> = emptyList(),
     /** In-flight DownloadManager id → item mapping, so retries keep exact item details for failures/bytes. */
     val inFlight: Map<Long, PlannedDownload> = emptyMap(),
-)
+    /** Runs in a row that ended in a server error with no file handled (see [DownloadLinks.retryLater]). */
+    val serverErrors: Int = 0,
+) {
+    /** [next] is settled (handed to the system, skipped or failed): Frame.io answers again. */
+    fun settleNext(): FolderDownloadJob = copy(next = next + 1, serverErrors = 0)
+
+    /** Moves the item at [next] to the end, to ask for its link again after the others. */
+    fun postponeNext(): FolderDownloadJob = copy(items = items.filterIndexed { i, _ -> i != next } + items[next])
+}
 
 internal val folderJobJson = Json { ignoreUnknownKeys = true }
 
@@ -163,10 +173,74 @@ internal fun writeFolderJobAtomically(file: File, job: FolderDownloadJob) {
     }
 }
 
+/** The download link of one file, or why there is none. */
+internal sealed interface DownloadLink {
+    data class Ready(val url: String) : DownloadLink
+    /** Downloads are off for this file, or it's gone: nothing to retry. */
+    data object Unavailable : DownloadLink
+    /** Frame.io failed to answer for this file only. */
+    data object Failed : DownloadLink
+}
+
+/** Frame.io answered with server errors for every file asked for. */
+internal class LinksUnavailableException(message: String) : Exception(message)
+
+/** Download links for the items of a folder download, fetched in batches just before they're needed. */
+internal class DownloadLinks(
+    private val repo: FrameioRepository,
+    private val account: String,
+    private val clock: () -> Long = System::currentTimeMillis,
+) {
+    private val fetched = HashMap<String, DownloadLink>()
+    private var fetchedAt = 0L
+
+    /**
+     * The link for `items[index]`. Throws when the batch could not be read at all (offline, 401, 429,
+     * [LinksUnavailableException]): no file was refused, so none may be counted as skipped.
+     */
+    suspend fun linkFor(items: List<PlannedDownload>, index: Int): DownloadLink {
+        if (clock() - fetchedAt > TTL_MS) fetched.clear()
+        val id = items[index].fileId
+        fetched.remove(id)?.let { return it }
+        val ids = items.subList(index, (index + BATCH).coerceAtMost(items.size)).map { it.fileId }.distinct()
+        val result = repo.filesBulkResult(account, ids, include = "media_links.original")
+        if (result.failed.containsAll(ids)) throw LinksUnavailableException("Server error for all ${ids.size} files")
+        fetchedAt = clock()
+        for (fid in ids) {
+            fetched[fid] = result.files[fid]?.mediaLinks?.original?.downloadUrl?.let { DownloadLink.Ready(it) }
+                ?: if (fid in result.failed) DownloadLink.Failed else DownloadLink.Unavailable
+        }
+        return fetched.remove(id) ?: DownloadLink.Unavailable
+    }
+
+    companion object {
+        private const val BATCH = 20
+        private const val TTL_MS = 15 * 60_000L
+
+        /** Runs that end in a server error before the files left are reported as failed. */
+        const val MAX_SERVER_RETRIES = 5
+
+        /**
+         * Whether the run that failed with [err] is tried again later by WorkManager: always when
+         * offline, a few times when Frame.io is failing or limiting requests, never otherwise.
+         * [serverErrors]: such runs so far without any progress. A 401 counts as one of them: an ended
+         * session stops this work by itself, so here the token couldn't be renewed for now.
+         */
+        fun retryLater(err: Throwable, serverErrors: Int): Boolean = when {
+            err is IOException -> true
+            err is LinksUnavailableException || err.isTransient() || (err as? HttpException)?.code() == 401 ->
+                serverErrors < MAX_SERVER_RETRIES
+            else -> false
+        }
+    }
+}
+
 /**
  * Hands the files of a folder download to the system DownloadManager a few at a time, each with a
  * download link fetched just before, so links don't expire while a big folder waits in the queue.
- * Files whose downloads are off (or that are gone) are skipped and counted in the final notification.
+ * Files whose downloads are off (or that are gone) are skipped and counted in the final notification;
+ * files Frame.io fails to answer for are asked for again after the others, then a few times later on,
+ * and only then counted as failed, which Transfers offers to retry.
  */
 class FolderDownloadWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
 
@@ -227,8 +301,9 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         }
         try {
             progress(force = true)
-            val prefetchedUrls = HashMap<String, String?>()
-            var prefetchedAt = 0L
+            val links = DownloadLinks(c.repository, job.account)
+            // Files at the end of the list Frame.io failed to answer for in this run.
+            var postponed = 0
             while (job.next < job.items.size) {
                 if (!current()) {
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
@@ -239,46 +314,45 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                     return Result.failure()
                 }
                 val item = job.items[job.next]
-                if (System.currentTimeMillis() - prefetchedAt > URL_PREFETCH_TTL_MS) prefetchedUrls.clear()
-                val url = if (item.fileId in prefetchedUrls) {
-                    prefetchedUrls.remove(item.fileId)
-                } else {
-                    val batchEnd = (job.next + URL_PREFETCH_BATCH).coerceAtMost(job.items.size)
-                    val batchIds = job.items.subList(job.next, batchEnd).map { it.fileId }
-                    val fetched = runCatchingCancellable {
-                        c.repository.filesBulk(job.account, batchIds, include = "media_links.original")
-                    }.getOrElse { err ->
-                        if (!current()) {
-                            if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
-                            return Result.failure()
-                        }
-                        // Offline: persist current progress, failed count & in-flight items and let WorkManager retry later.
-                        if (err is IOException) {
-                            save()
-                            track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
-                            return Result.retry()
-                        }
-                        null
+                val link = runCatchingCancellable {
+                    // Only the postponed ones are left: wait before asking for them again.
+                    if (job.items.size - job.next <= postponed) throw LinksUnavailableException("Server error for $postponed files")
+                    links.linkFor(job.items, job.next)
+                }.getOrElse { err ->
+                    if (!current()) {
+                        if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                        return Result.failure()
                     }
-                    if (fetched != null) {
-                        prefetchedAt = System.currentTimeMillis()
-                        batchIds.forEach { fid -> prefetchedUrls[fid] = fetched[fid]?.mediaLinks?.original?.downloadUrl }
-                        prefetchedUrls.remove(item.fileId)
-                    } else {
-                        null
+                    // Persist current progress, failed count & in-flight items and let WorkManager retry later.
+                    if (DownloadLinks.retryLater(err, job.serverErrors)) {
+                        if (err !is IOException) job = job.copy(serverErrors = job.serverErrors + 1)
+                        save()
+                        track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
+                        return Result.retry()
                     }
+                    AppLog.w("Folder download stopped asking for links: ${err.javaClass.simpleName}")
+                    null
                 }
                 if (!current()) {
                     if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
                     return Result.failure()
                 }
-                job = if (url == null) {
+                job = if (link == null) {
+                    // No use asking for the rest now: all of them can be retried from Transfers.
+                    val left = job.items.drop(job.next)
+                    failedCount += left.size
+                    failedItems += left
+                    syncJob(job.copy(next = job.items.size))
+                } else if (link is DownloadLink.Failed) {
+                    postponed++
+                    job.postponeNext()
+                } else if (link !is DownloadLink.Ready) {
                     skippedNow++
-                    syncJob(job.copy(next = job.next + 1, skipped = job.skipped + 1))
+                    syncJob(job.settleNext().copy(skipped = job.skipped + 1))
                 } else {
                     val dmId = try {
                         dm.enqueue(
-                            DownloadManager.Request(url.toUri())
+                            DownloadManager.Request(link.url.toUri())
                                 .setTitle(applicationContext.getString(R.string.core_notify_public_transfer))
                                 .setAllowedOverMetered(job.allowMetered)
                                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
@@ -312,7 +386,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                         return Result.failure()
                     }
                     inFlight[dmId] = item
-                    syncJob(job.copy(next = job.next + 1))
+                    syncJob(job.settleNext())
                 }
                 save()
                 track(session, inFlight, persist = true) { it }
@@ -461,7 +535,5 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         const val KEY_TITLE = "title"
         private const val MAX_IN_FLIGHT = 3
         private const val NOTIFY_INTERVAL_MS = 700L
-        private const val URL_PREFETCH_BATCH = 20
-        private const val URL_PREFETCH_TTL_MS = 15 * 60_000L
     }
 }
