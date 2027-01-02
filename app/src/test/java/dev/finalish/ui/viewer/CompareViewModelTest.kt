@@ -224,4 +224,48 @@ class CompareViewModelTest : ViewModelTest() {
         // Once A reaches 2000ms, B starts and takes over.
         assertFalse(shouldDriveLeftBeforeRightStarts(leftPosMs = 2_000L, leftState = Player.STATE_READY, offsetMs = -2_000L))
     }
+
+    @Test fun `playing from past the shorter clip's end goes on from there`() {
+        // Paused at 15 s with A 10 s long: seeking left A on its last frame, READY and not ENDED.
+        // Redrawn on a new surface (Wipe/Side by side, rotation), it is 50 ms before.
+        for ((state, shortEnd) in listOf(Player.STATE_READY to 10_000L, Player.STATE_BUFFERING to 10_000L, Player.STATE_READY to 9_950L)) {
+            assertEquals(
+                15_000L,
+                resolveCompareTimelinePositionMs(
+                    leftPosMs = shortEnd, leftDurationMs = 10_000, leftState = state,
+                    rightPosMs = 15_000, rightDurationMs = 20_000, offsetMs = 0L,
+                ),
+            )
+            // The shorter side leads (audible): the longer one is not pulled back to its end.
+            val d = computeCompareSync(
+                leaderPosMs = shortEnd, leaderDurationMs = 10_000, leaderState = state,
+                followerPosMs = 15_000, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+                signedFollowerOffsetMs = 0L,
+            )
+            assertEquals(CompareSyncAction.InSync, d.action)
+        }
+        // Both on their last frame: over.
+        val end = computeCompareSync(
+            leaderPosMs = 10_000, leaderDurationMs = 10_000, leaderState = Player.STATE_READY,
+            followerPosMs = 20_000, followerDurationMs = 20_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.AllEnded, end.action)
+        // Same length, a moment before the end: both play their last frames.
+        val almost = computeCompareSync(
+            leaderPosMs = 9_960, leaderDurationMs = 10_000, leaderState = Player.STATE_READY,
+            followerPosMs = 9_950, followerDurationMs = 10_000, followerState = Player.STATE_READY,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.InSync, almost.action)
+    }
+
+    @Test fun `the longer clip plays its last frames when the shorter one is over`() {
+        val d = computeCompareSync(
+            leaderPosMs = 9_945, leaderDurationMs = 10_000, leaderState = Player.STATE_READY,
+            followerPosMs = 5_000, followerDurationMs = 5_000, followerState = Player.STATE_ENDED,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.FollowerEnded, d.action)
+    }
 }

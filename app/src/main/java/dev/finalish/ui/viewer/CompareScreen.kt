@@ -190,6 +190,15 @@ internal data class CompareSyncDecision(
 )
 
 /**
+ * Finished, or sought to its last frame while paused: the player isn't ENDED then until it plays.
+ * [withinMs]: a redraw (see PlayerController.redraw) leaves it 50 ms before the end.
+ */
+private fun isAtEnd(posMs: Long, durationMs: Long, state: Int, withinMs: Long = 0L): Boolean =
+    state == Player.STATE_ENDED || (durationMs > 0L && posMs >= durationMs - withinMs)
+
+private const val LAST_FRAME_MS = 60L
+
+/**
  * Pure sync-loop decision for studio A/B playback:
  * - Audible [leaderPosMs] is NEVER speed-adjusted (zero pitch-glitch).
  * - If either active player is buffering, pauses the other (both-ready barrier).
@@ -204,8 +213,8 @@ internal fun computeCompareSync(
     followerState: Int,
     signedFollowerOffsetMs: Long,
 ): CompareSyncDecision {
-    val leaderInactive = leaderState == Player.STATE_ENDED || leaderState == Player.STATE_IDLE
-    val followerInactive = followerState == Player.STATE_ENDED || followerState == Player.STATE_IDLE
+    val leaderInactive = leaderState == Player.STATE_IDLE || isAtEnd(leaderPosMs, leaderDurationMs, leaderState)
+    val followerInactive = followerState == Player.STATE_IDLE || isAtEnd(followerPosMs, followerDurationMs, followerState)
     if (leaderInactive && followerInactive) {
         return CompareSyncDecision(CompareSyncAction.AllEnded)
     }
@@ -215,8 +224,9 @@ internal fun computeCompareSync(
     val followerBeforeStart = rawTarget < 0L
 
     // If the leader finished or failed (STATE_IDLE), let the active follower keep advancing.
-    if (leaderInactive) {
-        if (followerPastEnd || followerInactive) return CompareSyncDecision(CompareSyncAction.AllEnded)
+    val followerDone = followerPastEnd || followerInactive
+    if (leaderInactive && followerDone) return CompareSyncDecision(CompareSyncAction.AllEnded)
+    if (leaderInactive || (!followerDone && isAtEnd(leaderPosMs, leaderDurationMs, leaderState, LAST_FRAME_MS))) {
         return CompareSyncDecision(CompareSyncAction.InSync)
     }
 
@@ -273,7 +283,7 @@ internal fun resolveCompareTimelinePositionMs(
     rightDurationMs: Long,
     offsetMs: Long,
 ): Long {
-    val leftEnded = leftDurationMs > 0L && leftState == Player.STATE_ENDED
+    val leftEnded = leftDurationMs > 0L && isAtEnd(leftPosMs, leftDurationMs, leftState, LAST_FRAME_MS)
     val maxDur = compareMaxDurationMs(leftDurationMs, rightDurationMs, offsetMs).coerceAtLeast(1L)
     val rightOnA = (rightPosMs - offsetMs).coerceIn(0L, maxDur)
     return if (leftEnded && rightDurationMs > 0L && rightOnA > leftPosMs) rightOnA else leftPosMs
