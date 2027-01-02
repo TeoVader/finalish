@@ -153,6 +153,8 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
             // Audio-only media has no rate: don't keep the previous video's.
             frameRate = tracks.groups.flatMap { g -> (0 until g.length).map { g.getTrackFormat(it).frameRate } }
                 .firstOrNull { it > 0f } ?: 0f
+            // A picture in a codec the player doesn't know is no error for it: only the sound plays.
+            if (!tracks.isTypeSelected(C.TRACK_TYPE_VIDEO)) onNoPicture?.invoke()
         }
 
         override fun onPlayerError(e: PlaybackException) {
@@ -184,6 +186,9 @@ open class PlayerController(context: Context, private val maxBufferMs: Int = 40_
 
     /** Called with the failing URL; return true when another rendition was loaded instead. */
     var onError: ((String?) -> Boolean)? = null
+
+    /** Called when what was loaded has no video track this device can play. */
+    var onNoPicture: (() -> Unit)? = null
 
     /** Called when playback reaches [Player.STATE_READY]. */
     var onReady: (() -> Unit)? = null

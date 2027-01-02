@@ -38,6 +38,7 @@ private open class RecordingPlayer(app: android.app.Application) : PlayerControl
     @Volatile private var uri: String? = null
     override val loadedUri: String? get() = uri
     override fun load(uri: String, startMs: Long, autoplay: Boolean) { this.uri = uri }
+    override fun pause() = Unit
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -426,6 +427,10 @@ class ViewerFileActionsTest : ViewModelTest() {
         awaitValue(unknown.state) { it.fileLoaded }
         assertEquals("https://assets.frame.io/orig/no-codec.mov", unknown.player.loadedUri)
         assertFalse(unknown.state.value.unplayableFormat)
+
+        // The player found no picture it can decode in it (only sound, no error): the card says so.
+        unknown.player.onNoPicture!!.invoke()
+        assertTrue(unknown.state.value.unplayableFormat)
 
         val proRes = open("prores", """{"field_definition_id":"vc","field_definition_name":"Video Codec","value":"Apple ProRes 422 HQ"}""")
         awaitValue(proRes.state) { it.unplayableFormat }
