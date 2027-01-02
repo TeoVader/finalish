@@ -12,6 +12,7 @@ import dev.finalish.core.transfer.isTransient
 import dev.finalish.core.util.Format
 import dev.finalish.core.util.runCatchingCancellable
 import java.io.File
+import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -63,8 +64,9 @@ internal class ViewerTranscriptions(
             for (wait in retryDelaysMs) {
                 if (result.exceptionOrNull()?.isTransient() != true || loadedFileId != fileId) break
                 session.state.update { it.copy(transcript = it.transcript.copy(loading = false)) }
-                // Another load() in the meantime (the fresh copy of the file) replaces this one.
-                loadedFileId = null
+                // Back online, the next read of the file needn't wait for this. After an answer from
+                // the server it must: the file is read every few seconds while it is being prepared.
+                if (result.exceptionOrNull() is IOException) loadedFileId = null
                 delay(wait)
                 loadedFileId = fileId
                 result = read()
@@ -98,8 +100,9 @@ internal class ViewerTranscriptions(
                 }
             }.onFailure { err ->
                 // Experimental endpoint may be unavailable on some accounts/plans: degrade quietly.
-                // Not marked as loaded: the next read of the file tries again.
-                loadedFileId = null
+                // Never reached the server: the next read of the file tries again. A refusal, or a server
+                // that kept failing, stays as it is until the viewer is opened again or refreshed.
+                if (err is IOException) loadedFileId = null
                 dev.finalish.core.util.AppLog.i("Transcriptions unavailable for $fileId: ${err.javaClass.simpleName}")
                 session.state.update {
                     it.copy(transcript = it.transcript.copy(loading = false))

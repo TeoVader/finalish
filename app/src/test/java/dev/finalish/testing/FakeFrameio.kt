@@ -28,6 +28,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
  */
 class FakeFrameio(cacheDir: File, async: Boolean = false) {
     private val routes = ConcurrentHashMap<String, Pair<Int, String>>()
+    private val unreachable = ConcurrentHashMap.newKeySet<String>()
     /** Every request made, as "METHOD path". */
     val calls = mutableListOf<String>()
     /** The body of every request that had one, as "METHOD path" to the JSON sent. */
@@ -35,11 +36,11 @@ class FakeFrameio(cacheDir: File, async: Boolean = false) {
     /** Every request's headers, as "METHOD path" to its OkHttp headers. */
     val headers = mutableListOf<Pair<String, okhttp3.Headers>>()
 
+    /** Answers [route] from now on, also after [offline]. */
     fun on(route: String, json: String, code: Int = 200) {
         routes[route] = code to json
+        unreachable -= route
     }
-
-    private val unreachable = ConcurrentHashMap.newKeySet<String>()
 
     /** [route] fails with an IOException, as with no connection. */
     fun offline(route: String) {
