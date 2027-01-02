@@ -224,8 +224,9 @@ internal fun computeCompareSync(
     val followerBeforeStart = rawTarget < 0L
 
     // If the leader finished or failed (STATE_IDLE), let the active follower keep advancing.
-    if (leaderInactive || isAtEnd(leaderPosMs, leaderDurationMs, leaderState, LAST_FRAME_MS)) {
-        if (followerPastEnd || followerInactive) return CompareSyncDecision(CompareSyncAction.AllEnded)
+    val followerDone = followerPastEnd || followerInactive
+    if (leaderInactive && followerDone) return CompareSyncDecision(CompareSyncAction.AllEnded)
+    if (leaderInactive || (!followerDone && isAtEnd(leaderPosMs, leaderDurationMs, leaderState, LAST_FRAME_MS))) {
         return CompareSyncDecision(CompareSyncAction.InSync)
     }
 

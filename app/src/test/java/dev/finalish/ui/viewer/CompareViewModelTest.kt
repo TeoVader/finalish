@@ -259,4 +259,13 @@ class CompareViewModelTest : ViewModelTest() {
         )
         assertEquals(CompareSyncAction.InSync, almost.action)
     }
+
+    @Test fun `the longer clip plays its last frames when the shorter one is over`() {
+        val d = computeCompareSync(
+            leaderPosMs = 9_945, leaderDurationMs = 10_000, leaderState = Player.STATE_READY,
+            followerPosMs = 5_000, followerDurationMs = 5_000, followerState = Player.STATE_ENDED,
+            signedFollowerOffsetMs = 0L,
+        )
+        assertEquals(CompareSyncAction.FollowerEnded, d.action)
+    }
 }
