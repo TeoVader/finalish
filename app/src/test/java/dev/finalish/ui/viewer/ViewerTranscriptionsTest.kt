@@ -160,6 +160,46 @@ class ViewerTranscriptionsTest : ViewModelTest() {
         assertEquals("t-en", awaitValue(session.state) { !it.transcript.loading }.transcript.selectedTrackId)
     }
 
+    /** Moves the virtual clock on until [done] (Retrofit throws from a real thread, so not at once). */
+    private fun advanceUntil(done: () -> Boolean) {
+        val limit = System.nanoTime() + 5_000_000_000
+        while (!done() && System.nanoTime() < limit) {
+            mainScheduler.advanceUntilIdle()
+            Thread.sleep(5)
+        }
+        assertTrue(done())
+    }
+
+    private fun trackReads() = synchronized(frameio.calls) { frameio.calls.count { it == tracksRoute } }
+
+    @Test fun aFailedFirstLoadIsTriedAgainByItself() {
+        frameio.on(tracksRoute, unavailable, code = 503)
+        transcriptions.load("v1")
+        awaitValue(session.state) { !it.transcript.loading }
+        assertEquals(1, trackReads())
+
+        frameio.on(tracksRoute, FakeFrameio.page(english))
+        advanceUntil { session.state.value.transcript.selectedTrackId == "t-en" }
+        assertEquals(2, trackReads())
+    }
+
+    @Test fun retriesEndAndARefusalIsNotRetried() {
+        transcriptions = ViewerTranscriptions(session, retryDelaysMs = listOf(1, 1))
+        frameio.on(tracksRoute, unavailable, code = 503)
+        transcriptions.load("v1")
+        advanceUntil { trackReads() == 3 }
+        Thread.sleep(100)
+        mainScheduler.advanceUntilIdle()
+        assertEquals(3, trackReads())
+
+        frameio.on(tracksRoute, unavailable, code = 403)
+        transcriptions.load("v1")
+        awaitValue(session.state) { !it.transcript.loading }
+        Thread.sleep(100)
+        mainScheduler.advanceUntilIdle()
+        assertEquals(4, trackReads())
+    }
+
     @Test fun captionsThatCannotBeLoadedSayWhyAndTurnOff() {
         frameio.on(tracksRoute, FakeFrameio.page(english))
         transcriptions.load("v1")
@@ -191,5 +231,12 @@ class ViewerTranscriptionsTest : ViewModelTest() {
         @Suppress("DEPRECATION")
         val send = intent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
         assertEquals("clip_.._en_US.srt", send.getStringExtra(android.content.Intent.EXTRA_SUBJECT))
+    }
+
+    @Test fun aLongFileNameKeepsTheLanguageInTheExport() = kotlinx.coroutines.runBlocking {
+        val intent = prepareTranscriptExportIntent(app, "x".repeat(300) + ".mp4", "_en-US", TranscriptExportFormat.Srt, "1")
+        @Suppress("DEPRECATION")
+        val send = intent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+        assertEquals("x".repeat(114) + "_en-US.srt", send.getStringExtra(android.content.Intent.EXTRA_SUBJECT))
     }
 }

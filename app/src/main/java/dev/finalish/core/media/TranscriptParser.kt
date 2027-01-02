@@ -110,6 +110,13 @@ object TranscriptParser {
         return null
     }
 
+    /**
+     * True when playback going forward came back to a cue it had already passed: a long one (a title)
+     * is active again in every pause between the short ones inside it. The list stays where it is.
+     */
+    fun returnsToEarlierCue(fromIndex: Int, fromMs: Long, toIndex: Int, toMs: Long): Boolean =
+        toIndex < fromIndex && toMs >= fromMs
+
     /** Accent-insensitive, multi-token AND search across cue text and speaker name. */
     fun search(cues: List<TranscriptCue>, query: String): List<TranscriptCue> {
         if (query.isBlank()) return cues

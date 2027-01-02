@@ -146,4 +146,12 @@ class TranscriptParserTest {
         assertEquals("Title", TranscriptParser.activeCueAt(cues, 20_000L)?.text)
         assertNull(TranscriptParser.activeCueAt(cues, 30_000L))
     }
+
+    @Test fun theListDoesNotGoBackToALongCueInEveryPause() {
+        // Line 3 ends and the title around it is active again: playback only went forward.
+        assertEquals(true, TranscriptParser.returnsToEarlierCue(fromIndex = 3, fromMs = 6_000L, toIndex = 0, toMs = 7_000L))
+        assertEquals(false, TranscriptParser.returnsToEarlierCue(fromIndex = 3, fromMs = 7_000L, toIndex = 4, toMs = 8_000L))
+        // The user went back.
+        assertEquals(false, TranscriptParser.returnsToEarlierCue(fromIndex = 3, fromMs = 6_000L, toIndex = 1, toMs = 2_000L))
+    }
 }

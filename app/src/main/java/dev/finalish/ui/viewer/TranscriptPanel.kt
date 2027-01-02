@@ -96,8 +96,14 @@ fun TranscriptPanel(
     }
 
     // Auto-scroll to the active cue while playing unless the user is searching or manually dragging.
+    val followed = remember(filteredCues) { longArrayOf(-1L, -1L) } // cue index, position
     LaunchedEffect(activeCue?.index, state.query) {
         val active = activeCue ?: return@LaunchedEffect
+        val at = positionMs()
+        val returned = TranscriptParser.returnsToEarlierCue(followed[0].toInt(), followed[1], active.index, at)
+        followed[1] = at
+        if (returned) return@LaunchedEffect
+        followed[0] = active.index.toLong()
         if (state.query.isNotBlank() || listState.isScrollInProgress) return@LaunchedEffect
         val idx = filteredCues.indexOfFirst { it.index == active.index }
         if (idx >= 0) {

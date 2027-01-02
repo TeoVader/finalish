@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
@@ -25,8 +26,12 @@ abstract class ViewModelTest {
     /** For collectors the test starts; cancelled after each test. */
     protected val testScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
 
+    /** The clock of the main dispatcher: `delay` only ends when a test moves it on. */
+    protected lateinit var mainScheduler: TestCoroutineScheduler
+
     @Before fun setUpMain() {
-        Dispatchers.setMain(UnconfinedTestDispatcher())
+        mainScheduler = TestCoroutineScheduler()
+        Dispatchers.setMain(UnconfinedTestDispatcher(mainScheduler))
         frameio = FakeFrameio(app.cacheDir.resolve("test-api-cache").apply { deleteRecursively() })
     }
 
