@@ -33,6 +33,13 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
+/** Only notes what it is given: ExoPlayer insists on the main thread, where the test's coroutines may not be. */
+private open class RecordingPlayer(app: android.app.Application) : PlayerController(app) {
+    @Volatile private var uri: String? = null
+    override val loadedUri: String? get() = uri
+    override fun load(uri: String, startMs: Long, autoplay: Boolean) { this.uri = uri }
+}
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [35], application = FinalishApp::class)
@@ -412,7 +419,7 @@ class ViewerFileActionsTest : ViewModelTest() {
             )
             frameio.on("GET accounts/acc/files/$id/comments", FakeFrameio.page())
             frameio.on("GET accounts/acc/files/$id/metadata", FakeFrameio.data("""{"metadata":[$metadata]}"""))
-            return newViewModel(settings = settings).also { it.bind("acc", id, "file") }
+            return newViewModel(settings = settings) { RecordingPlayer(app) }.also { it.bind("acc", id, "file") }
         }
 
         val unknown = open("no-codec", "")
