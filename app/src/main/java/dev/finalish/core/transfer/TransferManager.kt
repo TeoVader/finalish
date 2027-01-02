@@ -169,13 +169,13 @@ class TransferManager(
         val name = "${UUID.randomUUID()}.json"
         val entryId = retryOf ?: name
         if (retryOf != null) {
-            store.updateDeviceDownload(retryOf) { it.copy(state = TransferState.Queued, failedItems = emptyList(), failed = 0, error = null) }
+            store.updateDeviceDownload(retryOf) { it.copy(state = TransferState.Queued, failedItems = emptyList(), failed = 0, error = null, jobFile = name) }
         } else {
             store.upsertDeviceDownload(
                 DeviceDownload(
                     id = entryId, accountId = accountId, name = folderName, folder = true,
                     path = "Finalish/" + dev.finalish.core.util.Format.safeFileName(folderName, "folder"),
-                    files = items.size, totalBytes = items.sumOf { it.size },
+                    files = items.size, totalBytes = items.sumOf { it.size }, jobFile = name,
                 ),
             )
         }
@@ -205,14 +205,45 @@ class TransferManager(
 
     /** Stops a download to the Download folder: a folder's worker, or the system's download of one file. */
     fun cancelDeviceDownload(id: String) {
-        val d = store.deviceDownload(id) ?: return
+        // Said before the run is stopped: that's how it knows it wasn't the system (see FolderDownloadWorker).
+        // Checked in the same step: a late tap on the notification must not undo a finished one.
+        var found: DeviceDownload? = null
+        store.updateDeviceDownload(id) {
+            found = it.takeIf { it.state == TransferState.Queued || it.state == TransferState.Running }
+            if (found == null) it
+            else it.copy(state = TransferState.Cancelled, doneBytes = if (it.folder) it.savedBytes else it.doneBytes, systemIds = emptyList())
+        }
+        val d = found ?: return
         if (d.folder) {
-            wm.cancelUniqueWork("fdl:$id")
+            val job = File(folderJobDir(context), d.jobFile ?: id)
+            job.delete()
+            val cancel = wm.cancelUniqueWork("fdl:$id")
             cancelSystemDownloads(context, d.systemIds)
+            scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { cancel.result.get() }
+                // Again, if the run was saving it at that moment (a "Retry" since has its own).
+                job.delete()
+            }
         } else {
             runCatching { context.getSystemService(android.app.DownloadManager::class.java).remove(*d.systemIds.toLongArray()) }
         }
-        store.updateDeviceDownload(id) { it.copy(state = TransferState.Cancelled, systemIds = emptyList()) }
+    }
+
+    /**
+     * Stops "Upload folder" while it still makes folders and queues files ([job]: its saved job's
+     * file name). What is already in Transfers goes on.
+     */
+    fun cancelFolderUpload(job: String) {
+        val file = File(folderUploadJobDir(context), job)
+        // Deleted before the run is stopped: without it, the run knows it wasn't the system.
+        file.delete()
+        val cancel = wm.cancelUniqueWork("fup:$job")
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { cancel.result.get() }
+            // Again, if the run was saving it at that moment.
+            file.delete()
+            releaseUnusedGrants()
+        }
     }
 
     fun cancelDownload(fileId: String) {

@@ -943,6 +943,21 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
             }
             return
         }
+        if (intent.action == CANCEL_DOWNLOAD || intent.action == CANCEL_FOLDER_UPLOAD) {
+            val target = intent.getStringExtra(EXTRA_TRANSFER) ?: return
+            val c = dev.finalish.FinalishApp.container(context)
+            val pending = goAsync()
+            c.appScope.launch {
+                try {
+                    c.transfers.awaitLoaded()
+                    if (intent.action == CANCEL_DOWNLOAD) c.transferManager.cancelDeviceDownload(target)
+                    else c.transferManager.cancelFolderUpload(target)
+                } finally {
+                    pending?.finish()
+                }
+            }
+            return
+        }
         if (intent.action != MARK_READ) return
         intent.getStringExtra(EXTRA_KEY)?.let { NotificationManagerCompat.from(context).cancel(it, 0) }
         val fileId = intent.getStringExtra(EXTRA_FILE) ?: return
@@ -963,7 +978,10 @@ class NotificationActionReceiver : android.content.BroadcastReceiver() {
         const val MARK_READ = "dev.finalish.MARK_READ"
         const val CANCEL_UPLOADS = "dev.finalish.CANCEL_UPLOADS"
         const val CANCEL_UPLOAD = "dev.finalish.CANCEL_UPLOAD"
+        const val CANCEL_DOWNLOAD = "dev.finalish.CANCEL_DOWNLOAD"
+        const val CANCEL_FOLDER_UPLOAD = "dev.finalish.CANCEL_FOLDER_UPLOAD"
         const val EXTRA_UPLOAD = "upload"
+        const val EXTRA_TRANSFER = "transfer"
         const val EXTRA_KEY = "key"
         const val EXTRA_FILE = "file"
     }

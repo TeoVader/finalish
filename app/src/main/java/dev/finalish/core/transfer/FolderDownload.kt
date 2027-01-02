@@ -163,10 +163,13 @@ internal val folderJobJson = Json { ignoreUnknownKeys = true }
 internal fun folderJobDir(context: Context) = File(context.noBackupFilesDir, "folder-downloads")
 
 /** Writes [job] to [file] atomically via a sibling temp file + rename. */
-internal fun writeFolderJobAtomically(file: File, job: FolderDownloadJob) {
+internal fun writeFolderJobAtomically(file: File, job: FolderDownloadJob) =
+    writeTextAtomically(file, folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
+
+internal fun writeTextAtomically(file: File, text: String) {
     file.parentFile?.mkdirs()
     val tmp = File(file.parentFile, "${file.name}.tmp")
-    tmp.writeText(folderJobJson.encodeToString(FolderDownloadJob.serializer(), job))
+    tmp.writeText(text)
     if (!tmp.renameTo(file)) {
         tmp.copyTo(file, overwrite = true)
         tmp.delete()
@@ -262,7 +265,12 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
     private suspend fun run(file: File, session: Int): Result {
         var job = runCatching { folderJobJson.decodeFromString(FolderDownloadJob.serializer(), file.readText()) }.getOrNull()
             ?: return Result.failure()
-        fun current() = c.transferManager.isSession(session) && file.exists()
+        entryId = job.entryId.takeIf { it.isNotEmpty() && c.transfers.deviceDownload(it) != null }
+        jobFile = file.name
+        // Cancelled by the user: its entry says so and its saved job is gone (see cancelDeviceDownload).
+        fun current() = c.transferManager.isSession(session) && file.exists() &&
+            (entryId == null || c.transfers.deviceDownload(entryId!!)?.let(::mine) == true)
+        if (!current()) return Result.failure()
         // Carry over any DownloadManager IDs still in flight from an earlier retried attempt so
         // sign-out can cancel them and we don't duplicate or lose track of failed items.
         val inFlight = LinkedHashMap<Long, PlannedDownload?>()
@@ -279,7 +287,6 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         fun save() {
             if (current()) runCatching { writeFolderJobAtomically(file, syncJob()) }
         }
-        entryId = job.entryId.takeIf { it.isNotEmpty() && c.transfers.deviceDownload(it) != null }
         c.transfers.deviceDownload(entryId.orEmpty())?.let { e ->
             saved = e.saved; failedItems = e.failedItems.toMutableList(); savedBytes = e.savedBytes
         }
@@ -294,7 +301,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                     TransferNotifications.foreground(
                         applicationContext, id.hashCode(), job.folderName, job.next.toFloat() / job.items.size.coerceAtLeast(1), upload = false,
                         detail = applicationContext.resources.getQuantityString(R.plurals.core_folder_download_progress, job.items.size, job.next, job.items.size),
-                        workId = id,
+                        workId = id, downloadId = entryId,
                     ),
                 )
             }
@@ -400,12 +407,15 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
                 }
             }
         } catch (e: CancellationException) {
-            // Cancelled from the notification, Transfers, or sign-out: stop unfinished downloads.
-            if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
-            if (c.transferManager.isSession(session)) {
-                file.delete()
-                inFlight.clear()
-                track(session, inFlight, persist = true) { it.copy(state = TransferState.Cancelled, doneBytes = savedBytes, systemIds = emptyList()) }
+            if (entryId != null && current()) {
+                // Stopped by the system (Wi-Fi lost, time limit): WorkManager runs it again when it can,
+                // from here. The files in flight are the system's own downloads and wait by themselves.
+                save()
+                track(session, inFlight, persist = true) { it.copy(state = TransferState.Queued) }
+            } else {
+                // Cancelled from the notification or Transfers, or signed out: stop unfinished downloads.
+                if (inFlight.isNotEmpty()) cancelSystemDownloads(applicationContext, inFlight.keys.toList())
+                if (c.transferManager.isSession(session)) file.delete()
             }
             throw e
         }
@@ -419,6 +429,12 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
 
     private var failedCount = 0
     private var entryId: String? = null
+    private var jobFile = ""
+
+    /** Whether [entry] still belongs to this run: not cancelled, nor restarted with "Retry" since. */
+    private fun mine(entry: DeviceDownload): Boolean =
+        entry.state != TransferState.Cancelled && (entry.jobFile == null || entry.jobFile == jobFile)
+
     private var saved = 0
     private var skippedNow = 0
     private var savedBytes = 0L
@@ -435,7 +451,7 @@ class FolderDownloadWorker(context: Context, params: WorkerParameters) : Corouti
         val id = entryId ?: return
         val ids = inFlight.keys.toList()
         c.transfers.updateDeviceDownload(id, persist = persist) {
-            block(
+            if (!mine(it)) it else block(
                 it.copy(
                     saved = saved,
                     skipped = it.skipped + skippedNow,
