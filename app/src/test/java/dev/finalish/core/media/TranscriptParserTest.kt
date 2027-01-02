@@ -137,4 +137,13 @@ class TranscriptParserTest {
         assertEquals("Kai Brennan", cues[2].speaker)
         assertEquals("Multi-class speaker", cues[2].text)
     }
+
+    @Test fun aLongCueIsStillActiveAfterManyShortOnesInsideIt() {
+        val title = TranscriptCue(0, 0L, 30_000L, "Title")
+        val lines = (1..8).map { TranscriptCue(it, it * 2_000L, it * 2_000L + 1_000L, "Line $it") }
+        val cues = listOf(title) + lines
+        assertEquals("Line 8", TranscriptParser.activeCueAt(cues, 16_500L)?.text)
+        assertEquals("Title", TranscriptParser.activeCueAt(cues, 20_000L)?.text)
+        assertNull(TranscriptParser.activeCueAt(cues, 30_000L))
+    }
 }

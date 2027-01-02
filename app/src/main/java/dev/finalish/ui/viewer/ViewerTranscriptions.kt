@@ -70,6 +70,9 @@ internal class ViewerTranscriptions(
                             tracks = tracks,
                             loading = false,
                             selectedTrackId = selectedId,
+                            // A translation and its text belong to the track they were picked on.
+                            cues = if (selectedId == prev.selectedTrackId) it.transcript.cues else emptyList(),
+                            selectedLocale = it.transcript.selectedLocale.takeIf { selectedId == prev.selectedTrackId },
                             captionsEnabled = it.transcript.captionsEnabled && ready.isNotEmpty(),
                         ),
                     )
@@ -80,6 +83,8 @@ internal class ViewerTranscriptions(
                 }
             }.onFailure { err ->
                 // Experimental endpoint may be unavailable on some accounts/plans: degrade quietly.
+                // Not marked as loaded: the next read of the file tries again.
+                loadedFileId = null
                 dev.finalish.core.util.AppLog.i("Transcriptions unavailable for $fileId: ${err.javaClass.simpleName}")
                 session.state.update {
                     it.copy(transcript = it.transcript.copy(loading = false))
@@ -124,14 +129,19 @@ internal class ViewerTranscriptions(
                 }
             }.onFailure { err ->
                 loadedCuesKey = null
+                val message = err.userMessage(session.app)
+                // The CC button would stay on with nothing on screen: say why and turn it off.
+                val captionsWereOn = session.state.value.transcript.captionsEnabled
                 session.state.update {
                     it.copy(
                         transcript = it.transcript.copy(
+                            captionsEnabled = false,
                             cuesLoading = false,
-                            cuesError = err.userMessage(session.app),
+                            cuesError = message,
                         ),
                     )
                 }
+                if (captionsWereOn) session.messages.tryEmit(message)
             }
         }
     }
@@ -231,7 +241,7 @@ internal suspend fun prepareTranscriptExportIntent(
     content: String,
 ): Intent {
     val base = Format.safeFileName(fileName.substringBeforeLast('.'), "transcript")
-    val outName = "${base}${langSuffix}.${format.extension}"
+    val outName = "${Format.safeFileName(base + langSuffix, base)}.${format.extension}"
     val uri = withContext(Dispatchers.IO) {
         val dir = File(context.cacheDir, "exports").apply { mkdirs() }
         val out = File(dir, outName)

@@ -143,4 +143,53 @@ class ViewerTranscriptionsTest : ViewModelTest() {
         assertEquals(callsBefore, frameio.calls.size)
         assertFalse(session.state.value.transcript.exporting)
     }
+
+    private val tracksRoute = "GET accounts/acc/files/v1/transcriptions"
+    private val english = """{"id":"t-en","file_id":"v1","display_name":"English (US)","locale":"en-US","source":"generated","status":"success","updated_at":"2026-10-28T10:00:00Z"}"""
+    private val italian = """{"id":"t-it","file_id":"v1","display_name":"Italiano (IT)","locale":"it-IT","source":"upload","status":"success","updated_at":"2026-10-28T10:01:00Z"}"""
+    private val unavailable = """{"errors":[{"detail":"Unavailable"}]}"""
+
+    @Test fun aFailedFirstLoadIsTriedAgainWhenTheFileIsReadAgain() {
+        frameio.on(tracksRoute, unavailable, code = 503)
+        transcriptions.load("v1")
+        awaitValue(session.state) { !it.transcript.loading }
+
+        // The viewer calls load() again with the fresh copy of the same file.
+        frameio.on(tracksRoute, FakeFrameio.page(english))
+        transcriptions.load("v1")
+        assertEquals("t-en", awaitValue(session.state) { !it.transcript.loading }.transcript.selectedTrackId)
+    }
+
+    @Test fun captionsThatCannotBeLoadedSayWhyAndTurnOff() {
+        frameio.on(tracksRoute, FakeFrameio.page(english))
+        transcriptions.load("v1")
+        awaitValue(session.state) { it.transcript.hasReadyTracks }
+        val messages = record(session.messages)
+
+        frameio.on("GET accounts/acc/transcriptions/t-en/download", unavailable, code = 403)
+        transcriptions.toggleCaptions()
+        val failed = awaitValue(session.state) { it.transcript.cuesError != null }.transcript
+        assertFalse(failed.captionsEnabled)
+        assertEquals(listOf(failed.cuesError), awaitValue(messages) { it.isNotEmpty() })
+    }
+
+    @Test fun aTranslationIsDroppedWhenItsTrackIsGone() {
+        frameio.on(tracksRoute, FakeFrameio.page(english, italian))
+        transcriptions.load("v1")
+        awaitValue(session.state) { it.transcript.tracks.size == 2 }
+        transcriptions.selectLocale("it-IT")
+
+        frameio.on(tracksRoute, FakeFrameio.page(italian))
+        transcriptions.refresh()
+        val t = awaitValue(session.state) { !it.transcript.loading && it.transcript.tracks.size == 1 }.transcript
+        assertEquals("t-it", t.selectedTrackId)
+        assertEquals(null, t.selectedLocale)
+    }
+
+    @Test fun anOddLocaleStaysInsideTheExportedFileName() = kotlinx.coroutines.runBlocking {
+        val intent = prepareTranscriptExportIntent(app, "clip.mp4", "_../en/US", TranscriptExportFormat.Srt, "1")
+        @Suppress("DEPRECATION")
+        val send = intent.getParcelableExtra<android.content.Intent>(android.content.Intent.EXTRA_INTENT)!!
+        assertEquals("clip_.._en_US.srt", send.getStringExtra(android.content.Intent.EXTRA_SUBJECT))
+    }
 }
