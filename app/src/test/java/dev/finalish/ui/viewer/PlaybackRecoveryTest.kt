@@ -20,6 +20,12 @@ class PlaybackRecoveryTest {
         assertEquals(RecoveryStep.StepDown, recovery.onError(refused))
     }
 
+    @Test fun `a server in trouble is waited for, like no connection`() {
+        assertEquals(RecoveryStep.Refresh(1_000), recovery.onError(refused, httpStatus = 503))
+        assertEquals(RecoveryStep.Refresh(3_000), recovery.onError(refused, httpStatus = 429))
+        assertEquals(RecoveryStep.Refresh(0), recovery.onError(refused, httpStatus = 403))
+    }
+
     @Test fun `a decoder error steps down at once`() {
         assertEquals(RecoveryStep.StepDown, recovery.onError(PlaybackException.ERROR_CODE_DECODING_FAILED))
         assertEquals(RecoveryStep.StepDown, recovery.onError(PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED))

@@ -40,6 +40,7 @@ private open class RecordingPlayer(app: android.app.Application) : PlayerControl
     override fun load(uri: String, startMs: Long, autoplay: Boolean) { this.uri = uri }
     override fun reload(uri: String, positionMs: Long, play: Boolean) { this.uri = uri }
     override val playWhenReady: Boolean get() = false
+    override fun pause() = Unit
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -429,6 +430,10 @@ class ViewerFileActionsTest : ViewModelTest() {
         assertEquals("https://assets.frame.io/orig/no-codec.mov", unknown.player.loadedUri)
         assertFalse(unknown.state.value.unplayableFormat)
 
+        // The player found no picture it can decode in it (only sound, no error): the card says so.
+        unknown.player.onNoPicture!!.invoke()
+        assertTrue(unknown.state.value.unplayableFormat)
+
         val proRes = open("prores", """{"field_definition_id":"vc","field_definition_name":"Video Codec","value":"Apple ProRes 422 HQ"}""")
         awaitValue(proRes.state) { it.unplayableFormat }
         assertNull(proRes.player.loadedUri)
@@ -480,6 +485,26 @@ class ViewerFileActionsTest : ViewModelTest() {
         mainScheduler.advanceUntilIdle()
         assertEquals(link(1080, "3"), vm.player.loadedUri)
         assertEquals(RenditionSource.HighQuality, vm.activeRendition()?.source)
+    }
+
+    @Test fun `picking a quality while it waits for the connection doesn't end the recovery`() {
+        val vm = playingViewer()
+        signed("2")
+        vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        // Resolves to the rendition already loaded.
+        vm.setQuality(dev.finalish.core.data.PlaybackQuality.P1080)
+        mainScheduler.advanceTimeBy(100) // Before the first attempt's second is over.
+        assertEquals(link(1080, "2"), vm.player.loadedUri)
+    }
+
+    @Test fun `Play after the attempts are over tries again`() {
+        val vm = playingViewer()
+        repeat(PlaybackRecovery.NETWORK_DELAYS_MS.size + 1) {
+            vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        }
+        signed("2")
+        vm.player.onRetry!!.invoke()
+        assertEquals(link(1080, "2"), vm.player.loadedUri)
     }
 
     @Test fun `a rendition that doesn't decode is replaced, and stays so after a refresh`() {

@@ -68,11 +68,24 @@ class ViewerViewModel(
     private var waitingForNetwork = false
 
     val player: PlayerController = newPlayer().also { p ->
-        p.onError = { failed, e -> onPlaybackError(failed, e.errorCode) }
+        p.onError = { failed, e -> onPlaybackError(failed, e.errorCode, e.httpStatus()) }
         p.onReady = {
             recovery.onReady()
             waitingForNetwork = false
             ensureScrubPrepared()
+        }
+        // Play pressed on an error: try again now, with all the attempts.
+        p.onRetry = {
+            recovery.reset()
+            refreshAndResume(0)
+        }
+        p.onNoPicture = {
+            // Only an original can hold a codec we couldn't tell; the proxies are always H.264.
+            val original = session.state.value.file?.takeIf { it.kind == MediaKind.Video }?.urlOf(RenditionSource.Original)
+            if (original != null && p.loadedUri == original) {
+                onPlaybackError(original, androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED)
+                if (_state.value.unplayableFormat) p.pause()
+            }
         }
     }
     val scrub = ScrubPreviewer(http, app.cacheDir)
@@ -99,7 +112,12 @@ class ViewerViewModel(
         runCatching { app.getSystemService(ConnectivityManager::class.java) }.getOrNull()
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
-            viewModelScope.launch { if (waitingForNetwork) refreshAndResume(0) }
+            viewModelScope.launch {
+                if (!waitingForNetwork) return@launch
+                // A new connection gets all the attempts: the first request on it often still fails.
+                recovery.reset()
+                refreshAndResume(0)
+            }
         }
 
         override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
@@ -107,9 +125,18 @@ class ViewerViewModel(
             val prev = lastMetered
             lastMetered = meteredNow
             if (prev != null && prev != meteredNow && settings.value.quality == PlaybackQuality.Auto) {
-                viewModelScope.launch { reevaluateQuality() }
+                viewModelScope.launch {
+                    // It may start playing: not with the app in the background.
+                    awaitForeground()
+                    reevaluateQuality()
+                }
             }
         }
+    }
+
+    private suspend fun awaitForeground() {
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+            .first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
     }
 
     init {
@@ -352,6 +379,8 @@ class ViewerViewModel(
             when (mediaState(f, hasLink = false)) {
                 MediaState.Preparing -> waitForRendition(f.id)
                 MediaState.Unavailable -> {
+                    // The version opened before this one would play on behind the card.
+                    player.pause()
                     if (isUnplayableProFormatOnly(f)) {
                         preparingJob?.cancel()
                         _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = true) }
@@ -378,13 +407,15 @@ class ViewerViewModel(
     private fun reevaluateQuality() {
         val f = _state.value.file ?: return
         if (_state.value.offlinePath != null || f.kind != MediaKind.Video) return
-        if (player.loadedUri == null) {
-            // Nothing could play on mobile data (Auto doesn't stream originals there): on Wi-Fi it can.
-            if ((_state.value.unplayableFormat || _state.value.mediaUnavailable) && pickStreamUrl(f) != null) startPlayback(f)
-            return
-        }
         val desired = pickStreamUrl(f) ?: return
         val source = f.sourceOf(desired)
+        if (_state.value.unplayableFormat || _state.value.mediaUnavailable) {
+            // Nothing could play on mobile data (Auto doesn't stream originals there): on Wi-Fi it can.
+            // The player may still hold the version opened before this one.
+            if (source !in failedSources) startPlayback(f)
+            return
+        }
+        if (player.loadedUri == null) return
         if (desired != player.loadedUri && source !in failedSources) {
             loadedSource = source
             player.load(desired, autoplay = player.isPlaying)
@@ -425,8 +456,7 @@ class ViewerViewModel(
             while (true) {
                 delay(8_000)
                 // Nobody is looking (app in the background): wait to be back before asking again.
-                androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentStateFlow
-                    .first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
+                awaitForeground()
                 val f = metadata.withMeta(runCatching { repo.fileNow(account, fileId) }.getOrNull() ?: continue)
                 if (_state.value.file?.id != fileId) return@launch
                 val hasLink = if (f.kind == MediaKind.Image) imageStreamUrl(f) != null else pickStreamUrl(f) != null
@@ -462,8 +492,16 @@ class ViewerViewModel(
         val url = pickStreamUrl(f, q) ?: return
         viewModelScope.launch {
             kotlinx.coroutines.delay(50)
-            recoveryJob?.cancel()
-            loadedSource = f.sourceOf(url)
+            val source = f.sourceOf(url)
+            source?.let { failedSources -= it }
+            if (recoveryJob?.isActive == true || player.error != null) {
+                // Mid-recovery: the links at hand may be the ones that failed.
+                loadedSource = source
+                recovery.reset()
+                refreshAndResume(0)
+                return@launch
+            }
+            loadedSource = source
             player.load(url, autoplay = player.isPlaying)
         }
     }
@@ -687,10 +725,10 @@ class ViewerViewModel(
     fun removeOffline() = actions.removeOffline()
 
     /** The player failed on [failed]; true when there is no error to show. */
-    private fun onPlaybackError(failed: String?, errorCode: Int): Boolean {
+    private fun onPlaybackError(failed: String?, errorCode: Int, httpStatus: Int? = null): Boolean {
         val f = _state.value.file ?: return false
         val offline = _state.value.offlinePath != null && failed?.startsWith("file:") == true
-        when (val step = if (offline) RecoveryStep.StepDown else recovery.onError(errorCode)) {
+        when (val step = if (offline) RecoveryStep.StepDown else recovery.onError(errorCode, httpStatus)) {
             is RecoveryStep.Refresh -> {
                 // A delay means no connection (see PlaybackRecovery), not a link that expired.
                 waitingForNetwork = step.delayMs > 0

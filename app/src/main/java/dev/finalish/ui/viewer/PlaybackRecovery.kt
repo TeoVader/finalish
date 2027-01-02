@@ -33,18 +33,17 @@ internal class PlaybackRecovery(private val clock: () -> Long = SystemClock::ela
         if (readySince == null) readySince = clock()
     }
 
-    /** [errorCode]: a [PlaybackException] one. */
-    fun onError(errorCode: Int): RecoveryStep {
+    /** [errorCode]: a [PlaybackException] one; [httpStatus]: the server's answer, if it gave one. */
+    fun onError(errorCode: Int, httpStatus: Int? = null): RecoveryStep {
         // It played well since the last error: a new problem, with its own attempts.
         if (readySince?.let { clock() - it >= HEALTHY_MS } == true) reset()
         readySince = null
-        return when (errorCode) {
-            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
-            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
-            -> NETWORK_DELAYS_MS.getOrNull(networkErrors++)?.let { RecoveryStep.Refresh(it) } ?: RecoveryStep.GiveUp
+        // A server in trouble (5xx) or limiting requests (429) is like no connection: it passes.
+        val busy = httpStatus != null && (httpStatus >= 500 || httpStatus == 429)
+        return when {
+            busy || errorCode in NETWORK_ERRORS -> NETWORK_DELAYS_MS.getOrNull(networkErrors++)?.let { RecoveryStep.Refresh(it) } ?: RecoveryStep.GiveUp
             // The server refused the link (403 when expired, 404…): a fresh one once, then it's the rendition.
-            in IO_ERRORS -> if (linkErrors++ == 0) RecoveryStep.Refresh(0) else RecoveryStep.StepDown
+            errorCode in IO_ERRORS -> if (linkErrors++ == 0) RecoveryStep.Refresh(0) else RecoveryStep.StepDown
             else -> RecoveryStep.StepDown
         }
     }
@@ -53,6 +52,16 @@ internal class PlaybackRecovery(private val clock: () -> Long = SystemClock::ela
         val NETWORK_DELAYS_MS = listOf(1_000L, 3_000L, 5_000L, 10_000L, 20_000L, 30_000L)
         /** Longer than what the player keeps buffered, which still plays with no connection. */
         const val HEALTHY_MS = 60_000L
+        private val NETWORK_ERRORS = setOf(
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+        )
         private val IO_ERRORS = 2000..2999
     }
 }
+
+/** The HTTP status behind this error, or null when the server didn't refuse anything. */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+internal fun PlaybackException.httpStatus(): Int? = generateSequence<Throwable>(this) { it.cause }.take(8)
+    .filterIsInstance<androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
