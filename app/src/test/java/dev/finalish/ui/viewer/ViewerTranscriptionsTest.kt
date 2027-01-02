@@ -149,8 +149,8 @@ class ViewerTranscriptionsTest : ViewModelTest() {
     private val italian = """{"id":"t-it","file_id":"v1","display_name":"Italiano (IT)","locale":"it-IT","source":"upload","status":"success","updated_at":"2026-10-28T10:01:00Z"}"""
     private val unavailable = """{"errors":[{"detail":"Unavailable"}]}"""
 
-    @Test fun aFailedFirstLoadIsTriedAgainWhenTheFileIsReadAgain() {
-        frameio.on(tracksRoute, unavailable, code = 503)
+    @Test fun aFirstLoadWithoutConnectionIsTriedAgainWhenTheFileIsReadAgain() {
+        frameio.offline(tracksRoute)
         transcriptions.load("v1")
         awaitValue(session.state) { !it.transcript.loading }
 
@@ -193,11 +193,28 @@ class ViewerTranscriptionsTest : ViewModelTest() {
         assertEquals(3, trackReads())
 
         frameio.on(tracksRoute, unavailable, code = 403)
-        transcriptions.load("v1")
+        transcriptions.refresh()
         awaitValue(session.state) { !it.transcript.loading }
         Thread.sleep(100)
         mainScheduler.advanceUntilIdle()
         assertEquals(4, trackReads())
+
+        // The viewer reads the file, and calls load(), every few seconds while it is being prepared.
+        transcriptions.load("v1")
+        Thread.sleep(100)
+        mainScheduler.advanceUntilIdle()
+        assertEquals(4, trackReads())
+    }
+
+    @Test fun readingTheFileAgainDoesNotRestartTheWaitAfterAServerError() {
+        frameio.on(tracksRoute, unavailable, code = 503)
+        transcriptions.load("v1")
+        awaitValue(session.state) { !it.transcript.loading }
+
+        transcriptions.load("v1")
+        Thread.sleep(100)
+        mainScheduler.runCurrent()
+        assertEquals(1, trackReads())
     }
 
     @Test fun captionsThatCannotBeLoadedSayWhyAndTurnOff() {
