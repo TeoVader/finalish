@@ -25,6 +25,7 @@ import dev.finalish.core.notify.ActivityWatch
 import dev.finalish.core.transfer.TransferManager
 import dev.finalish.core.transfer.TransferState
 import dev.finalish.core.transfer.TransferStore
+import dev.finalish.core.transfer.isTransient
 import dev.finalish.ui.application
 import dev.finalish.ui.container
 import dev.finalish.ui.report
@@ -57,26 +58,22 @@ class ViewerViewModel(
     private val http: OkHttpClient,
     newPlayer: () -> PlayerController,
 ) : AndroidViewModel(app) {
-    private val failedStreamUrls = mutableSetOf<String>()
+    /** Renditions of this file that don't play here; its links change, the renditions don't. */
+    private val failedSources = mutableSetOf<RenditionSource>()
+    /** The rendition in the player; null for an offline copy. */
+    private var loadedSource: RenditionSource? = null
+    private val recovery = PlaybackRecovery()
+    private var recoveryJob: Job? = null
+    /** Playback stopped for lack of a connection: to pick up as soon as there is one. */
+    private var waitingForNetwork = false
 
     val player: PlayerController = newPlayer().also { p ->
-        // On decode or stream error, step down the fallback chain (Original → HQ → Efficient → 180p).
-        p.onError = { failed ->
-            val f = session.state.value.file
-            if (failed != null) failedStreamUrls += failed
-            val fallback = f?.let {
-                nextFallbackUrl(it, failed, renditionsProbe.isOriginalPlayable(it), failedStreamUrls)
-            }
-            if (fallback != null) {
-                dev.finalish.core.util.AppLog.i("Playback stream failed; falling back to next rendition")
-                p.reload(fallback, p.currentPositionMs, play = p.player.playWhenReady)
-                true
-            } else if (f != null && isUnplayableProFormatOnly(f)) {
-                _state.update { it.copy(unplayableFormat = true, preparing = false) }
-                true
-            } else false
+        p.onError = { failed, e -> onPlaybackError(failed, e.errorCode) }
+        p.onReady = {
+            recovery.onReady()
+            waitingForNetwork = false
+            ensureScrubPrepared()
         }
-        p.onReady = { ensureScrubPrepared() }
     }
     val scrub = ScrubPreviewer(http, app.cacheDir)
     private var pendingScrub: Triple<String, String?, String?>? = null
@@ -101,6 +98,10 @@ class ViewerViewModel(
     private val connectivityManager: ConnectivityManager? =
         runCatching { app.getSystemService(ConnectivityManager::class.java) }.getOrNull()
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: android.net.Network) {
+            viewModelScope.launch { if (waitingForNetwork) refreshAndResume(0) }
+        }
+
         override fun onCapabilitiesChanged(network: android.net.Network, caps: android.net.NetworkCapabilities) {
             val meteredNow = !caps.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
             val prev = lastMetered
@@ -276,8 +277,11 @@ class ViewerViewModel(
         comments.resetComposer()
         transcriptions.reset()
         // Each version gets its own playback recoveries.
-        recoveries = 0
-        failedStreamUrls.clear()
+        recoveryJob?.cancel()
+        recovery.reset()
+        waitingForNetwork = false
+        failedSources.clear()
+        loadedSource = null
         fileJob?.cancel()
         preparingJob?.cancel()
         scrubJob?.cancel()
@@ -366,6 +370,7 @@ class ViewerViewModel(
         pendingInitialMs = null
         pendingInitialPause = false
         val auto = settings.value.autoplay && f.kind == MediaKind.Video && !startPaused
+        loadedSource = f.sourceOf(url)
         player.load(url, startMs = jumpMs ?: 0L, autoplay = auto)
     }
 
@@ -379,7 +384,9 @@ class ViewerViewModel(
             return
         }
         val desired = pickStreamUrl(f) ?: return
-        if (desired != player.loadedUri && desired !in failedStreamUrls) {
+        val source = f.sourceOf(desired)
+        if (desired != player.loadedUri && source !in failedSources) {
+            loadedSource = source
             player.load(desired, autoplay = player.isPlaying)
         }
     }
@@ -455,6 +462,8 @@ class ViewerViewModel(
         val url = pickStreamUrl(f, q) ?: return
         viewModelScope.launch {
             kotlinx.coroutines.delay(50)
+            recoveryJob?.cancel()
+            loadedSource = f.sourceOf(url)
             player.load(url, autoplay = player.isPlaying)
         }
     }
@@ -469,8 +478,9 @@ class ViewerViewModel(
     fun activeRendition(): Rendition? {
         val f = _state.value.file ?: return null
         if (_state.value.offlinePath != null) return null
-        val url = pickStreamUrl(f) ?: return null
-        return renditions.value.firstOrNull { f.urlOf(it.source) == url }
+        // What the player has, which after a fallback isn't what the setting asks for.
+        val source = loadedSource ?: f.sourceOf(pickStreamUrl(f)) ?: return null
+        return renditions.value.firstOrNull { it.source == source }
     }
 
     /** Called when the decoder reports a size, so a rendition the URL didn't name gets labelled. */
@@ -676,46 +686,68 @@ class ViewerViewModel(
     fun uploadNewVersion(uri: android.net.Uri) = actions.uploadNewVersion(uri)
     fun removeOffline() = actions.removeOffline()
 
-    private var recoveries = 0
-    private var lastFailure = 0
-
-    /**
-     * Called when the player reports a failure. Signed links expire and on-the-fly
-     * streams can drop, so fetch fresh links and resume; after that, fall back to
-     * other renditions before giving up.
-     */
-    fun onPlaybackFailure(count: Int) {
-        if (count == lastFailure || _state.value.offlinePath != null) return
-        lastFailure = count
-        val f = _state.value.file ?: return
-        if (recoveries >= 3) return
-        val attempt = recoveries++
-        val position = player.currentPositionMs
-        viewModelScope.launch {
-            runCatching { repo.fileNow(account, f.id) }.onSuccess { fresh ->
-                // The user may have switched versions meanwhile; keep the full metadata too.
-                if (_state.value.file?.id != f.id) return@onSuccess
-                _state.update { s -> if (s.file?.id == f.id) s.copy(file = metadata.withMeta(fresh)) else s }
-                val l = fresh.mediaLinks
-                val candidates = listOfNotNull(
-                    pickStreamUrl(fresh),
-                    // Never force original for quicktime/ProRes unless codec-aware hardware check confirms playability.
-                    l?.original?.inlineUrl?.takeIf {
-                        fresh.kind == MediaKind.Audio || renditionsProbe.isOriginalPlayable(fresh)
-                    },
-                    l?.highQuality?.streamUrl,
-                    l?.efficient?.streamUrl,
-                    l?.video180?.streamUrl,
-                ).distinct()
-                val url = candidates.getOrNull(attempt) ?: candidates.lastOrNull() ?: run {
-                    if (isUnplayableProFormatOnly(fresh)) {
-                        _state.update { it.copy(unplayableFormat = true, preparing = false) }
-                    }
-                    return@onSuccess
-                }
-                dev.finalish.core.util.AppLog.i("Playback recovery #${attempt + 1} at ${position}ms")
-                player.reload(url, position, play = true)
+    /** The player failed on [failed]; true when there is no error to show. */
+    private fun onPlaybackError(failed: String?, errorCode: Int): Boolean {
+        val f = _state.value.file ?: return false
+        val offline = _state.value.offlinePath != null && failed?.startsWith("file:") == true
+        when (val step = if (offline) RecoveryStep.StepDown else recovery.onError(errorCode)) {
+            is RecoveryStep.Refresh -> {
+                // A delay means no connection (see PlaybackRecovery), not a link that expired.
+                waitingForNetwork = step.delayMs > 0
+                refreshAndResume(step.delayMs)
+                return false
             }
+            RecoveryStep.GiveUp -> {
+                waitingForNetwork = true
+                return false
+            }
+            RecoveryStep.StepDown -> Unit
+        }
+        (f.sourceOf(failed) ?: loadedSource)?.let { failedSources += it }
+        val fallback = nextFallbackUrl(f, failed, renditionsProbe.isOriginalPlayable(f), failedSources.mapNotNull { f.urlOf(it) }.toSet())
+            ?: untriedUrl(f)
+        if (fallback != null) {
+            dev.finalish.core.util.AppLog.i("Playback stream failed; falling back to next rendition")
+            loadedSource = f.sourceOf(fallback)
+            player.reload(fallback, player.currentPositionMs, play = player.playWhenReady)
+            return true
+        }
+        if (isUnplayableProFormatOnly(f)) {
+            _state.update { it.copy(unplayableFormat = true, preparing = false) }
+            return true
+        }
+        return false
+    }
+
+    /** Anything left to play once the fallback chain is over, also above the quality that failed. */
+    private fun untriedUrl(f: Asset): String? =
+        listOf(RenditionSource.HighQuality, RenditionSource.Efficient, RenditionSource.H264180, RenditionSource.Original)
+            .filter { it !in failedSources && (it != RenditionSource.Original || f.kind == MediaKind.Audio || renditionsProbe.isOriginalPlayable(f)) }
+            .firstNotNullOfOrNull { f.urlOf(it) }
+
+    /** Signed links expire and connections drop: fetch fresh links and go on with the same rendition, from the same spot. */
+    private fun refreshAndResume(delayMs: Long) {
+        val fileId = _state.value.file?.id ?: return
+        recoveryJob?.cancel()
+        recoveryJob = viewModelScope.launch {
+            delay(delayMs)
+            val fresh = dev.finalish.core.util.runCatchingCancellable { repo.fileNow(account, fileId) }.getOrElse { e ->
+                if (!e.isTransient()) return@launch
+                // Still no connection (or Frame.io down): counts as one more failed attempt.
+                waitingForNetwork = true
+                val next = recovery.onError(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+                if (next is RecoveryStep.Refresh) refreshAndResume(next.delayMs)
+                return@launch
+            }
+            // The user may have switched versions meanwhile.
+            if (_state.value.file?.id != fileId) return@launch
+            val f = metadata.withMeta(fresh)
+            _state.update { it.copy(file = f) }
+            val url = loadedSource?.let { f.urlOf(it) } ?: pickStreamUrl(f) ?: return@launch
+            val position = player.currentPositionMs
+            dev.finalish.core.util.AppLog.i("Playback recovery at ${position}ms")
+            loadedSource = f.sourceOf(url)
+            player.reload(url, position, play = player.playWhenReady)
         }
     }
 

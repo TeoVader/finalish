@@ -333,10 +333,10 @@ class CompareViewModel(
     private val rightFailedUrls = mutableSetOf<String>()
 
     val left = newPlayer().also { p ->
-        p.onError = { failed -> handleSideError(isLeft = true, failed = failed, controller = p) }
+        p.onError = { failed, _ -> handleSideError(isLeft = true, failed = failed, controller = p) }
     }
     val right = newPlayer().also { p ->
-        p.onError = { failed -> handleSideError(isLeft = false, failed = failed, controller = p) }
+        p.onError = { failed, _ -> handleSideError(isLeft = false, failed = failed, controller = p) }
     }
 
     private val _state = MutableStateFlow(CompareUiState())

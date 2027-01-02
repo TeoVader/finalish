@@ -38,6 +38,8 @@ private open class RecordingPlayer(app: android.app.Application) : PlayerControl
     @Volatile private var uri: String? = null
     override val loadedUri: String? get() = uri
     override fun load(uri: String, startMs: Long, autoplay: Boolean) { this.uri = uri }
+    override fun reload(uri: String, positionMs: Long, play: Boolean) { this.uri = uri }
+    override val playWhenReady: Boolean get() = false
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -430,6 +432,75 @@ class ViewerFileActionsTest : ViewModelTest() {
         val proRes = open("prores", """{"field_definition_id":"vc","field_definition_name":"Video Codec","value":"Apple ProRes 422 HQ"}""")
         awaitValue(proRes.state) { it.unplayableFormat }
         assertNull(proRes.player.loadedUri)
+    }
+
+    /** A viewer playing v1 at 1080p. */
+    private fun playingViewer(): ViewerViewModel {
+        frameio.on("GET me", FakeFrameio.data("""{"id":"u1","name":"Tester"}"""))
+        frameio.on("GET accounts/acc/files/v1/comments", FakeFrameio.page())
+        frameio.on("GET accounts/acc/files/v1/metadata", FakeFrameio.data("""{"metadata":[]}"""))
+        signed("1")
+        val settings = dev.finalish.core.data.SettingsStore(
+            app, testScope,
+            androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = testScope) {
+                app.filesDir.resolve("viewer-settings-${java.util.UUID.randomUUID()}.preferences_pb")
+            },
+        )
+        runBlocking { settings.updateNow { it.copy(quality = dev.finalish.core.data.PlaybackQuality.P1080) } }
+        val vm = newViewModel(settings = settings) { RecordingPlayer(app) }
+        vm.bind("acc", "v1", "file")
+        awaitValue(vm.state) { it.fileLoaded }
+        assertEquals(link(1080, "1"), vm.player.loadedUri)
+        return vm
+    }
+
+    private fun link(height: Int, signature: String) = "https://assets.frame.io/encode/v1/h264_$height.mp4?Signature=$signature"
+
+    /** The file from now on, with new link signatures, as every read of it gives. */
+    private fun signed(signature: String) = frameio.on(
+        "GET accounts/acc/files/v1",
+        FakeFrameio.data(
+            """{"id":"v1","type":"file","name":"Clip.mp4","media_type":"video/mp4","status":"transcoded","media_links":{"high_quality":{"url":"${link(1080, signature)}"},"efficient":{"url":"${link(360, signature)}"}}}""",
+        ),
+    )
+
+    private fun ViewerViewModel.fail(code: Int): Boolean =
+        player.onError!!.invoke(player.loadedUri, androidx.media3.common.PlaybackException("test", null, code))
+
+    @Test fun `an expired link or a lost connection keeps the quality, with a fresh link`() {
+        val vm = playingViewer()
+        signed("2")
+        vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        assertEquals(link(1080, "2"), vm.player.loadedUri)
+
+        signed("3")
+        // Still shown as an error while it waits before trying again.
+        assertFalse(vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED))
+        assertEquals(link(1080, "2"), vm.player.loadedUri)
+        mainScheduler.advanceUntilIdle()
+        assertEquals(link(1080, "3"), vm.player.loadedUri)
+        assertEquals(RenditionSource.HighQuality, vm.activeRendition()?.source)
+    }
+
+    @Test fun `a rendition that doesn't decode is replaced, and stays so after a refresh`() {
+        val vm = playingViewer()
+        assertTrue(vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_DECODING_FAILED))
+        assertEquals(link(360, "1"), vm.player.loadedUri)
+        // The quality menu shows what plays, not what the setting asks for.
+        assertEquals(RenditionSource.Efficient, vm.activeRendition()?.source)
+
+        signed("2")
+        vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        assertEquals(link(360, "2"), vm.player.loadedUri)
+    }
+
+    @Test fun `a rendition the server keeps refusing is replaced`() {
+        val vm = playingViewer()
+        signed("2")
+        vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS)
+        assertEquals(link(1080, "2"), vm.player.loadedUri)
+        assertTrue(vm.fail(androidx.media3.common.PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS))
+        assertEquals(link(360, "2"), vm.player.loadedUri)
     }
 
     @Test fun `pickHigherResStillUrl compares by cacheKey across rotated signatures`() {
