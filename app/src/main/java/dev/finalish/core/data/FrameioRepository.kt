@@ -68,7 +68,7 @@ class FrameioRepository(
     private val cache: JsonCache,
     private val plainHttp: OkHttpClient? = null,
 ) {
-    private val inFlight = ConcurrentHashMap<String, Deferred<Any?>>()
+    internal val inFlight = ConcurrentHashMap<String, Deferred<Any?>>()
     private val flightScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /** Test hook fired after a caller registers with [singleFlight] and before it awaits. */
@@ -80,9 +80,15 @@ class FrameioRepository(
         var retries = 0
         while (true) {
             currentCoroutineContext().ensureActive()
-            val created = flightScope.async(start = CoroutineStart.LAZY) { block() }
+            lateinit var created: Deferred<T>
+            created = flightScope.async(start = CoroutineStart.LAZY) {
+                // Leave the map before the result is out: a caller that comes right after the flight
+                // (a refresh) must start its own, not get the old response.
+                try { block() } finally { inFlight.remove(key, created) }
+            }
             val existing = inFlight.putIfAbsent(key, created)
             val target = if (existing == null) {
+                // Cancelled before it ran (clearCache), the block above never removes it.
                 created.invokeOnCompletion { inFlight.remove(key, created) }
                 created.start()
                 created

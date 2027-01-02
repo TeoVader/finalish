@@ -12,6 +12,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -264,5 +265,21 @@ class PerformanceOptimizationsTest : ViewModelTest() {
 
         assertTrue(job.isCancelled)
         assertEquals(1, frameio.calls.count { it == "GET me" })
+    }
+
+    /** A finished flight must not answer the next caller: a refresh right after it would get the old response. */
+    @Test fun `singleFlight never leaves a finished result for a later call`() = runBlocking(Dispatchers.Default) {
+        frameio.on("GET accounts", page("""{"id":"acc","display_name":"Studio"}"""))
+        val leftovers = AtomicInteger()
+        frameio.repository.onSingleFlightEnter = { key ->
+            val flight = frameio.repository.inFlight[key]
+            if (flight != null) {
+                // Look at the map the instant the flight finishes, as a caller on another thread could.
+                while (!flight.isCompleted) Thread.onSpinWait()
+                if (frameio.repository.inFlight[key] === flight) leftovers.incrementAndGet()
+            }
+        }
+        repeat(5_000) { frameio.repository.accounts() }
+        assertEquals(0, leftovers.get())
     }
 }
