@@ -136,6 +136,9 @@ enum class MediaState { Ready, Preparing, Unavailable }
  */
 internal fun mediaState(file: Asset, hasLink: Boolean): MediaState = when {
     hasLink -> MediaState.Ready
-    file.media.status == "transcoded" || file.media.status == "failed" || file.media.status == "transcode_failed" -> MediaState.Unavailable
-    else -> MediaState.Preparing
+    file.media.awaitsTranscode -> MediaState.Preparing
+    else -> MediaState.Unavailable
 }
+
+/** Frame.io hasn't said it is done with this file (finished or failed): more links may still come. */
+internal val Asset.awaitsTranscode: Boolean get() = status != "transcoded" && status != "failed" && status != "transcode_failed"

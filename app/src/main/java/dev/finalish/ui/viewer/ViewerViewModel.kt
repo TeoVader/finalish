@@ -76,6 +76,14 @@ class ViewerViewModel(
                 true
             } else false
         }
+        p.onNoPicture = {
+            // Only an original can hold a codec we couldn't tell; the proxies are always H.264.
+            val original = session.state.value.file?.takeIf { it.kind == MediaKind.Video }?.urlOf(RenditionSource.Original)
+            if (original != null && p.loadedUri == original) {
+                p.onError?.invoke(original)
+                if (_state.value.unplayableFormat) p.pause()
+            }
+        }
         p.onReady = { ensureScrubPrepared() }
     }
     val scrub = ScrubPreviewer(http, app.cacheDir)
@@ -106,9 +114,18 @@ class ViewerViewModel(
             val prev = lastMetered
             lastMetered = meteredNow
             if (prev != null && prev != meteredNow && settings.value.quality == PlaybackQuality.Auto) {
-                viewModelScope.launch { reevaluateQuality() }
+                viewModelScope.launch {
+                    // It may start playing: not with the app in the background.
+                    awaitForeground()
+                    reevaluateQuality()
+                }
             }
         }
+    }
+
+    private suspend fun awaitForeground() {
+        androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentStateFlow
+            .first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
     }
 
     init {
@@ -288,13 +305,15 @@ class ViewerViewModel(
         }
         fileJob = viewModelScope.launch {
             repo.file(account, fileId).collect { r ->
-                r.data?.let { f ->
+                r.data?.let { data ->
+                    // With the codec and size metadata already loaded: they decide what can play.
+                    val f = metadata.withMeta(data)
                     if (_state.value.file?.id != f.id) {
                         dev.finalish.core.util.AppLog.i(
                             "Viewer: ${f.kind} .${f.name.substringAfterLast('.', "")} id=${f.id} project=${f.projectId} type=${f.mediaType} size=${f.fileSize} status=${f.media.status}",
                         )
                     }
-                    _state.update { it.copy(file = metadata.withMeta(f)) }
+                    _state.update { it.copy(file = f) }
                     loadAccess(f.projectId)
                     if (f.kind == MediaKind.Video || f.kind == MediaKind.Audio) {
                         transcriptions.load(f.id)
@@ -346,6 +365,8 @@ class ViewerViewModel(
             when (mediaState(f, hasLink = false)) {
                 MediaState.Preparing -> waitForRendition(f.id)
                 MediaState.Unavailable -> {
+                    // The version opened before this one would play on behind the card.
+                    player.pause()
                     if (isUnplayableProFormatOnly(f)) {
                         preparingJob?.cancel()
                         _state.update { it.copy(preparing = false, mediaUnavailable = false, unplayableFormat = true) }
@@ -371,8 +392,14 @@ class ViewerViewModel(
     private fun reevaluateQuality() {
         val f = _state.value.file ?: return
         if (_state.value.offlinePath != null || f.kind != MediaKind.Video) return
-        if (player.loadedUri == null) return
         val desired = pickStreamUrl(f) ?: return
+        if (_state.value.unplayableFormat || _state.value.mediaUnavailable) {
+            // Nothing could play on mobile data (Auto doesn't stream originals there): on Wi-Fi it can.
+            // The player may still hold the version opened before this one.
+            if (desired !in failedStreamUrls) startPlayback(f)
+            return
+        }
+        if (player.loadedUri == null) return
         if (desired != player.loadedUri && desired !in failedStreamUrls) {
             player.load(desired, autoplay = player.isPlaying)
         }
@@ -412,14 +439,13 @@ class ViewerViewModel(
             while (true) {
                 delay(8_000)
                 // Nobody is looking (app in the background): wait to be back before asking again.
-                androidx.lifecycle.ProcessLifecycleOwner.get().lifecycle.currentStateFlow
-                    .first { it.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) }
-                val f = runCatching { repo.fileNow(account, fileId) }.getOrNull() ?: continue
+                awaitForeground()
+                val f = metadata.withMeta(runCatching { repo.fileNow(account, fileId) }.getOrNull() ?: continue)
                 if (_state.value.file?.id != fileId) return@launch
                 val hasLink = if (f.kind == MediaKind.Image) imageStreamUrl(f) != null else pickStreamUrl(f) != null
                 when (mediaState(f, hasLink = hasLink)) {
                     MediaState.Ready -> {
-                        _state.update { it.copy(file = metadata.withMeta(f), preparing = false) }
+                        _state.update { it.copy(file = f, preparing = false) }
                         startPlayback(f)
                         return@launch
                     }
@@ -428,7 +454,7 @@ class ViewerViewModel(
                         val unplayable = isUnplayableProFormatOnly(f)
                         _state.update {
                             it.copy(
-                                file = metadata.withMeta(f),
+                                file = f,
                                 preparing = false,
                                 mediaUnavailable = !unplayable,
                                 unplayableFormat = unplayable,
@@ -436,7 +462,7 @@ class ViewerViewModel(
                         }
                         return@launch
                     }
-                    MediaState.Preparing -> _state.update { it.copy(file = metadata.withMeta(f), preparing = true) }
+                    MediaState.Preparing -> _state.update { it.copy(file = f, preparing = true) }
                 }
             }
         }

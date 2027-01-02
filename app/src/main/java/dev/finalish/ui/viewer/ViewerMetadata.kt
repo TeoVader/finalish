@@ -45,7 +45,8 @@ internal class ViewerMetadata(private val session: ViewerSession) {
         metaJob = scope.launch {
             runCatching { repo.fullMetadata(account, fileId) }.onSuccess { meta ->
                 // A slower answer for the previous version must not fill this one's fields.
-                if (state.value.file?.id != fileId) return@onSuccess
+                // (No file yet: the fields came first, and are merged in when it arrives.)
+                if (state.value.file.let { it != null && it.id != fileId }) return@onSuccess
                 fullMeta = meta
                 var updated: Asset? = null
                 state.update { s ->

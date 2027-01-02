@@ -161,4 +161,28 @@ class RenditionTest {
         assertEquals(true, isUnplayableProFormatOnly(proResOnly) { _, _, _ -> true })
         assertNull(renditions.pickStreamUrl(proResOnly, PlaybackQuality.Original) { false })
     }
+
+    @Test fun originalWithUnknownCodecIsTriedOnlyAsTheLastResort() {
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Unconfined)
+        fun renditions() = Renditions(okhttp3.OkHttpClient(), scope) { _, _, _ -> false }
+        fun video(name: String = "clip.mp4", status: String? = "transcoded", codec: String? = null) = dev.finalish.core.model.Asset(
+            id = "v", name = name, mediaType = "video/mp4", status = status,
+            metadata = listOfNotNull(codec?.let { dev.finalish.core.model.MetadataField(name = "Video Codec", value = kotlinx.serialization.json.JsonPrimitive(it)) }),
+            mediaLinks = dev.finalish.core.model.MediaLinks(original = dev.finalish.core.model.MediaLink(inlineUrl = "https://x/orig")),
+        )
+        val wifi = { false }
+        // No codec in the metadata, or one this device has no hardware decoder for: try it, as 0.2.5 did.
+        assertEquals("https://x/orig", renditions().pickStreamUrl(video(), PlaybackQuality.Auto, wifi))
+        assertEquals("https://x/orig", renditions().pickStreamUrl(video(codec = "HEVC"), PlaybackQuality.P720, wifi))
+        assertEquals(listOf(RenditionSource.Original), renditions().apply { probe(video()) }.list.value.map { it.source })
+        // Still never by itself on mobile data.
+        assertNull(renditions().pickStreamUrl(video(), PlaybackQuality.Auto) { true })
+        // Proxies may still come, or the format is known not to play.
+        assertNull(renditions().pickStreamUrl(video(status = "transcoding"), PlaybackQuality.Auto, wifi))
+        assertNull(renditions().pickStreamUrl(video(name = "cam.braw"), PlaybackQuality.Auto, wifi))
+        assertNull(renditions().pickStreamUrl(video(name = "a.mov", codec = "Apple ProRes 422"), PlaybackQuality.Original, wifi))
+        // With a proxy, an original that may not play is never picked.
+        val withProxy = video().let { it.copy(mediaLinks = it.mediaLinks!!.copy(efficient = dev.finalish.core.model.MediaLink(url = "https://x/h264_360.mp4"))) }
+        assertEquals("https://x/h264_360.mp4", renditions().pickStreamUrl(withProxy, PlaybackQuality.Original, wifi))
+    }
 }
